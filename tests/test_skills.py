@@ -4063,3 +4063,21 @@ def test_their_style_signal(tmp_path):
         eng.db.add_message(OWNER, "in", t, sender_id=OWNER)
     st = signals.their_style(c)
     assert "short" in st and "lowercase" in st and "no punctuation" in st and "brackets" in st and "no emoji" in st
+
+
+def test_auto_sleep_not_from_scene_actions(tmp_path, monkeypatch):
+    """Ночью «ложусь» в ремарке сцены не укладывает спать: голое «ложусь» — не прощание, а в сцене прощания не ищем;
+    «всё, ложусь спать» вне сцены — укладывает."""
+    eng, ch = make(tmp_path)
+    from core.life import sleep
+    from core.life import state as S
+    monkeypatch.setattr(S, "night_now", lambda ctx: True)
+    c = octx(eng)
+    sleep.sleep_outgoing(c, "*ложусь затылком тебе на плечо*")
+    assert not S.asleep(eng.db)
+    eng.db.set("scene:card", {"ts": time.time(), "mode": "ролевая"})
+    sleep.sleep_outgoing(c, "ну всё до завтра")
+    assert not S.asleep(eng.db)
+    eng.db.set("scene:card", {})
+    sleep.sleep_outgoing(c, "всё ложусь спать")
+    assert S.asleep(eng.db)

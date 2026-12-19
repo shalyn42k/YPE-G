@@ -23,7 +23,7 @@ from core.core.examples import canned
 from core.life import state as S
 
 GOODBYE = (r"иду спать|пош(?:ла|ёл|ел) спать|уш(?:ла|ёл|ел) спать|я спать|спатки|всё,? сплю|я сплю|спокойной|вырубаюсь|отрубаюсь|"
-           r"глаза (слипаются|не открываются|закрываются)|напишешь завтра|до завтра|ложусь")
+           r"глаза (слипаются|не открываются|закрываются)|напишешь завтра|до завтра|ложусь спать")
 
 
 def goodbye_rx(ctx) -> str:
@@ -113,12 +113,20 @@ def sleep_note(ctx, topic):
     return None
 
 
+def in_scene(ctx) -> bool:
+    """Идёт сцена с владельцем (карточка сцены свежая и не «нет»): слова ремарок («ложусь на спину») — не прощание."""
+    from core.chat import scene
+    c = scene.card(ctx)
+    return bool(c) and c.get("mode") != "нет"
+
+
 @hook("outgoing", order=80)
 def sleep_outgoing(ctx, text: str) -> str:
     if ctx.is_group:
         return text
     bye = goodbye_rx(ctx)
-    if ctx.cfg.get("behavior.sleep.enabled", True) and S.night_now(ctx) and not S.asleep(ctx.db) and re.search(bye, text, re.I | re.M):
+    if ctx.cfg.get("behavior.sleep.enabled", True) and S.night_now(ctx) and not S.asleep(ctx.db) and re.search(bye, text, re.I | re.M) \
+            and not in_scene(ctx):
         S.go_sleep(ctx, auto=True)          # попрощалась, но забыла sleep_start
     h = S.hour_in(S.her_tz(ctx))
     if 5 <= h < 21 and DAY_GOODNIGHT.search(text):
