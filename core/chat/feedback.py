@@ -1,34 +1,47 @@
-"""Оценки владельца на реплики персоны: реакция владельца в личке на сообщение персоны — образец «так живо» или «так
-не надо».
+"""Оценка реплик персоны по тому, как ответил владелец: зашло — образец манеры, не зашло — анти-пример.
 
-Канал пишет в журнал статус k="his_reaction" (msg, emoji). Раз в минуту разбираем новые: 👍 ❤️ 🔥 😂 … — реплика уходит
-в раздел «## зашло» примеры.md персоны, 👎 🤡 💩 … — в «## не так». Свежие сверху, по 30 в разделе, без повторов.
-Каждый ход — пометка: несколько «зашло» как образец манеры и несколько «не так» как анти-пример (на языке чата).
-Так голос персоны со временем собирается из её же реальных удачных сообщений, а не из выдуманных примеров.
+Раз в минуту берём её реплики в личке владельца, у которых окно ответа уже закрылось, и смотрим его ответ до её
+следующей реплики (его реакция на её сообщение — тоже ответ): смех (words.md «## laugh» или смеющиеся эмодзи) +2, подхват (длинный ответ или вопрос) +1, отписка
+целиком из words.md «## meh» −2, ответа нет — `silence` (по умолчанию 0: молчит часто от занятости, это не оценка).
+Сумма ≥ goodMin — реплика в «## зашло» примеры.md персоны, ≤ badMax — в «## не так». Свежие сверху, по 30, без повторов.
+Ручных 👍/👎 больше нет (решение владельца 2026-12-19): 👎 или 🤡 ничего не значат, а смеющаяся реакция — смех, как
+в тексте; `/так` в `learning` остаётся.
+Настройки plugins.learning.feedback: windowMin 10, goodMin 2, badMax -2, longChars 60, silence 0. Слова — шаблон
+plugins/learning/persona/words.md, персона добавляет свои (слои складываются).
+Каждый ход v1 — пометка: несколько «зашло» как образец манеры и несколько «не так» как анти-пример (на языке чата).
 """
 from __future__ import annotations
 
 import json
 import re
+import time
 
 from app.persona import persona_file
 from app.skills import every, hook
 from core.chat.lang import chat_lang, detect
 from core.core.examples import examples
 
-GOOD = set("👍 ❤ ❤️ 🔥 😂 🤣 😭 💯 👏 🥰 😍 ❤‍🔥 💘 😁 🤩 👌 🏆 🍓 💋".split())
-BAD = set("👎 🤡 💩 🤮 😐 🥱 🤨 😴 🙈 🗿".split())
+LAUGH = set("😂 🤣 😹 😆 😄 😁 💀".split())
 KEEP = 30
 SECTIONS = {"good": "зашло", "bad": "не так"}
+DEFAULTS = {"windowMin": 10, "goodMin": 2, "badMax": -2, "longChars": 60, "silence": 0}
 
 
-def kind(emoji: str) -> str | None:
-    e = (emoji or "").replace("️", "")
-    if e in {x.replace("️", "") for x in GOOD}:
-        return "good"
-    if e in {x.replace("️", "") for x in BAD}:
-        return "bad"
-    return None
+def score(ctx, reply: list[str], opt: dict) -> int:
+    """Сколько «зашло» в его ответе на её реплику; пустой список — не ответил в окно."""
+    if not reply:
+        return int(opt["silence"])
+    text = "\n".join(reply)
+    n = 0
+    laugh = ctx.persona.words("laugh")
+    if any(e in text for e in LAUGH) or (laugh and laugh.search(text)):
+        n += 2
+    if len(text) >= int(opt["longChars"]) or "?" in text:
+        n += 1
+    meh = ctx.persona.words("meh")
+    if meh and all(meh.fullmatch(re.sub(r"[\s.!,)]+$", "", r.strip())) for r in reply if r.strip()):
+        n -= 2
+    return n
 
 
 def add_example(text: str, section: str, body: str) -> str:
@@ -49,7 +62,7 @@ def _line(text: str) -> str:
 
 
 def drop_example(body: str, text: str, section: str) -> str:
-    """Убрать реплику из раздела (владелец передумал: было 👍, стало 👎 — или наоборот)."""
+    """Убрать реплику из раздела (та же реплика получила противоположную оценку)."""
     line = _line(text)
     m = re.search(rf"^##\s*{re.escape(section)}\s*\n(.*?)(?=^##\s|\Z)", body, re.M | re.S)
     if not m:
@@ -58,36 +71,61 @@ def drop_example(body: str, text: str, section: str) -> str:
     return body[:m.start()] + f"## {section}\n" + kept + "\n" + body[m.end():]
 
 
+def _replies(rows: list) -> list[tuple[list, list[str]]]:
+    """Её реплика (подряд идущие её сообщения) → его сообщения до её следующей; по порядку."""
+    out, mine, his = [], [], []
+    for r in rows:
+        if r["direction"] == "out":
+            if his:
+                out.append((mine, his))
+                mine, his = [], []
+            mine.append(r)
+        elif mine:
+            his.append(r["text"] or "")
+    if mine:
+        out.append((mine, his))
+    return out
+
+
 @every("1m")
 async def feedback_sync(ctx):
-    last = int(ctx.db.get("feedback:last_event") or 0)
-    rows = ctx.db.conn.execute("SELECT id, data FROM events WHERE kind='status' AND id>? AND data LIKE '%his_reaction%' "
-                               "ORDER BY id", (last,)).fetchall()
+    from app.plugins import plugin_cfg
+    opt = {**DEFAULTS, **(plugin_cfg(ctx, "learning").get("feedback") or {})}
+    owner, win = ctx.cfg.owner_id, float(opt["windowMin"]) * 60
+    last = ctx.db.get("feedback:last_msg")
+    if last is None:                                    # первый запуск: старую переписку не разбираем задним числом
+        ctx.db.set("feedback:last_msg", ctx.db.conn.execute("SELECT COALESCE(MAX(id), 0) FROM messages").fetchone()[0])
+        return
+    rows = ctx.db.conn.execute("SELECT id, direction, text, ts, tg_id FROM messages WHERE chat_id=? AND id>? ORDER BY id",
+                               (owner, last)).fetchall()
     if not rows:
         return
-    seen = set(ctx.db.get("feedback:seen") or [])
+    reacted: dict[int, list[str]] = {}                 # его реакции на её сообщения — тоже ответ (😂 на шутку)
+    for e in ctx.db.conn.execute("SELECT data FROM events WHERE kind='status' AND ts>=? AND data LIKE '%his_reaction%'",
+                                 (rows[0]["ts"],)):
+        d = json.loads(e["data"] or "{}")
+        reacted.setdefault(d.get("msg"), []).append(d.get("emoji") or "")
     path = persona_file(ctx, "примеры.md")
     body = path.read_text(encoding="utf-8") if path.exists() else ctx.persona.text("примеры.md", "# Примеры\n")
     changed = False
-    for r in rows:
-        last = r["id"]
-        d = json.loads(r["data"] or "{}")
-        k = kind(d.get("emoji", ""))
-        key = f"{d.get('msg')}:{k}"
-        if not k or key in seen:
+    reps = _replies(rows)
+    for i, (mine, his) in enumerate(reps):
+        if i == len(reps) - 1 and time.time() - mine[-1]["ts"] < win:
+            break                                       # окно открыто: он ещё может ответить или дописать
+        last = mine[-1]["id"]
+        text = "\n".join(r["text"] or "" for r in mine if (r["text"] or "").strip() and not r["text"].startswith("["))
+        if not text:
             continue
-        seen.add(key)
-        m = ctx.db.conn.execute("SELECT text FROM messages WHERE chat_id=? AND tg_id=? AND direction='out'",
-                                (ctx.cfg.owner_id, d.get("msg"))).fetchone()
-        if not m or not (m["text"] or "").strip() or m["text"].startswith("["):
+        his_in = [h for h in his if h.strip()] + [e for r in mine for e in reacted.get(r["tg_id"], [])]
+        n = score(ctx, his_in, opt)
+        k = "good" if n >= int(opt["goodMin"]) else "bad" if n <= int(opt["badMax"]) else None
+        if not k:
             continue
         other = "bad" if k == "good" else "good"
-        seen.discard(f"{d.get('msg')}:{other}")            # передумал — последняя оценка главнее
-        body = drop_example(add_example(m["text"], SECTIONS[k], body), m["text"], SECTIONS[other])
+        body = drop_example(add_example(text, SECTIONS[k], body), text, SECTIONS[other])
         changed = True
-        ctx.db.event("feedback", verdict=k, emoji=d.get("emoji"), text=m["text"][:120])
-    ctx.db.set("feedback:last_event", last)
-    ctx.db.set("feedback:seen", sorted(seen)[-500:])
+        ctx.db.event("feedback", verdict=k, score=n, text=text[:120], reply=" / ".join(his_in)[:120])
+    ctx.db.set("feedback:last_msg", last)
     if changed:
         path.write_text(body, encoding="utf-8")
 

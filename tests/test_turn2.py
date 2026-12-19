@@ -162,3 +162,39 @@ async def test_v2_leak_filter_sees_hidden_part(tmp_path):
     (tmp_path / "persona" / "SOUL.md").write_text("Ты Аня. " + secret + ".")
     await eng.reply([msg(OWNER, "расскажи", mid=5)])
     assert [t for _, t in ch.sent] == ["ахах"]                     # the retold hidden part does not go out
+
+
+def test_worth_in_thought_and_group_floor(tmp_path):
+    """worth 0–10 из мысли; в группе без обращения реплика ниже behavior.groupWorthMin не уходит; нет порога, личка,
+    обращение — не фильтруем."""
+    from app.engine import Ctx
+    from app.turn2 import unworthy
+    from tests.test_skills import GROUP
+    assert parse_thought('{"worth": "12"}')["worth"] == 10 and parse_thought('{"worth": "мало"}')["worth"] is None
+    eng, ch = make(tmp_path, extra={"behavior": {"groupWorthMin": 6}})
+    g = Ctx(eng, GROUP, "group", GROUP, [msg(GROUP, "кто идёт", sender=300)])
+    assert unworthy(g, {"form": "text", "worth": 3}) and not unworthy(g, {"form": "text", "worth": 7})
+    g.batch[0].mentioned = True
+    assert not unworthy(g, {"form": "text", "worth": 3})
+    assert not unworthy(Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "э")]), {"form": "text", "worth": 1})
+    eng2, _ = make(tmp_path / "b")
+    assert not unworthy(Ctx(eng2, GROUP, "group", GROUP, [msg(GROUP, "кто идёт", sender=300)]), {"form": "text", "worth": 0})
+
+
+async def test_temperature_per_place(tmp_path):
+    """style.temperature.private / .group — своя температура для места; иначе llm.temperature."""
+    eng, ch = make(tmp_path, [thought(), ChatResult("ага", [], "x:y")],
+                   extra={**V2, "style": {"temperature": {"private": 0.6, "group": 1.0}}, "llm": {"temperature": 0.8}})
+    await eng.reply([msg(OWNER, "привет", mid=5)])
+    assert eng.llm.reqs[1].temperature == 0.6
+    from app.engine import Ctx
+    from tests.test_skills import GROUP
+    assert eng.temperature(Ctx(eng, GROUP, "group", GROUP, [])) == 1.0
+    eng2, _ = make(tmp_path / "b", extra={"llm": {"temperature": 0.8}})
+    assert eng2.temperature(Ctx(eng2, OWNER, "owner", OWNER, [])) == 0.8
+
+
+def test_persona_json_may_set_worth_floor_and_temperature():
+    from app.config import persona_layer
+    layer = persona_layer({"behavior": {"groupWorthMin": 6}, "style": {"temperature": {"group": 1.0}}})
+    assert layer["behavior"]["groupWorthMin"] == 6 and layer["style"]["temperature"] == {"group": 1.0}

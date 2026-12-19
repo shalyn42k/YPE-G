@@ -115,8 +115,10 @@ Engine flags: `night_or_asleep`, `group`. Several values with commas. Plugins ad
 `plugin.json`).
 
 **`примеры.md`** — sections `## <key>`, items `- …`. They are samples of manner, not lines to paste. No section →
-the engine uses neutral defaults. `## зашло` / `## не так` fill themselves: react to the persona's message in your
-private chat (👍 ❤️ 🔥 😂 — good, 👎 🤡 💩 — not like that). Other keys: `подкол` (comebacks to a joke), `мем`
+the engine uses neutral defaults. `## зашло` / `## не так` fill themselves (Learning plugin): the engine looks at how
+you answered the persona's line in your private chat — laughed (words `## laugh` in `words.md`, laughing emoji or
+reaction) or picked it up → good; a bare "ok" (`## meh`) → not like that; silence counts for nothing. Thresholds:
+`plugins.learning.feedback`. Other keys: `подкол` (comebacks to a joke), `мем`
 (reactions to a meme), `образы` (bad → good comparisons), `прощание` (goodnight), `мат` (swear words, if any),
 `сонная` (sleepy mumbling), `поторопить` (teasing while you type), `коротко` (1–3 word answers), `реакции` (emoji
 reactions instead of a reply).
@@ -129,9 +131,11 @@ Learning plugin.
 **`реакции.md`** — besides the turn's signals (flirting, explicit talk, stage, mood of the day): `## стадия 1…5`
 (what a relationship stage means to the persona), `## упомянул другую девушку` (jealousy, words from
 `style.jealousOf`), `## флирт первой`, `## скучала`, and scene sections `## сцена`, `## ролевая`, `## секстинг`,
-`## пик`, `## после`.
+`## пик`, `## после`. In the v2 turn the persona also sees how the other person writes (length, lowercase, emoji,
+brackets); whether to mirror it or keep its own manner — a section of yours, e.g. `## как он пишет`; none — the persona decides.
 
 **`words.md`** — sections `## dirty`, `## flirt`, `## scene`, `## photo_ask` (template in Relationship stages),
+`## laugh`, `## meh` (template in Learning),
 `## nude_ask` (New photo), `## nsfw_sticker` (Stickers). A line is `- pattern` (a case-insensitive regex). Unlike
 `реакции.md`, the layers **add up**: the persona adds words to a plugin's template but cannot remove one — so writing
 to the persona's files cannot switch off, for example, the explicit-sticker filter. Templates have no grammatical
@@ -163,7 +167,8 @@ private), `галерея/флирт` (only you, while flirting). See Photos in 
 | `style.chat` | `splitWords`, `dropCommas`, `dropEndDot`, `capsChance`, `maxBubbles`, `lowerStart`, `emojiKeep` — splitting and punctuation (the builder suggests them from statistics) |
 | `style.catchphrases`, `style.anchors` | signature jokes (at most once a day); topics the model likes to repeat (flagged after 3 times) |
 | `style.gifs`, `style.replace`, `style.editor`, `style.jealousOf` | GIF taste; regex replacements; the reply editor; words that make the persona jealous |
-| `behavior.*` | `dayPlan`, `sleep` (incl. `allowedHours`), `voice` (`tinyReply`, `mat`), `media` (`nsfwStickers`), `flirt.initiateP`, `scene.picChance`, `reactions`, `teaseChance` |
+| `style.temperature` | `{"private": 0.8, "group": 1.0}` — own model temperature per place; not set → `llm.temperature` |
+| `behavior.*` | `dayPlan`, `sleep` (incl. `allowedHours`), `voice` (`tinyReply`, `mat`), `media` (`nsfwStickers`), `flirt.initiateP`, `scene.picChance`, `reactions`, `teaseChance`, `groupWorthMin` (v2 turn: in a group nobody asked, a reply goes out only if the persona rated it at least this, 0–10; chatty — low, reserved — high; not set — no filter) |
 | `voice.speakerWav` | a voice sample for TTS |
 | `plugins.recommended`, `plugins.<name>` | plugins to enable when `settings.json` has no `plugins.enabled`; content for a plugin (Easter eggs, trainer settings) |
 
@@ -231,7 +236,7 @@ Turn them on in menu → 🧩 Plugins, without a restart; presets: 🧰 Assistan
 | `eggs` | trigger word → ready reply, no model (`plugins.eggs.items: [{"match": "regex", "replies": […]}]`) |
 | `yandere` | a special mood by the owner's password until the end of the day; flag `yandere`; manner — `## яндере` in `реакции.md` |
 | `relationship` | relationship stages with the owner; detailed role-play from stage `sceneDetailFromStage` (3), private chat only; scene card and the persona's taste in `memory/близость.md` |
-| `learning` | 🎙 the trainer: the persona's account plays the other person, you answer as the persona → `реплики.md`; `/так <right answer>` as a reply to its message; 👍/👎; pet-phrase counts |
+| `learning` | 🎙 the trainer: the persona's account plays the other person, you answer as the persona → `реплики.md`; `/так <right answer>` as a reply to its message; rates the persona's lines by your answers (`зашло / не так`); pet-phrase counts |
 | `attitude` | grudges: who hurt or pleased the persona (in any chat, for long); sorts it out or complains to the owner |
 | `promises` | "I'll send it at lunch" → remembered and kept on time, or an honest "didn't work out" |
 | `free` | a menu button while the persona is busy or asleep (needs Life) |

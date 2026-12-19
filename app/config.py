@@ -186,7 +186,7 @@ class Config:
         sel = settings.pop("persona", None)
         if isinstance(sel, dict):
             raise SystemExit(f"{p}: «persona» — объект, это старый формат (tuning.json). Сейчас там id персоны строкой, "
-                             f"например \"persona\": \"mai\"; перенос старого конфига — python -m tools.migrate (ветка dev)")
+                             f"например \"persona\": \"mai\"")
         pid = persona or os.environ.get("PERSONA") or (sel if isinstance(sel, str) else None)
         base = cls(settings)                    # только чтобы знать paths.data / personas.paths
         roots = persona_roots(base)

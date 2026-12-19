@@ -87,7 +87,7 @@ With all plugins off the persona is still itself, just simpler.
 - ✍️ **Writes first**, 👥 **Sociable** — texts you, other people and groups unprompted
 - 🖼 **Gallery**, 📸 **New photo**, 🎭 **Stickers & GIFs**, 😂 **Memes & humor**
 - 💞 **Relationship stages**, 💢 **Grudges**, 🤞 **Promises**, 💭 **Own ideas** — relationship, grudges and the persona's opinion of itself
-- 🎙 **Learning** — fine-tuning the persona's voice: 👍/👎 and "/так" with the right answer (reply to its message)
+- 🎙 **Learning** — fine-tuning the persona's voice: rating its lines by how you answer them, and "/так" with the right answer (reply to its message)
 - ✏️ **Editor** — a second pass over the reply before sending
 - 🧰 **Work** — your files and notes
 - 🔪 **Yandere mode**, 🥚 **Easter eggs**, 🎭 **Switch persona**

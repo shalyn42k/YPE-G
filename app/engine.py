@@ -417,7 +417,7 @@ class Engine:
         req = ChatRequest(system=HIDDEN_HEADER + "\n\n".join(system) + "\n=== END OF HIDDEN NOTES ===",
                           messages=[*self.db.history(ctx.chat_id), turn_msg],
                           tools=self._tools(ctx), max_tokens=int(self.cfg.get("llm.maxTokens", 1500)),
-                          temperature=self.cfg.get("llm.temperature"))
+                          temperature=self.temperature(ctx))
         steps: list[dict] = []
         ctx.report["steps"] = steps
         try:
@@ -610,6 +610,12 @@ class Engine:
                 await self.channel.typing(chat_id, True)
         except Exception as e:
             log.debug("статус %s: %s", kind, e)
+
+    def temperature(self, ctx) -> float | None:
+        """Температура ответа: style.temperature.group / .private из persona.json (своя для места — число характера),
+        иначе llm.temperature."""
+        t = self.cfg.get("style.temperature." + ("group" if ctx.is_group else "private"))
+        return float(t) if isinstance(t, (int, float)) else self.cfg.get("llm.temperature")
 
     def status(self, kind: str, chat: int | None = None, **info) -> None:
         """Что видно в Telegram: статусы персоны (в сети, прочитала, печатает, отправила) и собеседника (в сети, печатает).

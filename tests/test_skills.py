@@ -2917,27 +2917,59 @@ async def test_style_for_chat_language(tmp_path):
     assert lang.style_for_lang(c) is None
 
 
-async def test_owner_reaction_becomes_example(tmp_path):
-    """👍 владельца на сообщение персоны → «## зашло» в примеры.md, 👎 → «## не так»; пометка к ходу на языке чата; без дублей."""
-    eng, ch = make(tmp_path)
+LEARN = {"plugins": {"enabled": ["learning"]}}
+
+
+def _feedback_chat(eng, pairs, age=3600):
+    """Её реплика → его ответ (None — молчал), по порядку; всё старше окна ответа."""
+    t = time.time() - age
+    for k, (her, his) in enumerate(pairs):
+        eng.db.add_message(OWNER, "out", her, tg_id=100 + k, ts=t)
+        if his is not None:
+            eng.db.add_message(OWNER, "in", his, tg_id=200 + k, ts=t + 30, sender_id=OWNER)
+        t += 120
+
+
+async def test_reply_rates_her_line(tmp_path):
+    """Он засмеялся — реплика в «## зашло», отписался «ок» — в «## не так»; молчание и обычный ответ — не оценка;
+    пометка к ходу на языке чата; второй разбор ничего не дублирует."""
+    eng, ch = make(tmp_path, extra=LEARN)
     from core.chat import feedback
-    eng.db.add_message(OWNER, "out", "ну ок\n\nа ты чё делаешь", tg_id=11)
-    eng.db.add_message(OWNER, "out", "goddess is a heavy contract", tg_id=12)
-    eng.db.add_message(OWNER, "out", "[стикер: кот]", tg_id=13)
-    eng.status("his_reaction", OWNER, msg=11, emoji="👍")
-    eng.status("his_reaction", OWNER, msg=11, emoji="❤️")
-    eng.status("his_reaction", OWNER, msg=12, emoji="🤡")
-    eng.status("his_reaction", OWNER, msg=13, emoji="👍")
     c = octx(eng)
+    await feedback.feedback_sync(c)                       # первый запуск: старое не трогаем
+    _feedback_chat(eng, [("ну ок\n\nа ты чё делаешь", "ахахах ну ты даёшь"), ("goddess is a heavy contract", "ок."),
+                         ("[стикер: кот]", "хахаха"), ("пойду спать", None), ("купила хлеб", "а какой")])
     await feedback.feedback_sync(c)
     body = (tmp_path / "persona" / "примеры.md").read_text()
     assert "## зашло\n- ну ок / а ты чё делаешь\n" in body and body.count("ну ок") == 1
-    assert "## не так\n- goddess is a heavy contract" in body and "стикер" not in body
+    assert "## не так\n- goddess is a heavy contract" in body
+    assert "стикер" not in body and "спать" not in body and "хлеб" not in body
     eng.db.set(f"lang:{OWNER}", "ru")
     n = feedback.liked(Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "привет")]), "")
     assert "ну ок / а ты чё делаешь" in n and "goddess" not in n
     await feedback.feedback_sync(c)
     assert (tmp_path / "persona" / "примеры.md").read_text() == body
+
+
+async def test_reply_rating_waits_for_window_and_counts_reaction(tmp_path):
+    """Окно ответа ещё открыто — не оцениваем; его смеющаяся реакция на её сообщение — смех; 👎 больше ничего не значит."""
+    eng, ch = make(tmp_path, extra=LEARN)
+    from core.chat import feedback
+    c = octx(eng)
+    await feedback.feedback_sync(c)
+    _feedback_chat(eng, [("и чё смотри", None)], age=60)
+    eng.status("his_reaction", OWNER, msg=100, emoji="😂")
+    await feedback.feedback_sync(c)
+    assert not (tmp_path / "persona" / "примеры.md").exists()
+    eng.db.conn.execute("UPDATE messages SET ts=ts-7200")
+    await feedback.feedback_sync(c)
+    body = (tmp_path / "persona" / "примеры.md").read_text()
+    assert "## зашло\n- и чё смотри" in body
+    eng.db.add_message(OWNER, "in", "м", tg_id=301, ts=time.time() - 7000, sender_id=OWNER)
+    eng.db.add_message(OWNER, "out", "а вот и нет", tg_id=302, ts=time.time() - 6900)
+    eng.status("his_reaction", OWNER, msg=302, emoji="👎")
+    await feedback.feedback_sync(c)
+    assert "а вот и нет" not in (tmp_path / "persona" / "примеры.md").read_text()
 
 
 async def test_same_photo_not_twice_in_one_turn(tmp_path):
@@ -2952,19 +2984,6 @@ async def test_same_photo_not_twice_in_one_turn(tmp_path):
     assert "goes out right after" in await gallery.media_send(c, kind="me")
     assert "NOT sent a second time" in await gallery.media_send(c, kind="me")
     assert len(c.report["after_text"]) == 1
-
-
-async def test_reaction_changed_mind_moves_example(tmp_path):
-    """Было 👍, стало 👎 — реплика уходит из «зашло» в «не так»."""
-    eng, ch = make(tmp_path)
-    from core.chat import feedback
-    eng.db.add_message(OWNER, "out", "и чё смотри", tg_id=21)
-    eng.status("his_reaction", OWNER, msg=21, emoji="👍")
-    await feedback.feedback_sync(octx(eng))
-    eng.status("his_reaction", OWNER, msg=21, emoji="👎")
-    await feedback.feedback_sync(octx(eng))
-    body = (tmp_path / "persona" / "примеры.md").read_text()
-    assert body.count("и чё смотри") == 1 and "## не так\n- и чё смотри" in body
 
 
 async def test_flip_note_on_dirty_joke(tmp_path):
@@ -4032,3 +4051,15 @@ def test_replicas_unknown_topic_private_for_guests(tmp_path):
     assert {i["topic"] for i in replicas.pick(guest, "как дела")} == {"день"}
     owner = Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "как дела")])
     assert {i["topic"] for i in replicas.pick(owner, "как дела")} == {"", "день", "наше"}
+
+
+def test_their_style_signal(tmp_path):
+    """Как он пишет — факт для «подумать»: мало сообщений — ничего; коротко, строчными, без точек, со скобками."""
+    eng, ch = make(tmp_path)
+    from core.core import signals
+    c = Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "ну чё")])
+    assert signals.their_style(c) is None
+    for t in ["привет))", "ну чё там", "го гулять)))", "да не знаю", "ща буду"]:
+        eng.db.add_message(OWNER, "in", t, sender_id=OWNER)
+    st = signals.their_style(c)
+    assert "short" in st and "lowercase" in st and "no punctuation" in st and "brackets" in st and "no emoji" in st

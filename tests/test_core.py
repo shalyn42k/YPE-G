@@ -283,7 +283,7 @@ def test_old_persona_object_hints_migrate(tmp_path, monkeypatch):
     _setup_instance(tmp_path, monkeypatch, settings={"persona": {"name": "Вика", "dir": "/persona"}})
     with pytest.raises(SystemExit) as e:
         Config.load()
-    assert "tools.migrate" in str(e.value)
+    assert "старый формат" in str(e.value)
 
 
 def test_settings_path_is_directory(tmp_path, monkeypatch):

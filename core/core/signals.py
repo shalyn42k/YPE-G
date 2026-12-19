@@ -2,7 +2,7 @@
 решает шаг «подумать» по реакции.md персоны. Здесь нет слов персоны и нет указаний «как ответить».
 Тексты — на английском; имена того, что делает собеседник (his_kind), — ключи разделов реакции.md, они как есть.
 
-Восприятие (время, язык, что делает собеседник), факты (что персона отправила, обещания, повторы, отказы,
+Восприятие (время, язык, что делает собеседник, как он пишет), факты (что персона отправила, обещания, повторы, отказы,
 недосказанное) и кубики тюнинга (behavior.voice, behavior.share): «можно коротко», «можно мат», «можно стикер/фото/мем».
 Сигналы плагинов и модулей «жизни» — в их собственных файлах (@hook("signals")).
 """
@@ -71,7 +71,35 @@ def perception(ctx):
     if ctx.batch:
         k = his_kind(ctx)
         out.append("the other person: " + (", ".join(k) if k else "just chatting"))
+        if st := their_style(ctx):
+            out.append(st)
     return out
+
+
+EMOJI = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF]")
+
+
+def their_style(ctx, n: int = 12) -> str | None:
+    """Как пишет этот человек — по его последним сообщениям здесь: длина, строчные, точки, эмодзи, скобки. Только факт:
+    подстраиваться или писать по-своему — раздел реакции.md персоны (нет раздела — она сама решает)."""
+    rows = [r for r in ctx.db.recent_messages(ctx.chat_id, limit=4 * n) if r["direction"] == "in"
+            and (not ctx.is_group or r["sender_id"] == ctx.user_id) and (r["text"] or "").strip()
+            and not r["text"].startswith("[")][-n:]
+    if len(rows) < 4:
+        return None
+    texts = [r["text"].strip() for r in rows]
+    avg = sum(map(len, texts)) / len(texts)
+    out = [f"messages of ≈{round(avg)} characters" + (" (short)" if avg < 25 else " (long)" if avg > 120 else "")]
+    letters = [t for t in texts if t[0].isalpha()]
+    if letters and sum(t[0].islower() for t in letters) >= 0.8 * len(letters):
+        out.append("starts in lowercase")
+    if sum(t[-1] not in ".!?…" for t in texts) >= 0.8 * len(texts):
+        out.append("no punctuation at the end")
+    k = sum(bool(EMOJI.search(t)) for t in texts) / len(texts)
+    out.append("emoji often" if k >= 0.5 else "emoji rarely" if k > 0.1 else "no emoji")
+    if sum(")" in t and "(" not in t for t in texts) >= 0.3 * len(texts):
+        out.append("smiles with brackets ))")
+    return "how they write: " + ", ".join(out)
 
 
 @hook("signals", order=5)

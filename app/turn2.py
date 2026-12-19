@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("turn2")
 
-THOUGHT_KEYS = ("other", "answer", "reply_to", "feel", "want", "form", "length", "use", "serious", "task")
+THOUGHT_KEYS = ("other", "answer", "reply_to", "feel", "want", "form", "length", "use", "serious", "task", "worth")
 FORMS = ("text", "sticker", "photo", "gif", "meme", "voice", "reaction", "silence")
 FORM_TOOLS = {"sticker": ["sticker_send", "sticker_find"], "photo": ["media_send"], "gif": ["gif_send"],
               "meme": ["media_send"], "voice": ["voice_send"], "reaction": ["react_message"]}
@@ -47,7 +47,8 @@ Return ONLY JSON, no explanations:
  "length": "how many messages: 1 | 1-2 | 2-3 | 3-5",
  "use": "for sticker/gif — what about; for photo — which photo of yourself; for meme — id; for reaction — emoji; else empty",
  "serious": true/false — a serious conversation (they feel bad, something important) — then no games,
- "task": true/false — they ask you to do something practical (notes, files, find something)}
+ "task": true/false — they ask you to do something practical (notes, files, find something),
+ "worth": 0–10 — how much this reply is worth sending at all (0 — empty filler, 10 — you really have something to say)}
 A form other than text — only if it is listed in "allowed this time" (or they ask for a photo/sticker themselves)."""
 
 SAY = ("[Your thought for this reply — hidden, do not retell or mention it]\n{thought}\n"
@@ -116,7 +117,18 @@ def parse_thought(text: str) -> dict:
     for k in ("other", "feel", "want", "length", "use"):
         t[k] = " ".join(str(t.get(k) or "").split())[:200]
     t["serious"], t["task"] = bool(t.get("serious")), bool(t.get("task"))
+    w = str(t.get("worth", "")).strip()
+    t["worth"] = max(0, min(10, int(float(w)))) if re.fullmatch(r"\d+(\.\d+)?", w) else None
     return t
+
+
+def unworthy(ctx, t: dict) -> bool:
+    """В группе, где к персоне не обращались, реплика уходит, только если её самооценка worth не ниже
+    behavior.groupWorthMin из persona.json (болтливая — низкий порог, сдержанная — высокий). Нет порога — не фильтруем."""
+    floor = ctx.cfg.get("behavior.groupWorthMin")
+    if floor is None or not ctx.is_group or ctx.service or t.get("form") == "silence" or t.get("worth") is None:
+        return False
+    return not any(getattr(m, "mentioned", False) for m in ctx.batch) and t["worth"] < float(floor)
 
 
 META = re.compile(r"^\s*(#{2,}\s|\*\*?(мысль|thought|ответ|answer)\b)|output it as a message|could you do that\?", re.I)
@@ -233,6 +245,9 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
     t = await think(engine, ctx, sig, ctxn)
     if t["form"] == "silence" and ctx.service and "NO_REPLY" not in str(ctx.service):
         t["form"] = "text"                              # служебный ход без права промолчать (напомнить, передать) — пишем
+    if unworthy(ctx, t):
+        engine.db.event("worth_skip", chat=ctx.chat_id, worth=t["worth"], floor=ctx.cfg.get("behavior.groupWorthMin"))
+        t["form"] = "silence"
     if t["form"] == "silence":
         await engine._turn_done(ctx)
         return []
@@ -251,7 +266,7 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
     ctx.report["hidden"] = "\n\n".join([*system, *notes])      # the leak filter (no_leak) checks the reply against it
     req = ChatRequest(system=HIDDEN_HEADER + "\n\n".join(system) + "\n=== END OF HIDDEN NOTES ===",
                       messages=[*engine.db.history(ctx.chat_id), turn_msg], tools=_tools(engine, ctx, t),
-                      max_tokens=int(engine.cfg.get("llm.maxTokens", 1500)), temperature=engine.cfg.get("llm.temperature"),
+                      max_tokens=int(engine.cfg.get("llm.maxTokens", 1500)), temperature=engine.temperature(ctx),
                       reasoning=engine.cfg.get("chat.v2.reasoning", "none"))
     steps: list[dict] = []
     ctx.report["steps"] = steps

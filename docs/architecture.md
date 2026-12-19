@@ -253,7 +253,10 @@ budget, anything acting on behalf of the persona outside the owner's chat.
   "after release". A hotfix users must know they have (security, the bot fails to start or loses data) is a PATCH
   version: `VERSION` bumped, `CHANGELOG` entry, tag; the Release page can follow later.
 - Urgent (security, fails to start, data loss) — out at once. Not urgent — batched into the next hotfix.
-- Until development moves into the public repo (§11), only hotfixes go there between releases.
+- Development happens in the public repo on the branch `dev` (CI on every push). `main` is what users clone: it
+  changes only by a release (merge `dev` → `main` + tag) or a hotfix (a commit on `main`, then merged into `dev`).
+  Both branches hold the same tree — no exclude list, no copying. The owner's own tools plug into the owner's run from
+  the private repo; the engine never needs them.
 - Weekly dependency update PRs (Dependabot), checked by CI.
 
 **Tests**
@@ -304,14 +307,13 @@ Each step is its own patch; the live persona keeps working.
 1. The cleanup session finishes: genderless engine text (in English), explicit vocabulary moved to persona files.
 2. Public repo with a clean history (0.5.2): `app/`, `core/`, `plugins/` (with `learning` — the replica trainer),
    `personas/mai`, `personas/max`, `tests/`, `docs/` (`README.md` en, `README.ru.md`, `setup.md`, `architecture.md`),
-   a short English `CLAUDE.md` (`release/CLAUDE.md`), `tools/tg_login.py`, the core of `tools/builder` the panel's persona
+   a short English `CLAUDE.md`, `tools/tg_login.py`, the core of `tools/builder` the panel's persona
    assembly needs (parse, build, check, stats, compare, manner, replay, sim), Docker files, `env.example`,
    `settings.example.json`. Out: `anya`, the owner's tools (`brain.py`, `photo_server.py`, builder `ab`/`models`/
    `replicas`/`prompt`/`export`, `scenarios`, `migrate`, `import_telegram`), `pcsleep` and its agents, other `docs/`.
-   The list is `release-exclude.txt`; `tools/release_tree.py` builds the tree — a bridge for the first copy, removed
-   once the owner's tools live in the private repo (decision 2). Next release: `tools/eval/` (scenarios + run + judge),
-   `learning` prompts in English.
-3. `pyproject.toml` + `uv.lock`, tagged images, Dependabot.
+   Done; development moved to the public repo right after (decision 2): no exclude list, no tree builder. Next
+   release: `tools/eval/` (scenarios + run + judge), `learning` prompts in English.
+3. `pyproject.toml` + `uv.lock`, tagged images (Dependabot is on).
 4. Architecture test with the whitelist.
 5. Switch to v2 → a week → delete v1.
 6. Turn as a chain of steps; split `engine.py`.

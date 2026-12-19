@@ -258,7 +258,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except ModuleNotFoundError as e:   # инструменты разработки не входят в main (release-exclude.txt)
+    except ModuleNotFoundError as e:   # личные инструменты владельца подключаются только в его запуске
         if not (e.name or "").startswith("tools."):
             raise
-        raise SystemExit(f"этой команды нет в этой сборке ({e.name}): она для разработки — есть в ветке dev")
+        raise SystemExit(f"этой команды нет в этой сборке ({e.name})")
