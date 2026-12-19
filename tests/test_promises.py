@@ -29,6 +29,7 @@ async def test_promise_remembered_and_kept_on_time(tmp_path, monkeypatch):
     items = P.open_items(me)
     assert len(items) == 1 and items[0]["what"] == "прислать ему фото"
     assert "прислать ему фото" in P.promise_note(me, "")                    # про фото напомнил владелец — помнится
+    assert "прислать ему фото" in P.promise_signal(me)                      # v2 — тем же фактом
     assert P.promise_note(Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "я только проснулся")]), "") is None   # не напоминает без повода
     assert P.promise_note(Ctx(eng, GUEST, "guest", GUEST, [msg(GUEST, "привет")]), "") is None
     said = []

@@ -115,22 +115,33 @@ def his_flirt(ctx) -> str | None:
     return None
 
 
+def _manner_pool(ctx) -> list[str]:
+    lang = chat_lang(ctx)
+    return [x for x in examples(ctx, "переворот", 60) if detect(x, 6) in (lang, None)]
+
+
+def _scene_on(ctx, what: str | None, c: dict) -> bool:
+    return what == "scene" or (hot(ctx) and c.get("mode") != "нет")
+
+
 @hook("notes", order=42)
-def flip(ctx, topic):
+def scene_note(ctx, topic):
+    """Идёт сцена с владельцем — карточка сцены (где вы, поза, кто ведёт, что уже было, фаза), её желания, манера,
+    правила подробностей и фото. Пометка и в v1, и в v2: в v2 её получает шаг «сказать» — без неё ответ теряет, кто где
+    (живой случай 2026-12-19: поставила его на колени, а через реплику «коленки натёрла» сама)."""
     if ctx.service or not ctx.batch or not ctx.is_owner or ctx.is_group or S.minor(ctx):
         return None
     what = his_flirt(ctx)
     if not what:
         return None
-    lang = chat_lang(ctx)
-    pool = [x for x in examples(ctx, "переворот", 60) if detect(x, 6) in (lang, None)]
-    manner = (" Manner — like here (not verbatim): " + " · ".join(f"«{x}»" for x in random.sample(pool, min(4, len(pool))))
-              if pool else "")
     from core.chat import scene
     c = scene.card(ctx)
     if what == "scene" and c.get("mode") == "нет":
         return None                     # карточка видит: разговор ушёл в обычную тему — сцены нет, пока владелец сам не вернёт
-    if what == "scene" or (hot(ctx) and c.get("mode") != "нет"):
+    if _scene_on(ctx, what, c):
+        pool = _manner_pool(ctx)
+        manner = (" Manner — like here (not verbatim): " + " · ".join(f"«{x}»" for x in random.sample(pool, min(4, len(pool))))
+                  if pool else "")
         detail = detail_ok(ctx)
         ctx.dice("сцена: " + (c.get("mode") or "идёт") + (f" · {c['phase']}" if c.get("phase") else "")
                  + (" · подробно можно" if detail else ""))
@@ -140,7 +151,24 @@ def flip(ctx, topic):
                 + (DETAIL if detail else "Through hints and words, no explicit descriptions. ")
                 + (RP_PIC if c.get("mode") == "ролевая" else "Photos from «флирт» are fine now if they fit the scene.")
                 + ask_pic(ctx) + ("" if c.get("mode") == "ролевая" else tease_pic(ctx)) + manner + "]")
+    return None
+
+
+@hook("notes", order=42)
+def flip(ctx, topic):
+    """Он флиртует или пошлит вне сцены — манера «переворота» (v1; в v2 это реакции.md и сигнал «что он делает»)."""
+    if ctx.service or not ctx.batch or not ctx.is_owner or ctx.is_group or S.minor(ctx):
+        return None
+    what = his_flirt(ctx)
+    if not what:
+        return None
     from core.chat import scene
+    c = scene.card(ctx)
+    if what == "scene" or _scene_on(ctx, what, c):
+        return None                     # сцена — это scene_note
+    pool = _manner_pool(ctx)
+    manner = (" Manner — like here (not verbatim): " + " · ".join(f"«{x}»" for x in random.sample(pool, min(4, len(pool))))
+              if pool else "")
     how = scene.section(ctx, "пошлит / двусмысленность" if what == "dirty" else "флиртует")
     if not pool and not how:
         return None

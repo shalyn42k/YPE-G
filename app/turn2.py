@@ -131,6 +131,29 @@ def unworthy(ctx, t: dict) -> bool:
     return not any(getattr(m, "mentioned", False) for m in ctx.batch) and t["worth"] < float(floor)
 
 
+ACTION_LINE = re.compile(r"^\s*\*[^*\n]+\*\s*$")
+
+
+def cap_lines(text: str | None, length: str) -> tuple[str | None, int]:
+    """Не больше сообщений, чем решила мысль (верхняя граница «length» + 1 запаса). Ремарки в звёздочках — действия
+    в ролевой, не реплики: не считаются, но всего строк — не больше вдвое. Режется хвост. → (текст, сколько срезано)."""
+    nums = [int(x) for x in re.findall(r"\d+", length or "")]
+    if not text or not nums:
+        return text, 0
+    allow = max(nums) + 1
+    lines = text.split("\n")
+    kept, said, total = [], 0, 0
+    for i, ln in enumerate(lines):
+        if ln.strip():
+            spoken = not ACTION_LINE.match(ln)
+            if (spoken and said >= allow) or total >= 2 * allow:
+                cut = sum(1 for x in lines[i:] if x.strip())
+                return "\n".join(kept).rstrip(), cut
+            said, total = said + spoken, total + 1
+        kept.append(ln)
+    return text, 0
+
+
 META = re.compile(r"^\s*(#{2,}\s|\*\*?(мысль|thought|ответ|answer)\b)|output it as a message|could you do that\?", re.I)
 
 
@@ -282,7 +305,9 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
     ctx.report["usage"] = _sum_usage(steps)
     engine.db.event("turn", chat=ctx.chat_id, role="chat", turn="v2", service=bool(ctx.service), model=result.ref,
                     **ctx.report["usage"])
-    text = drop_meta(result.text)
+    text, cut = cap_lines(drop_meta(result.text), t.get("length", ""))
+    if cut:
+        engine.db.event("suppressed", what="over_length", chat=ctx.chat_id, length=t.get("length"), lines=cut)
     if t.get("reply_to") and text and "[[reply_to:" not in text:
         text = f"[[reply_to:{t['reply_to']}]] {text}"
     if engine.should_rethink(ctx, added):

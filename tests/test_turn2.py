@@ -198,3 +198,29 @@ def test_persona_json_may_set_worth_floor_and_temperature():
     from app.config import persona_layer
     layer = persona_layer({"behavior": {"groupWorthMin": 6}, "style": {"temperature": {"group": 1.0}}})
     assert layer["behavior"]["groupWorthMin"] == 6 and layer["style"]["temperature"] == {"group": 1.0}
+
+
+async def test_v2_say_gets_scene_card(tmp_path, monkeypatch):
+    """v2: идёт сцена — карточка (где вы, поза, кто ведёт) доходит до шага «сказать», иначе ответ теряет, кто где."""
+    import time as _t
+    eng, ch = make(tmp_path, [thought(), ChatResult("*веду языком медленно*\nвот так", [], "x:y")], extra=V2)
+    monkeypatch.setattr("core.core.signals.random.random", lambda: 0.99)
+    eng.db.add_message(OWNER, "out", "сними футболку")
+    eng.db.add_message(OWNER, "out", "пока я не разрешу")
+    eng.db.set("scene:card", {"mode": "ролевая", "where": "кровать", "pose": "он на коленях", "lead": "она",
+                              "phase": "разгон", "ts": _t.time()})
+    monkeypatch.setattr("core.chat.flirt.hot", lambda ctx: True)
+    await eng.reply([msg(OWNER, "что дальше", mid=5)])
+    turn = eng.llm.reqs[1].messages[-1]["content"]
+    assert "you want: смутить его" in turn and "он на коленях" in turn and "intimate scene" in turn
+
+
+def test_cap_lines_keeps_thought_length_and_actions():
+    """Мысль «2-3» → не больше 4 реплик; ремарки в звёздочках не считаются, но всего строк — не больше 8."""
+    from app.turn2 import cap_lines
+    text = "\n".join(["*встаю*", "иди сюда", "*беру за руку*", "раз", "два", "три", "четыре", "пять"])
+    out, cut = cap_lines(text, "2-3")
+    assert out.split("\n") == ["*встаю*", "иди сюда", "*беру за руку*", "раз", "два", "три"] and cut == 2
+    assert cap_lines("а\nб", "1") == ("а\nб", 0) and cap_lines("а\nб\nв", "") == ("а\nб\nв", 0)
+    many = "\n".join(["*a*"] * 10 + ["ok"])
+    assert len(cap_lines(many, "1")[0].split("\n")) == 4

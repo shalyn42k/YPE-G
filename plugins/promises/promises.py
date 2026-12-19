@@ -15,7 +15,7 @@ import re
 import random
 import time
 
-from app.sdk import ask, every, hook, plugin_cfg, thoughts
+from app.sdk import ask, every, hook, plugin_cfg, signal, thoughts
 from app.sdk import state as S
 
 KEY = "promises"
@@ -105,6 +105,17 @@ def promise_note(ctx, topic):
     return ("[You promised the owner (not due yet): " + "; ".join(f"{p['what']} — by {S.hm(tz, p['due'])}" for p in items)
             + ". The owner brought it up — answer to the point; doing it earlier is fine, cancelling — say so honestly. "
             "Do not remind about it yourself and do not keep repeating that you remember.]")
+
+
+@signal(order=12)
+def promise_signal(ctx):
+    """v2: то же, что promise_note, фактом — только когда владелец сам об этом."""
+    if not _his_dm(ctx) or not ctx.batch or not ABOUT.search(ctx.text or ""):
+        return None
+    tz = S.her_tz(ctx)
+    items = [p for p in open_items(ctx) if time.time() < p["due"]]
+    return ("you promised them (not due yet; they brought it up): "
+            + "; ".join(f"{p['what']} — by {S.hm(tz, p['due'])}" for p in items)) if items else None
 
 
 PHOTO = re.compile(r"фот|селфи|сним|photo|pic", re.I)   # откровенные просьбы — words.md «## nude_ask»

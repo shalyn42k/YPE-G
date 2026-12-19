@@ -3194,10 +3194,10 @@ def test_scene_detail_only_owner_stage3(tmp_path, monkeypatch):
     c = Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "Я без футболки, жду команды")])
     monkeypatch.setattr("core.life.state.stage", lambda ctx: 3)
     monkeypatch.setattr("app.plugins.plugin_cfg", lambda ctx, n: {"sceneDetailFromStage": 3})
-    assert flirt.detail_ok(c) and "detailed and explicit" in flirt.flip(c, "")
-    assert "without euphemisms" in flirt.flip(c, "") and "no empty promises" in flirt.flip(c, "")   # прямо и двигает сцену
+    assert flirt.detail_ok(c) and "detailed and explicit" in flirt.scene_note(c, "")
+    assert "without euphemisms" in flirt.scene_note(c, "") and "no empty promises" in flirt.scene_note(c, "")   # прямо и двигает сцену
     monkeypatch.setattr("core.life.state.stage", lambda ctx: 2)
-    assert not flirt.detail_ok(c) and "no explicit descriptions" in flirt.flip(c, "")
+    assert not flirt.detail_ok(c) and "no explicit descriptions" in flirt.scene_note(c, "")
     monkeypatch.setattr("core.life.state.stage", lambda ctx: 3)
     monkeypatch.setattr("app.plugins.plugin_cfg", lambda ctx, n: {"sceneDetailFromStage": 0})
     assert not flirt.detail_ok(c)                                   # выключено
@@ -3226,9 +3226,9 @@ def test_scene_tease_pic_and_rp_lines(tmp_path, monkeypatch):
     monkeypatch.setattr("core.chat.gallery.gal", lambda ctx: {"items": [
         {"id": "7", "kind": "me", "flirt": True, "private": True, "file": str(pic), "description": "en / в зеркале спиной"}]})
     monkeypatch.setattr("random.random", lambda: 0.0)
-    out = flirt.flip(c, "")
+    out = flirt.scene_note(c, "")
     assert "warm them up yourself" in out and "id 7: в зеркале спиной" in out
-    assert "подогрей" not in flirt.flip(c, "")                     # только что кидалось — не подряд
+    assert "подогрей" not in flirt.scene_note(c, "")                     # только что кидалось — не подряд
 
 
 def test_scene_not_from_making_a_video_and_ends_when_talk_moves_on(tmp_path, monkeypatch):
@@ -3408,7 +3408,7 @@ async def test_scene_card_wants_and_manner_from_persona(tmp_path, monkeypatch):
     eng.db.set("scene:card", {"mode": "ролевая", "where": "кровать", "pose": "она сверху", "lead": "она",
                               "happened": "сняла с него футболку", "phase": "пик", "ts": time.time()})
     c = Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "я без футболки, жду команды")])
-    out = flirt.flip(c, "")
+    out = flirt.scene_note(c, "")
     assert "this is role-play" in out.lower() and "она сверху" in out and "кусать за шею" in out and "грубо без игры" in out
     assert "веду и дразню" in out and "КАПС и дааа" in out and "detailed and explicit" in out
     assert "командуй" not in out and "дерзость" not in out               # характер не из кода
@@ -3894,10 +3894,10 @@ def test_no_own_photo_dice_in_roleplay(tmp_path, monkeypatch):
     monkeypatch.setattr(flirt, "tease_pic", lambda ctx: called.append(1) or " ПОДОГРЕЙ")
     c = Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "ммм")])
     eng.db.set("scene:card", {"mode": "ролевая", "ts": _t.time()})
-    note = flirt.flip(c, "") or ""
+    note = flirt.scene_note(c, "") or ""
     assert "only if they ask" in note and "warm them up" not in note and not called
     eng.db.set("scene:card", {"mode": "секстинг", "ts": _t.time()})
-    assert "ПОДОГРЕЙ" in (flirt.flip(c, "") or "")
+    assert "ПОДОГРЕЙ" in (flirt.scene_note(c, "") or "")
 
 
 
