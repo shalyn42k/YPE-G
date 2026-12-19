@@ -22,7 +22,8 @@ log = logging.getLogger("turn2")
 
 THOUGHT_KEYS = ("other", "answer", "reply_to", "feel", "want", "form", "length", "use", "serious", "task", "worth")
 FORMS = ("text", "sticker", "photo", "gif", "meme", "voice", "reaction", "silence")
-FORM_TOOLS = {"sticker": ["sticker_send", "sticker_find"], "photo": ["media_send"], "gif": ["gif_send"],
+FORM_TOOLS = {"sticker": ["sticker_send", "sticker_find"], "photo": ["media_send", "photo_take"],   # photo_take — новый кадр (photogen)
+              "gif": ["gif_send"],
               "meme": ["media_send"], "voice": ["voice_send"], "reaction": ["react_message"]}
 TEXT_TOOLS = ["memory_search", "people_recall", "quote_myself"]
 
@@ -171,7 +172,8 @@ def render(t: dict) -> str:
              f"start the first bubble with [[reply_to:{t['reply_to']}]] (quotes their message)" if t.get("reply_to") else "",
              "a serious conversation — no games or teasing" if t.get("serious") else ""]
     tool = {"sticker": "sticker — sticker_send (about — what about); text after the sticker only if you decided so, else NO_REPLY",
-            "photo": "a photo of yourself — FIRST call media_send kind \"me\" (query — which one), then a line of text. "
+            "photo": "a photo of yourself — FIRST call photo_take (a new shot of you right now, if you have it) or "
+                     "media_send kind \"me\" (one you already have; query — which one), then a line of text. "
                      "Do not write \"here you go\" if the photo was not sent",
             "gif": "gif — gif_send; no text or a couple of words", "meme": "meme — media_send kind \"meme\" (id)",
             "voice": "voice message — voice_send; then NO_REPLY",

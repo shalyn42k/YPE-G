@@ -224,3 +224,12 @@ def test_cap_lines_keeps_thought_length_and_actions():
     assert cap_lines("а\nб", "1") == ("а\nб", 0) and cap_lines("а\nб\nв", "") == ("а\nб\nв", 0)
     many = "\n".join(["*a*"] * 10 + ["ok"])
     assert len(cap_lines(many, "1")[0].split("\n")) == 4
+
+
+async def test_v2_photo_form_can_take_a_new_photo(tmp_path):
+    """v2, форма «фото»: кроме фото из галереи — и новый кадр (photo_take плагина photogen), как было в v1;
+    без плагина инструмента нет."""
+    eng, ch = make(tmp_path, [thought(form="photo", use="я в пижаме"), ChatResult("держи", [], "x:y")],
+                   extra={**V2, "plugins": {"enabled": ["relationship", "photogen"]}})
+    await eng.reply([msg(OWNER, "кинь фото как ты сейчас", mid=7)])
+    assert {"media_send", "photo_take"} <= {t["name"] for t in eng.llm.reqs[1].tools}
