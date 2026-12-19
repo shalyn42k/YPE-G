@@ -1,0 +1,284 @@
+# YPE-G setup guide
+
+One guide for running YPE-G, building your own persona and writing a plugin. Start with the
+[README](README.md) for installation; come here for details.
+
+- [Models](#models)
+- [Running without Docker](#running-without-docker)
+- [Your persona](#your-persona): files, `persona.json`, questionnaire
+- [`settings.json`](#settingsjson)
+- [Plugins](#plugins): what is included, writing your own
+
+File and section names inside a persona folder are still in Russian (`правила/`, `факты/`, `реакции.md`…). They are
+keys the code looks up; the text inside is in your persona's language. Latin names come in a later release.
+
+---
+
+## Models
+
+`settings.json` → `models.chat` = `provider:model`; the key goes in `.env`.
+
+| Provider | Example | Key |
+|---|---|---|
+| OpenRouter | `openrouter:deepseek/deepseek-v4.1-flash` | `OPENROUTER_API_KEY` |
+| Anthropic (prompt caching) | `anthropic:<model>` | `ANTHROPIC_API_KEY` |
+| OpenAI | `openai:<model>` | `OPENAI_API_KEY` |
+| Gemini (direct) | `gemini:gemini-3.6-flash` | `GEMINI_API_KEY` |
+| DeepSeek, Groq, Mistral | `deepseek:<model>`, `groq:…`, `mistral:…` | `DEEPSEEK_API_KEY` … |
+| Ollama, LM Studio, llama.cpp (local) | `ollama:qwen3:8b` | none |
+| any OpenAI-compatible | a `providers` section | `api_key_env` |
+
+Roles: `chat` — the conversation, and everything the persona writes to people; `service` — background work (diary,
+group decisions, nightly memory, building a persona from a chat export); `vision` — pictures; `fallback` — models to
+try if the main one fails. A model without tool calling: `"providers": {"ollama": {"tools": false}}`.
+
+## Running without Docker
+
+`settings.example.json` has `"paths": {"data": "/data"}` — a path inside the container. Without Docker set it to
+`"./data"`, install the dependencies (`pip install -r requirements.txt`, Python 3.12) and run `python -m app.main`
+(`--console` to chat in the terminal).
+
+---
+
+## Your persona
+
+A persona is a folder: `personas/<id>/` (fictional, in git) or `data/personas/<id>/` (private, outside git). It holds
+the personality, writing style, facts and `persona.json`. Everything about one particular run — the owner, people,
+Telegram, models, keys — is in `settings.json`, not in the persona folder. The engine is the same for everyone: what
+makes a persona unique lives in its folder, the code only holds mechanics.
+
+Examples: `personas/max` — the full file set; `personas/mai` — two languages (`STYLE.ru.md` / `STYLE.en.md`),
+real replies in `реплики.md`, scene sections in `реакции.md`. Check a folder: `python -m tools.builder check <folder>`.
+Three ways to start: copy an example; build a draft from your own Telegram chat export (menu → 🎭 Persona →
+🛠 Build from chat export, or `python -m tools.builder build <export> --who "<name>"`); or answer the
+[questionnaire](#questionnaire). A persona based on a real person's messages — only with that person's consent.
+
+### Files
+
+```
+persona.json
+IDENTITY.md  SOUL.md  STYLE.md  USER.md  MEMORY.md  примеры.md
+правила/   rules by situation
+факты/     facts by topic
+memory/    юмор.md  mood.md  life-log.md     — starting notes
+```
+
+| File | Required | What is inside | How it is used |
+|---|---|---|---|
+| `persona.json` | yes | id, name, time zone, city, style, behaviour (below) | merged into the config |
+| `SOUL.md` | yes | who the persona is, character, how its messages look, its life, limits | always in the prompt |
+| `STYLE.md` | yes | how it writes: 20–50 real-looking replies by section, bubbles split with « / »; what it never does | always in the prompt |
+| `IDENTITY.md` | no | name, role, pronouns, vibe, emoji, avatar + a one-line card | always in the prompt |
+| `USER.md` | no | who the owner is to the persona (no real data in git) | always in the prompt |
+| `MEMORY.md` | no | long-term memory; keep its "how I keep memory" and safety sections | always in the prompt; the nightly memory writes it |
+| `примеры.md` | no | phrases by situation (sections below) | editor, reactions, sleep |
+| `реплики.md` | no | real replies `- they: … → me: …` by topic (`## утро`…), bubbles with « / »; any two labels | each turn: up to `persona.replicas` (10) examples of the persona's manner |
+| `scenarios.md` | no | replica topics and their tags (below) | the trainer's topics; which replicas may be shown outside the owner's chat |
+| `words.md` | no | words the code recognises: flirt, explicit talk, scene actions, explicit photo requests | added to the plugins' templates |
+| `реакции.md` | no | how the persona reacts: `## <signal>` sections | turn v2, the "think" step; a section here wins over a plugin's template |
+| `STYLE.ru.md`, `STYLE.en.md` | no | manner in one language; `STYLE.md` then holds only what is common | only the chat language's file is in the prompt |
+| `факты/*.md` | no | facts by topic, with `keys` | added when the topic comes up |
+| `правила/*.md` | no | behaviour by situation, with `when:` | always / by words / by flag |
+| `memory/*.md` | no | starting notes (humour, mood, small things of the day) | read and appended by the engine |
+
+What is always in the prompt is `persona.json → files` (default: IDENTITY, SOUL, USER, MEMORY, STYLE).
+
+**Layers.** A file is looked up top-down: `paths.state` (the working folder, `data/<id>/` by default) → the persona
+folder → `persona/` of enabled plugins. The bot writes only to `paths.state`, so the persona folder can be read-only
+(compose mounts `personas/` with `:ro`). Keep `paths.state` separate from the persona folder — the bot warns at start
+if they are the same. A persona file with the same path as a plugin's file overrides it.
+
+**`факты/<topic>.md`**
+
+```
+---
+keys: [bike, cycling, ride]
+---
+- Rides every day, less in winter.
+```
+
+`keys` are words or word stems, lower case: one appears in the conversation → the file is added (up to `loreBudget`
+characters, 1800 by default). A key matches from the start of a word; a key of 4+ letters may also follow a prefix.
+Keys shorter than 4 letters catch too much — `builder check` warns about them. Mark uncertain facts as such in the text.
+
+**`правила/<situation>.md`**
+
+```
+---
+when: always | keys | <flag>
+keys: [word, …]          # for when: keys
+---
+rule text
+```
+
+Engine flags: `night_or_asleep`, `group`. Several values with commas. Plugins add their own (see `flags` in
+`plugin.json`).
+
+**`примеры.md`** — sections `## <key>`, items `- …`. They are samples of manner, not lines to paste. No section →
+the engine uses neutral defaults. `## зашло` / `## не так` fill themselves: react to the persona's message in your
+private chat (👍 ❤️ 🔥 😂 — good, 👎 🤡 💩 — not like that). Other keys: `подкол` (comebacks to a joke), `мем`
+(reactions to a meme), `образы` (bad → good comparisons), `прощание` (goodnight), `мат` (swear words, if any),
+`сонная` (sleepy mumbling), `поторопить` (teasing while you type), `коротко` (1–3 word answers), `реакции` (emoji
+reactions instead of a reply).
+
+**`scenarios.md`** — `## <topic>` sections, optionally `! tags: flirt, scene, private`. `private` — about you two,
+never an example in other chats; `scene` — explicit, only once a scene with the owner is going on. **A topic of
+`реплики.md` that is missing from `scenarios.md` counts as private.** No file of your own → the template of the
+Learning plugin.
+
+**`реакции.md`** — besides the turn's signals (flirting, explicit talk, stage, mood of the day): `## стадия 1…5`
+(what a relationship stage means to the persona), `## упомянул другую девушку` (jealousy, words from
+`style.jealousOf`), `## флирт первой`, `## скучала`, and scene sections `## сцена`, `## ролевая`, `## секстинг`,
+`## пик`, `## после`.
+
+**`words.md`** — sections `## dirty`, `## flirt`, `## scene`, `## photo_ask` (template in Relationship stages),
+`## nude_ask` (New photo), `## nsfw_sticker` (Stickers). A line is `- pattern` (a case-insensitive regex). Unlike
+`реакции.md`, the layers **add up**: the persona adds words to a plugin's template but cannot remove one — so writing
+to the persona's files cannot switch off, for example, the explicit-sticker filter. Templates have no grammatical
+gender; gendered forms go in the persona's own `words.md`. Without `## nsfw_sticker` in any layer no stickers are sent
+until explicit stickers are allowed.
+
+**Gallery** — three folders in the working folder: `галерея/всем` (anyone), `галерея/только мне` (only you, in
+private), `галерея/флирт` (only you, while flirting). See Photos in the [README](README.md).
+
+### `persona.json`
+
+```json
+{
+  "id": "max", "title": "Макс", "description": "…", "version": "0.1.0", "engine": ">=0.3",
+  "name": "Макс", "tz": "Europe/Moscow", "city": "Казань", "vibe": "calm, dry humour",
+  "style": {"chat": {"splitWords": 10}},
+  "behavior": {"sleep": {"wakeWindow": ["08:00", "09:30"]}, "voice": {"tinyReply": 0.25}},
+  "plugins": {"recommended": ["eggs"], "eggs": {"items": [{"match": "cat", "replies": ["meow~"]}]}}
+}
+```
+
+| Key | What |
+|---|---|
+| `id`, `title`, `description`, `version`, `engine` | passport; `id` = folder name, `engine` = compatible engine versions |
+| `name`, `tz`, `city`, `vibe` | name, time zone, city, character in one line. There is no gender key: engine text is genderless |
+| `age` | under 18 — friendship only: no flirting, the relationship stage stays at 1, no yandere mode |
+| `language` | `ru` (default) or `en`: the language the persona starts a chat in; then it follows the other person |
+| `files`, `loreBudget` | what is always in the prompt; how many characters of facts to add |
+| `style.chat` | `splitWords`, `dropCommas`, `dropEndDot`, `capsChance`, `maxBubbles`, `lowerStart`, `emojiKeep` — splitting and punctuation (the builder suggests them from statistics) |
+| `style.catchphrases`, `style.anchors` | signature jokes (at most once a day); topics the model likes to repeat (flagged after 3 times) |
+| `style.gifs`, `style.replace`, `style.editor`, `style.jealousOf` | GIF taste; regex replacements; the reply editor; words that make the persona jealous |
+| `behavior.*` | `dayPlan`, `sleep` (incl. `allowedHours`), `voice` (`tinyReply`, `mat`), `media` (`nsfwStickers`), `flirt.initiateP`, `scene.picChance`, `reactions`, `teaseChance` |
+| `voice.speakerWav` | a voice sample for TTS |
+| `plugins.recommended`, `plugins.<name>` | plugins to enable when `settings.json` has no `plugins.enabled`; content for a plugin (Easter eggs, trainer settings) |
+
+Merge order: `DEFAULTS < plugin.json → defaults < persona.json < settings.json`.
+
+`persona.json` is character data and may come from someone else, so it only sets the keys above and the sections
+`style`, `behavior`, `voice`, `memory`, `account.thirdPerson`. Access, addresses and limits — `people`, `paths`,
+`providers`, `telegram`, `behavior.privatePaths` / `limits` / `join`, `voice.ttsUrl`, plugin `backends` / `who` and the
+like — are ignored there with a warning in the log; set them in `settings.json`. Files listed in `files` must be inside
+the persona folder.
+
+### Questionnaire
+
+A persona without a chat export — from answers to these questions. Answer briefly; what you skip the builder invents
+in the spirit of the rest (and marks it). Then run a few scenarios (`python -m tools.builder sim`) and fix what shows
+up. Answers about yourself go only into your own copy and your persona's `USER.md` — never into git.
+
+1. **Who.** Name; age (under 18 — friendship only); where from and where it lives (city, time zone); study / work;
+   its day (wake, sleep, weekends); who lives with it and is around (one trait each); looks; its room; interests;
+   food; 3–7 opinions it would argue for.
+2. **Character.** In 3–5 words; how it jokes and where the line is; how it gets angry and gets over it; how it shows it
+   cares; dreams and fears; what it never does.
+3. **How it writes.** Language; short bursts or long messages; case and punctuation; swearing; emoji and laughter;
+   3–10 pet phrases; what it never writes; stickers, voice messages, photos, memes — how often.
+4. **You two.** Who it is to you; how you met; does it know it is an AI (lies / admits if asked seriously / open);
+   what it helps with; flirting (no / joking / for real, growing over time); jealousy; does it text first; other
+   people and groups — what is allowed.
+5. **About you (never in git).** How it calls you; your pronouns; your language and level; your time zone; what you
+   do; what it must not know or tell others.
+6. **Anything else.** Easter eggs (word → ready reply); whatever makes the persona itself.
+
+---
+
+## `settings.json`
+
+The template is `settings.example.json`; the path is `YPEG_SETTINGS` (default `./settings.json`). The menu saves
+changes here. Secrets (API keys, bot token, api_id/hash) — only in `.env`; the Telegram session — in `paths.state`.
+
+| Key | What |
+|---|---|
+| `persona` | persona id (`PERSONA=<id>` or `--persona` win) |
+| `owner` | `name`, `id` (Telegram id), `tz`, `city`; `langLevel` — your level in the chat languages (`{"en": "B2"}`) |
+| `people` | `trusted / guests / groups` — `{"<id>": {"name": "…"}}`; `open: true` — anyone may write (as a guest) |
+| `telegram` | `mode`: `bot` (`BOT_TOKEN`) or `userbot`; `mentionRegex` for groups |
+| `account` | `formerNames` — what this account was called before; `thirdPerson` — words people use about the persona in the third person (whole words; the default has only genderless ones like "bot", "ai"; add your language's pronouns in `persona.json`) |
+| `models`, `providers`, `llm` | models by role, providers, limits |
+| `paths` | `data`, `state` (default `<data>/<id>`), `db`, `gallery`, `vault` (a notes folder for the file tools; unset — closed), `vaultAliases` |
+| `plugins` | `enabled` (allow-list), `paths`, per-plugin settings |
+| `behavior` | `maxUnanswered` (4), `flirtPhotosAnytime`, `privatePaths` (closed vault folders — set them explicitly), `reachOut`, `group`, `limits` |
+| `chat` | human-like speed: `typingCps`, `readCps`, `typingMaxSec`, `bubblePauseSec`, `quietAfterTypingSec`, `burstDebounceSec`, `minorFollowupChars`; `onePhone` (types in one chat at a time); `langAuto` (answer in the other person's language); `crossChat` (links a group and private chats); `humanDelay: false` — no pauses |
+| `voice.ttsUrl` | your TTS server (see Voice in the [README](README.md)) |
+| `debug`, `vision` | the "brain" bot (`thoughtsChat`, `lang`, `thoughtsLevel`: `brief` / `checks` / `all`); `vision.selfCheck` — check at start that the vision model really sees images |
+| `core.disabled` | switch off built-in modules (needs a restart) |
+
+---
+
+## Plugins
+
+A plugin is an optional capability in its own folder: switched on and off at runtime, easy to share. Built-in
+behaviour every persona needs lives in `core/`. With all plugins off the persona is still itself, just simpler.
+Turn them on in menu → 🧩 Plugins, without a restart; presets: 🧰 Assistant, 🙂 Friend, 🎭 Whole persona.
+
+| Plugin | What it does |
+|---|---|
+| `eggs` | trigger word → ready reply, no model (`plugins.eggs.items: [{"match": "regex", "replies": […]}]`) |
+| `yandere` | a special mood by the owner's password until the end of the day; flag `yandere`; manner — `## яндере` in `реакции.md` |
+| `relationship` | relationship stages with the owner; detailed role-play from stage `sceneDetailFromStage` (3), private chat only; scene card and the persona's taste in `memory/близость.md` |
+| `learning` | 🎙 the trainer: the persona's account plays the other person, you answer as the persona → `реплики.md`; `/так <right answer>` as a reply to its message; 👍/👎; pet-phrase counts |
+| `attitude` | grudges: who hurt or pleased the persona (in any chat, for long); sorts it out or complains to the owner |
+| `promises` | "I'll send it at lunch" → remembered and kept on time, or an honest "didn't work out" |
+| `free` | a menu button while the persona is busy or asleep (needs Life) |
+| `photogen` | New photo: takes a fresh photo from the chat and its `фото.md`, checks it with the vision model, saves it to the gallery. Backends: OpenRouter (default) or your own HTTP server; at most `maxPerDay` |
+| `life`, `gallery`, `stickers`, `memes`, `proactive`, `social`, `work`, `editor` | sets of core modules under a switch: day and sleep, photos, stickers, memes, texting first, other people and groups, files, reply editor |
+
+### Writing a plugin
+
+```
+plugins/myplugin/
+  plugin.json        ← passport
+  myplugin.py        ← modules: @tool, @hook, @every, @daily (every *.py not starting with "_")
+  persona/           ← optional: persona files from the plugin (rules, templates)
+```
+
+```json
+{
+  "name": "myplugin", "title": "My plugin", "description": "One or two lines for the menu.", "version": "1.0.0",
+  "engine": ">=0.3", "defaults": {"plugins": {"myplugin": {}}}, "requires": [], "flags": []
+}
+```
+
+`name` — Latin, digits, `_`. `engine` — compatible engine versions (`app/__init__.py` → `VERSION`); a mismatch → the
+plugin does not load and the menu shows why. `defaults` sit below `persona.json` and `settings.json`. `requires` —
+plugins this one needs. `flags` — for persona rules (`when: <flag>`). Third-party plugins go in `data/plugins/<name>/`.
+
+**Import only `app.sdk`** — the engine's insides can change without breaking plugins.
+
+| Name | What |
+|---|---|
+| `tool(access="owner" \| "trusted" \| "guest" \| "group")` | a tool for the model; its docstring is the description |
+| `hook(point, order=…)`, `every`, `daily` | a pipeline hook (`incoming`, `gate`, `flags`, `signals`, `outgoing`, `turn_done`, `status`, `menu`, `panel`, `reach_weight`…), background jobs |
+| `signal(order=…)` | a fact for turn v2 ("stage 3", "asleep until 9:00"); how to react is in the persona's `реакции.md` |
+| `Gate` | from a `gate` hook: stop the turn and optionally reply with a ready line |
+| `state`, `thoughts`, `examples`, `quoted` | persona state (sleep, busy, mood); the "brain" log; phrases from `примеры.md` |
+| `plugin_cfg(ctx, name)`, `active(ctx, name)` | the plugin's settings; is another plugin on |
+| `persona_file(ctx, rel)` | the only way to write a persona file (always in `paths.state`) |
+| `ask(ctx, system, user, history=…)`, `await look(ctx, images, question, role=…)` | one model call without tools; ask the vision model |
+| `gallery_dir`, `gallery_add`, `gallery_send`, `flirt_open` | the gallery, with the same access checks as `media_send` |
+| `people_note`, `pause_chat`, `module_on`, `facts`, `button` | notes about people; pause a chat; is a core module on; facts of the turn; a menu button |
+| `personas`, `home_persona`, `peek_config`, `request_restart` | other personas (read-only), restart with another one |
+
+Read persona files with `ctx.persona.doc(rel)` / `ctx.persona.text(rel)` (layered). A chat status before an action:
+`await ctx.act("typing" | "record_voice" | "upload_photo" | "choose_sticker", seconds)`. Your own menu screen: a
+`menu(ctx)` hook returns a row of buttons; `panel(ctx, data)` handles their presses. Example — `plugins/eggs/`
+(gate), `plugins/persona_switch/` (menu).
+
+**Rules.** Only `app.sdk`. In turn v2 a plugin speaks only through signals, never by writing into the persona's
+SOUL/STYLE/`реакции.md`. Disabled → no trace: no hooks, tools, jobs, signals or reaction templates. No network, keys
+or owner data beyond what the feature needs. A third-party plugin is someone else's code — read it before installing.

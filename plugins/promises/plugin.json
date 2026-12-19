@@ -1,0 +1,8 @@
+{
+  "name": "promises",
+  "title": "🤞 Promises",
+  "summary": "The persona's promises to you become tasks: «I'll send it at lunch» — at that time the promise is kept, you get a reminder, or an honest «didn't work out».",
+  "description": "Обещания персоны владельцу как отложенные дела: пообещала «в обед пришлю», «вечером покажу», «завтра расскажу» — в это время сама вспоминает и решает: сделать, напомнить или честно сказать, что не вышло. Пока не время — помнит в разговоре с владельцем. Только личка с владельцем. Настройки plugins.promises: maxHours (48) — дальше этого не откладывает, graceMin (20) — сколько можно опоздать.",
+  "version": "1.0.3",
+  "engine": ">=0.4"
+}

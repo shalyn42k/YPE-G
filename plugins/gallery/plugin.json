@@ -1,0 +1,14 @@
+{
+  "name": "gallery",
+  "title": "🖼 Gallery",
+  "summary": "The persona's photos: sends them, saves what people send, forwards, sets the avatar.",
+  "description": "Фото персоны: отправка (media_send), сохранение присланного, пересылка, аватар. Сигнал «можно своё фото».",
+  "version": "1.1.1",
+  "engine": ">=0.4",
+  "core": [
+    "chat.gallery",
+    "chat.gallery_inbox",
+    "chat.forward"
+  ],
+  "defaultOn": true
+}

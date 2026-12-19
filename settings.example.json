@@ -1,0 +1,39 @@
+{
+  "persona": "mai",
+  "owner": { "name": "Friend", "id": 0, "tz": "Europe/Berlin", "city": "" },
+  "people": {
+    "trusted": {},
+    "guests": {},
+    "groups": {},
+    "open": false
+  },
+  "telegram": { "mode": "bot", "mentionRegex": "" },
+  "models": {
+    "chat": "openrouter:deepseek/deepseek-v4.1-flash",
+    "service": null,
+    "vision": null,
+    "fallback": []
+  },
+  "providers": {
+    "openrouter": {
+      "models": {
+        "deepseek/deepseek-v4.1-flash": {
+          "extra_body": { "provider": { "sort": "price", "require_parameters": true, "data_collection": "deny" } }
+        }
+      }
+    }
+  },
+  "llm": { "maxTokens": 1500, "maxToolRounds": 8 },
+  "paths": { "data": "/data" },
+  "plugins": { "enabled": ["eggs"] },
+  "behavior": {
+    "importantExtra": "",
+    "privatePaths": [],
+    "reachOut": {},
+    "group": {},
+    "limits": {}
+  },
+  "voice": { "ttsUrl": "" },
+  "debug": { "thoughtsChat": null },
+  "vision": {}
+}

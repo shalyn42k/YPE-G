@@ -1,0 +1,8 @@
+{
+  "name": "eggs",
+  "title": "🥚 Easter eggs",
+  "summary": "A trigger word gets an instant ready-made reply, no model involved. Only on short messages, at most once per chat every few hours.",
+  "description": "Слово-триггер → случайная готовая реплика без модели (в любом чате; не во сне). Только на короткое сообщение (maxWords, 6) и не чаще раза в cooldownH (12) часов на чат. Список — plugins.eggs.items: [{\"match\": \"regex\", \"replies\": [\"…\"]}].",
+  "version": "1.1.0",
+  "engine": ">=0.3"
+}

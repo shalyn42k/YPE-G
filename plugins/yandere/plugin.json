@@ -1,0 +1,22 @@
+{
+  "name": "yandere",
+  "title": "🔪 Yandere mode",
+  "summary": "A special mood turned on only by your password. Lasts until the end of the day; can come and go by itself.",
+  "description": "Особое настроение по паролю владельца (plugins.yandere.on / off). Без пароля режима нет — ни владелец, ни персона его не включат. Держится до конца дня, персона может войти и выйти сама. Как персона в нём себя ведёт — раздел «## яндере» её реакции.md (шаблон — в persona/ плагина). В гостях и группах не действует.",
+  "version": "1.1.1",
+  "engine": ">=0.3",
+  "flags": [
+    "yandere"
+  ],
+  "defaults": {
+    "plugins": {
+      "yandere": {
+        "on": "",
+        "off": ""
+      }
+    }
+  },
+  "requires": [
+    "relationship"
+  ]
+}

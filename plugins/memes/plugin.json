@@ -1,0 +1,12 @@
+{
+  "name": "memes",
+  "title": "😂 Memes & humor",
+  "summary": "A meme collection and meme channels; at night the persona sorts out what was funny.",
+  "description": "Коллекция мемов, мем-каналы, ночная разборка юмора. Сигнал «можно мем».",
+  "version": "1.0.1",
+  "engine": ">=0.4",
+  "core": [
+    "chat.memes"
+  ],
+  "defaultOn": true
+}

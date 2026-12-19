@@ -1,0 +1,35 @@
+services:
+  ypeg:
+    build:
+      context: .
+      args:
+        VOICE: ${VOICE:-0}                  # 1 — с расшифровкой голосовых (faster-whisper)
+    container_name: ${YPEG_CONTAINER:-ypeg}
+    user: "${UID:-1000}:${GID:-1000}"       # файлы в data/ и в хранилище остаются твоими
+    env_file: .env
+    environment:
+      YPEG_SETTINGS: /config/settings.json   # в settings.json для контейнера: "paths": {"data": "/data"}
+      PERSONA: ${PERSONA:-}                   # id персоны; пусто — берётся settings.json → persona
+      TZ: ${TZ:-UTC}
+      HOME: /data
+    volumes:
+      - ./settings.json:/config/settings.json
+      - ./personas:/app/personas:ro                       # персоны из репо (mai, max)
+      - ${DATA_DIR:-./data}:/data                         # приватные персоны: /data/personas/<id>; состояние: /data/<id>
+      # Хранилище заметок (необязательно) — подключать в docker-compose.override.yml, папка должна уже существовать:
+      #   services:
+      #     ypeg:
+      #       volumes:
+      #         - /путь/к/хранилищу:/vault                 # settings.json: "paths": {"vault": "/vault"}
+      #         - type: tmpfs                              # второй замок для приватной папки (первый — behavior.privatePaths)
+      #           target: /vault/Notes/Private
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # локальные модели (Ollama, LM Studio) на хосте
+    networks: [default, voice]
+    restart: unless-stopped
+    mem_limit: ${MEM_LIMIT:-512m}           # с VOICE=1 ставь 1536m
+
+networks:
+  voice:                                    # сеть, где живёт TTS-сервер (voice.ttsUrl, напр. http://ypeg-tts:8090/tts)
+    name: ${VOICE_NET:-ypeg-voice}
+    external: ${VOICE_NET_EXTERNAL:-false}

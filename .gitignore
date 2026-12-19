@@ -1,0 +1,35 @@
+# бэкапы правок
+*.bak*
+*.bak-*
+__pycache__/
+node_modules/
+# секреты и состояние — никогда в git
+*.env
+.env*
+secrets/
+session.txt
+login-pending.json
+state.json
+*.session
+
+# данные движка
+data/
+*.db
+*.db-wal
+*.db-shm
+.venv/
+telegram.session
+*.pending.json
+docker-compose.override.yml
+build/
+
+# настройки инстанса (владелец, люди, модели) — свои у каждого
+settings.json
+
+# рабочие заметки агентов
+.superpowers/
+
+# фото и медиа персон (галерея-папки, присланное) — живут в Obsidian / data, никогда в git
+personas/*/галерея/
+personas/*/media/
+personas/*/backups/

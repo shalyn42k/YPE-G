@@ -1,0 +1,14 @@
+{
+  "name": "stickers",
+  "title": "🎭 Stickers & GIFs",
+  "summary": "Stickers and GIFs, and reactions to pictures people send.",
+  "description": "Стикеры, гифки, реакция на присланные картинки. Сигнал «можно стикер/гифку».",
+  "version": "1.1.0",
+  "engine": ">=0.4",
+  "core": [
+    "chat.stickers",
+    "chat.gifs",
+    "chat.react_media"
+  ],
+  "defaultOn": true
+}

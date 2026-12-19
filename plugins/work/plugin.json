@@ -1,0 +1,12 @@
+{
+  "name": "work",
+  "title": "🧰 Work",
+  "summary": "Work tools: your files and notes (owner only).",
+  "description": "Инструменты по делу: файлы и заметки владельца (только владелец).",
+  "version": "1.0.0",
+  "engine": ">=0.4",
+  "core": [
+    "work.files"
+  ],
+  "defaultOn": true
+}

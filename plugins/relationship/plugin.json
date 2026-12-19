@@ -1,0 +1,19 @@
+{
+  "name": "relationship",
+  "title": "💞 Relationship stages",
+  "summary": "Your relationship grows through 5 stages (friends → … → together): points for events, transition rules, jealousy, flirting first. The journal is kept at night.",
+  "description": "Отношения с владельцем растут по стадиям (дружба → симпатия → … → пара): очки за события, правила перехода, ревность. Журнал — memory/relationship.md, ведётся ночью. Сюда же — флирт первой и ревность (обида за игнор — в «Обидах»). Ролевая с владельцем: со стадии plugins.relationship.sceneDetailFromStage (3; 0 — выключить), когда сцена флирта уже идёт, — подробно и откровенно, только с ним в личке; в группах и с другими — всегда намёками.",
+  "version": "1.6.1",
+  "engine": ">=0.3",
+  "core": [
+    "chat.flirt",
+    "chat.scene"
+  ],
+  "defaults": {
+    "plugins": {
+      "relationship": {
+        "sceneDetailFromStage": 3
+      }
+    }
+  }
+}

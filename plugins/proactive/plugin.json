@@ -1,0 +1,15 @@
+{
+  "name": "proactive",
+  "title": "✍️ Writes first",
+  "summary": "The persona writes to you first: reasons to talk, nudges, «where did you go», teasing while you type.",
+  "description": "Сама пишет владельцу: поводы, пинки, «пропал», первые фразы, подколы пока он печатает.",
+  "version": "1.2.1",
+  "engine": ">=0.4",
+  "core": [
+    "life.proactive",
+    "life.nudge",
+    "life.ghost",
+    "chat.openers"
+  ],
+  "defaultOn": true
+}

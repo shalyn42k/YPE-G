@@ -1,0 +1,160 @@
+"""Дневник дня — общая память всех чатов персоны.
+
+Раз в 2 мин: в чатах, где разговор притих (≥ 2 мин тишины) или копится давно (≥ 15 мин), свежие сообщения сжимаются
+одним вызовом модели в 0–2 строки от первого лица: «в чате друзей Макс сказал, что настроил меня полегче — я огрызнулась».
+Каждая строка помечена private (личное с владельцем / доверенное по секрету) — такие видны только в чате с владельцем.
+Лента подставляется в каждый ход в ЛЮБОМ чате (кроме строк про этот же чат) — персона помнит свой день целиком и может
+переносить новости из чата в чат. Лежит в state «journal» и файлом memory/день-<дата>.md (можно читать и править).
+Конфиг behavior.journal: {"enabled": true, "lines": 18, "maxChats": 6}.
+"""
+from __future__ import annotations
+
+import json
+import re
+import time
+
+from app.llm.base import ChatRequest, LLMError
+from app.persona import persona_file
+from app.render import NOT_ME, addressee, media_text, short
+from app.skills import every, hook
+from core.debug import thoughts
+from core.life import state as S
+
+PROMPT = """You are {name}. You keep a short diary of your day. Below are fresh messages from your chats (each chat
+separately; "you" is you). For each chat write 0–2 lines in the first person, short and human: what happened, who
+said/asked what, what you answered, what is worth remembering (news, plans, agreements, jokes, who went at whom). Empty
+small talk with no point — 0 lines. Write each line in the language of that chat.
+In every sentence say who did it: "I wrote to Liza first and asked…", "Liza wrote to me and asked…", "{owner} asked
+me…". Never without a subject ("Wrote to Liza", "Asked…") — later nobody can tell who wrote to whom. Who started the
+conversation — write that too. Names — as in the chat. Do not invent anything and do not read ambiguity in the worst
+way: understand slang and abbreviations as people in that chat use them; not sure what was meant — stay close to the
+text or skip it.
+private = true if the line is about {owner}'s personal matters (their affairs, work, health, money, plans, relationships,
+secrets, what they confided in you) or something a person told you in secret. Everything else (what happened in groups,
+your mood, what you did) — false.
+"Name → Whom" — whom the message is addressed to (by reply, @username); "→ probably Whom" — a guess.
+{not_me}
+Return STRICTLY JSON: {{"entries": [{{"chat": <chat id>, "text": "...", "private": false}}]}}"""
+
+
+def _cfg(ctx) -> dict:
+    return ctx.cfg.get("behavior.journal") or {}
+
+
+def label(ctx, chat: int) -> str:
+    if chat == ctx.cfg.owner_id:
+        return f"личка: {S.owner_name(ctx)}"
+    name = short(ctx.cfg.who(chat))
+    return f"группа «{name}»" if chat < 0 else f"личка: {name}"
+
+
+def entries(ctx, hours: float = 24) -> list[dict]:
+    since = time.time() - hours * 3600
+    return [e for e in (ctx.db.get("journal", []) or []) if e["ts"] > since]
+
+
+def _write_file(ctx, new: list[dict]) -> None:
+    tz = S.his_tz(ctx)
+    rel = f"memory/день-{S.day(tz)}.md"
+    cur = ctx.persona.text(rel) or f"# Мой день {S.day(tz)}\n\nОбщая память всех чатов (🔒 — личное владельца, другим не рассказываю).\n\n"
+    persona_file(ctx, rel).write_text(cur + "".join(f"- {S.hm(tz, e['ts'])} {e['label']}: {e['text']}{' 🔒' if e['private'] else ''}\n" for e in new),
+                                     encoding="utf-8")
+
+
+@every("2m")
+async def journal_tick(ctx):
+    c = _cfg(ctx)
+    if not c.get("enabled", True):
+        return
+    now = time.time()
+    cur = ctx.db.get("journal:cursor", {}) or {}
+    from core.chat.memes import source_chats
+    skip = source_chats(ctx)
+    chats = [r[0] for r in ctx.db.conn.execute(
+        "SELECT chat_id FROM messages WHERE ts>? GROUP BY chat_id ORDER BY MAX(ts) DESC", (now - 6 * 3600,))]
+    todo = []
+    for chat in chats:
+        if chat in skip:
+            continue
+        since = max(cur.get(str(chat), 0), now - 6 * 3600)
+        rows = ctx.db.conn.execute("SELECT * FROM messages WHERE chat_id=? AND ts>? ORDER BY ts", (chat, since)).fetchall()
+        if not rows:
+            continue
+        quiet = now - rows[-1]["ts"] >= 120
+        old = now - rows[0]["ts"] >= 15 * 60
+        if quiet or old or len(rows) >= 40:
+            todo.append((chat, rows[-40:]))
+        if len(todo) >= c.get("maxChats", 6):
+            break
+    if not todo:
+        return
+    tz = S.his_tz(ctx)
+    oname = S.owner_name(ctx)
+    parts = []
+    for chat, rows in todo:
+        lines = []
+        for r in rows:
+            who = "you" if r["direction"] == "out" else (oname if r["sender_id"] == ctx.cfg.owner_id or (chat == ctx.cfg.owner_id)
+                                                         else short(ctx.cfg.who(r["sender_id"] or chat)))
+            if chat < 0 and (to := addressee(ctx.db, ctx.cfg, r, getattr(getattr(ctx.channel, "me", None), "id", None))):
+                who += f" → {to}"
+            body = " ".join(((r["text"] or "") + " " + media_text(r["media"])).split())[:220]
+            if body:
+                lines.append(f"  {S.hm(tz, r['ts'])} {who}: {body}")
+        if lines:
+            parts.append(f"=== chat {chat} ({label(ctx, chat)}) ===\n" + "\n".join(lines))
+    for chat, rows in todo:
+        cur[str(chat)] = rows[-1]["ts"]
+    ctx.db.set("journal:cursor", cur)
+    if not parts:
+        return
+    try:
+        r = await ctx.engine.llm.chat(ChatRequest(
+            system=PROMPT.format(name=ctx.cfg.get("persona.name", "the persona"), owner=oname, not_me=NOT_ME),
+            messages=[{"role": "user", "content": "\n\n".join(parts)}], max_tokens=4000), role="service")
+        m = re.search(r"\{.*\}", r.text or "", re.S)
+        data = json.loads(m.group(0)) if m else {}
+    except (LLMError, ValueError) as e:
+        ctx.db.event("job_error", job="journal", error=str(e)[:200])
+        return
+    ids = {chat for chat, _ in todo}
+    last = {chat: rows[-1]["ts"] for chat, rows in todo}
+    new = []
+    for e in data.get("entries") or []:
+        try:
+            chat = int(e.get("chat"))
+        except (TypeError, ValueError):
+            continue
+        text = " ".join(str(e.get("text") or "").split())[:300]
+        if chat in ids and text:
+            new.append({"ts": last[chat], "chat": chat, "label": label(ctx, chat), "text": text,
+                        "private": bool(e.get("private")) or (chat == ctx.cfg.owner_id and bool(e.get("private", True)))})
+    if not new:
+        return
+    j = [e for e in (ctx.db.get("journal", []) or []) if e["ts"] > now - 3 * 86400] + new
+    ctx.db.set("journal", j)
+    _write_file(ctx, new)
+    thoughts.post(ctx, "📓 Дневник: " + " · ".join(f"{e['label']}: {e['text'][:80]}{' 🔒' if e['private'] else ''}" for e in new))
+
+
+@hook("notes", order=4)
+def journal_note(ctx, topic):
+    if not _cfg(ctx).get("enabled", True):
+        return None
+    mine = ctx.is_owner and not ctx.is_group
+    tz = S.his_tz(ctx)
+    day = entries(ctx)
+    rows = [e for e in day if e["chat"] != ctx.chat_id and (mine or not e["private"])][-int(_cfg(ctx).get("lines", 18)):]
+    if not rows:
+        return None
+    body = "\n".join(f"  {S.hm(tz, e['ts'])} {e['label']}: {e['text']}" for e in rows)
+    # что уже было в ЭТОМ чате — иначе после паузы история короткая, и персона снова «рассказывает новость», которую уже рассказала
+    here = [e for e in day if e["chat"] == ctx.chat_id and e["ts"] > rows[0]["ts"]][-8:]
+    told = ("\nAlready here, in this chat (you have told or discussed it — do not bring it up again):\n"
+            + "\n".join(f"  {S.hm(tz, e['ts'])} {e['text']}" for e in here)) if here else ""
+    tail = ("" if mine else f" About {S.owner_name(ctx)} only general things here — you do not tell others their "
+            "personal matters.")
+    return ("[Your day — what happened in your other chats (time by the owner's clock). You remember it yourself: you may "
+            "mention it where it fits, carry news from one chat to another, joke about it, ask. Each piece of news once: if "
+            "it is already in this conversation or below in \"already here\", do not return to it yourself. Do not retell "
+            "everything and do not quote word for word; what is not here — do not invent." + tail + "\n" + body + told + "]")

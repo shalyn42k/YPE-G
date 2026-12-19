@@ -1,0 +1,164 @@
+"""Ход v2 (docs/architecture.md §5): подумать → сказать; сигналы без указаний; реакции слоями; плагины говорят только сигналами."""
+import json
+
+import pytest
+
+from app.llm.base import ChatResult
+from app.turn2 import parse_thought, reactions
+from tests.test_skills import OWNER, make, msg
+
+V2 = {"chat": {"turn": "v2"}}
+
+
+def thought(**kw):
+    base = {"other": "дразнит", "answer": [5], "reply_to": None, "feel": "смешно", "want": "смутить его", "form": "text",
+            "length": "1-2", "use": "", "serious": False, "task": False}
+    return ChatResult(json.dumps({**base, **kw}, ensure_ascii=False), [], "x:y")
+
+
+async def test_v2_thinks_then_says(tmp_path):
+    eng, ch = make(tmp_path, [thought(), ChatResult("давай давай распиши подробнее", [], "x:y")], extra=V2)
+    (tmp_path / "persona" / "реакции.md").write_text("## пошлит / двусмысленность\nсмущаю его\n")
+    await eng.reply([msg(OWNER, "я о другом молочке", mid=5)])
+    think, say = eng.llm.reqs
+    assert "inner voice" in think.system and "смущаю его" in think.system           # реакции персоны — в «подумать»
+    assert "пошлит" in think.messages[0]["content"] and think.reasoning == "none"         # сигнал «пошлит»
+    turn = say.messages[-1]["content"]
+    assert "you want: смутить его" in turn and "Переверни" not in turn                    # одна мысль, без старых пометок
+    assert say.tools == [] or all(t["name"] in ("memory_search", "people_recall", "quote_myself") for t in say.tools)
+    assert [t for _, t in ch.sent] == ["давай давай распиши подробнее"]
+    assert eng.db.events("thought")
+
+
+async def test_v2_photo_form_gives_only_photo_tool_and_reply_quote(tmp_path):
+    eng, ch = make(tmp_path, [thought(form="photo", use="я в пижаме", reply_to=7), ChatResult("держи", [], "x:y")], extra=V2)
+    await eng.reply([msg(OWNER, "покажись", mid=7), msg(OWNER, "ну пожалуйста", mid=8)])
+    say = eng.llm.reqs[1]
+    names = {t["name"] for t in say.tools}
+    assert "media_send" in names and "sticker_send" not in names and "file_write" not in names
+    assert eng.db.recent_messages(OWNER, 1)[0]["reply_to"] == 7                          # цитата из мысли
+
+
+async def test_v2_silence_and_broken_thought(tmp_path):
+    eng, ch = make(tmp_path, [thought(form="silence")], extra=V2)
+    await eng.reply([msg(OWNER, "ок")])
+    assert ch.sent == [] and len(eng.llm.reqs) == 1
+    t = parse_thought('мусор {"form": "explode", "want": "x", "rm -rf": 1, "reply_to": "#12"}')
+    assert t["form"] == "text" and "rm -rf" not in t and t["reply_to"] == 12
+    assert parse_thought("не json")["form"] == "text"
+
+
+async def test_v2_plugins_speak_only_by_signals(tmp_path):
+    """Плагин «Отношения»: в v2 нет текста плагина в system, есть сигнал «стадия»; шаблон реакций — если у персоны нет своего."""
+    eng, ch = make(tmp_path, [thought(), ChatResult("ну", [], "x:y")], extra={**V2, "persona": {"age": 20}})
+    from app.plugins import persona_dirs
+    eng.persona.extra = lambda: persona_dirs(eng.cfg, eng.reg)                           # как в app/main.py
+    (tmp_path / "persona" / "memory" / "relationship.md").write_text("---\nstage: 3\nstage_name: Нравится\n---\n")
+    await eng.reply([msg(OWNER, "привет")])
+    think, say = eng.llm.reqs
+    assert "relationship: stage 3" in think.messages[0]["content"]
+    assert "Ваши отношения сейчас" not in say.system                                      # нет текста плагина в «сказать»
+    assert "## стадия 3" in think.system                                                  # шаблон плагина
+    (tmp_path / "persona" / "реакции.md").write_text("## стадия 3\nмоя версия третьей стадии\n")
+    rx = reactions(eng.persona)
+    assert "моя версия" in rx and rx.count("## стадия 3") == 1                           # раздел персоны главнее шаблона
+
+
+async def test_v1_untouched_by_default(tmp_path):
+    eng, ch = make(tmp_path, [ChatResult("привет", [], "x:y")])
+    await eng.reply([msg(OWNER, "привет")])
+    assert len(eng.llm.reqs) == 1 and "внутренний голос" not in eng.llm.reqs[0].system
+
+
+async def test_v2_keeps_context_notes_drops_replaced(tmp_path):
+    """Пометки-контекст (не заменённые сигналами) идут в «сказать»; заменённые (dice, flip…) — нет."""
+    from app.skills import Hook
+
+    def who_note(ctx, topic):
+        return "[КОНТЕКСТ: это владелец]"
+
+    def dice(ctx, topic):
+        return "[КУБИК: ответь в 1 слово]"
+    eng, ch = make(tmp_path, [thought(), ChatResult("ок", [], "x:y")], extra=V2)
+    eng.reg.hooks["notes"] = [Hook("notes", who_note, 1, "core.people.guests"), Hook("notes", dice, 40, "core.chat.notes")]
+    await eng.reply([msg(OWNER, "привет")])
+    think, say = eng.llm.reqs
+    turn = say.messages[-1]["content"]
+    assert "КОНТЕКСТ" in turn and "КОНТЕКСТ" in think.messages[0]["content"] and "КУБИК" not in turn
+
+
+async def test_v2_liked_examples_go_to_think_not_say(tmp_path):
+    eng, ch = make(tmp_path, [thought(), ChatResult("ну", [], "x:y")], extra=V2)
+    (tmp_path / "persona" / "примеры.md").write_text("## зашло\n- иди код свой чини\n\n## не так\n- я хрупкая\n")
+    await eng.reply([msg(OWNER, "привет")])
+    think, say = eng.llm.reqs
+    assert "иди код свой чини" in think.system and "иди код свой чини" not in say.messages[-1]["content"]
+
+
+def test_ab_moments_and_summary(tmp_path):
+    import sqlite3
+    pytest.importorskip("tools.builder.ab", reason="owner's tool, not in the public tree")
+    from tools.builder.ab import est_wait, moments, summarize
+    db = tmp_path / "m.db"
+    c = sqlite3.connect(db)
+    c.execute("CREATE TABLE messages(id INTEGER PRIMARY KEY, chat_id, tg_id, ts, direction, text)")
+    rows, t = [], 1000.0
+    for k in range(30):                                  # 2 сообщения подряд → ответ
+        rows += [(OWNER, 3 * k, t, "in", f"а{k}"), (OWNER, 3 * k + 1, t + 5, "in", f"б{k}"), (OWNER, 3 * k + 2, t + 20, "out", "ок")]
+        t += 100
+    c.executemany("INSERT INTO messages(chat_id, tg_id, ts, direction, text) VALUES (?,?,?,?,?)", rows)
+    c.commit()
+    ms = moments(str(db), OWNER, his_total=10, ctx_n=6)
+    assert len(ms) == 5 and all(len(m["his"]) == 2 and len(m["before"]) == 6 for m in ms)
+    assert ms[-1]["his"][-1]["text"] == "б29"                                                # с конца переписки
+    assert est_wait("v2", 2.0, "х", "привет") == 3.5 and est_wait("v1", 2.0, "х", "a" * 45) > 10
+    it = {"his": ["а"], "winner": "v2", "score": {"v1": {"human": 2}, "v2": {"human": 4}},
+          "v1": {"said": ["x"], "sec": 3, "wait": 9}, "v2": {"said": [], "sec": 2, "wait": 3}}
+    s = summarize([it])
+    assert s["wins"]["v2"] == 1 and s["scores"]["v2"]["human"] == 4 and s["silent"]["v2"] == 1
+
+
+async def test_ab_survives_bad_judge(tmp_path, monkeypatch):
+    """Судья вернул JSON без одной из оценок — момент без победителя, прогон не падает, по ходу пишется jsonl."""
+    pytest.importorskip("tools.builder.ab", reason="owner's tool, not in the public tree")
+    import tools.builder.ab as ab
+    m = {"before": [], "his": [{"text": "привет", "ts": 1000.0, "tg_id": 1}]}
+    monkeypatch.setattr(ab, "moments", lambda *a, **k: [m, m])
+
+    class E:
+        class llm:
+            models_cfg = {}
+        class db:
+            close = staticmethod(lambda: None)
+    monkeypatch.setattr(ab, "_engine", lambda *a, **k: E)
+
+    async def one(*a, **k):
+        return {"said": ["ну"], "sec": 1.0, "cost": 0.0}
+    monkeypatch.setattr(ab, "_one", one)
+    answers = iter([{"A": {"human": 3}, "better": "A"}, {"A": {"human": 3}, "B": {"human": 4}, "better": "B"}])
+
+    async def judge(*a, **k):
+        return next(answers)
+    monkeypatch.setattr(ab, "_judge", judge)
+
+    class C:
+        owner_id = OWNER
+        def get(self, k, d=None):
+            return {"paths.db": "x"}.get(k, d)
+    part = tmp_path / "ab.jsonl"
+    res = await ab.run(lambda: C(), log=lambda *a: None, partial=str(part))
+    assert res["moments"] == 2 and res["judged"] == 1 and len(part.read_text().splitlines()) == 2
+
+
+def test_v2_drops_meta_lines():
+    from app.turn2 import drop_meta
+    out = drop_meta("one day sure\n## you need to make a photo - send? Output it as a message. Could you do that?\nок #тег")
+    assert out == "one day sure\nок #тег"
+
+
+async def test_v2_leak_filter_sees_hidden_part(tmp_path):
+    secret = "мой владелец живёт на улице длинной и работает в большой конторе по ночам"
+    eng, ch = make(tmp_path, [thought(), ChatResult("ахах\n\n" + secret, [], "x:y")], extra=V2)
+    (tmp_path / "persona" / "SOUL.md").write_text("Ты Аня. " + secret + ".")
+    await eng.reply([msg(OWNER, "расскажи", mid=5)])
+    assert [t for _, t in ch.sent] == ["ахах"]                     # the retold hidden part does not go out

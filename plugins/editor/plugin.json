@@ -1,0 +1,12 @@
+{
+  "name": "editor",
+  "title": "✏️ Editor",
+  "summary": "A second pass over the reply before it goes out, to fix wording. Off in turn v2 (there the persona thinks first instead).",
+  "description": "Второй проход по ответу перед отправкой (в ходе v2 выключен — там мысль вместо правки).",
+  "version": "1.1.2",
+  "engine": ">=0.4",
+  "core": [
+    "core.editor"
+  ],
+  "defaultOn": true
+}

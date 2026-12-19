@@ -1,0 +1,16 @@
+{
+  "name": "life",
+  "title": "🌙 Life",
+  "summary": "The persona's day: sleep, busy hours, day plan, mood, diary. Without it there is no daily rhythm — always replies, mood stays flat.",
+  "description": "Сон, занятость, план дня, настроение дня, дневник. Сигналы: «спишь», «занята до…», «по плану…», «настроение дня». Без него — без режима дня: отвечает всегда, настроение ровное.",
+  "version": "1.1.3",
+  "engine": ">=0.4",
+  "core": [
+    "life.sleep",
+    "life.busy",
+    "life.dayplan",
+    "life.mood",
+    "life.journal"
+  ],
+  "defaultOn": true
+}

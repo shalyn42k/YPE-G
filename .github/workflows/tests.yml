@@ -1,0 +1,23 @@
+# Tests and ruff on every push and pull request. No secrets needed: tests run without network or keys.
+name: tests
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Tests and ruff
+        run: |
+          pip install -q -r requirements-dev.txt ruff
+          pytest -q -p no:cacheprovider
+          ruff check --select F,B007 core app tests tools

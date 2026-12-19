@@ -1,0 +1,14 @@
+{
+  "name": "social",
+  "title": "👥 Sociable",
+  "summary": "The persona writes to other people and groups and carries context between a group and DMs.",
+  "description": "Пишет другим людям и в группы сама, переносит контекст между группой и личкой.",
+  "version": "1.0.1",
+  "engine": ">=0.4",
+  "core": [
+    "life.reach_out",
+    "life.group_share",
+    "chat.crosschat"
+  ],
+  "defaultOn": true
+}

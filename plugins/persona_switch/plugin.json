@@ -1,0 +1,8 @@
+{
+  "name": "persona_switch",
+  "title": "🎭 Switch persona",
+  "summary": "Restarts with another persona for testing. Temporary — restarting the container brings back the home one.",
+  "description": "Кнопка «🎭 Персона» в меню: перезапуск с другой персоной для проверки. Временно: перезапуск контейнера вернёт домашнюю. У каждой персоны своя база и память — переключение блокируется, если пути общие.",
+  "version": "1.1.1",
+  "engine": ">=0.3"
+}

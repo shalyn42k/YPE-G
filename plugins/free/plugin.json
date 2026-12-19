@@ -1,0 +1,12 @@
+{
+  "name": "free",
+  "title": "🔓 Free now",
+  "summary": "A main-menu button while the persona is busy or asleep: one tap ends the busy block or wakes the persona up.",
+  "description": "Кнопка «🔓 Освободить сейчас» в меню, когда персона занята или спит: снимает занятость до конца текущего блока плана (план её не вернёт), спящую персону будит. Нужен набор «Жизнь».",
+  "version": "1.1.1",
+  "engine": ">=0.4",
+  "requires": [
+    "life"
+  ],
+  "defaultOn": true
+}
