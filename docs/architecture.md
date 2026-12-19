@@ -243,6 +243,17 @@ budget, anything acting on behalf of the persona outside the owner's chat.
 - `pyproject.toml` + `uv.lock` (exact versions and hashes); voice and dev extras as groups. Docker installs strictly
   from the lock.
 - Each release publishes a version-tagged Docker image (GHCR); a user can run `ypeg:<version>` years later.
+
+**Releases and hotfixes**
+- Versions are `MAJOR.MINOR.PATCH` in `app/__init__.py` (`VERSION`); every version has a `CHANGELOG.md` entry and a
+  tag `v<version>`. A published tag is never moved or deleted, published history is never rewritten.
+- **Hotfix** = fixes only (no features, no format changes): one commit on top of the public `main` with the fix,
+  its test and a `CHANGELOG` line. A **small** hotfix (a setting not read, a wrong message, a minor bug — like the
+  `enabled` key after 0.5.2) keeps `VERSION` and gets no tag: the line goes under the current version as
+  "after release". A hotfix users must know they have (security, the bot fails to start or loses data) is a PATCH
+  version: `VERSION` bumped, `CHANGELOG` entry, tag; the Release page can follow later.
+- Urgent (security, fails to start, data loss) — out at once. Not urgent — batched into the next hotfix.
+- Until development moves into the public repo (§11), only hotfixes go there between releases.
 - Weekly dependency update PRs (Dependabot), checked by CI.
 
 **Tests**

@@ -62,6 +62,12 @@ def test_persona_json_cannot_set_access_or_addresses():
     assert layer["account"] == {"thirdPerson": ["бот"]}
 
 
+def test_persona_json_keeps_character_switches_named_enabled():
+    layer = persona_layer({"style": {"editor": {"enabled": False}}, "plugins": {"enabled": ["work"], "eggs": {"x": 1}}})
+    assert layer["style"] == {"editor": {"enabled": False}}            # a character switch, not the plugin allow-list
+    assert layer["persona"]["plugins"] == {"eggs": {"x": 1}}
+
+
 def test_persona_files_cannot_leave_the_layer(tmp_path):
     (tmp_path / ".env").write_text("KEY=secret")
     p = tmp_path / "p"

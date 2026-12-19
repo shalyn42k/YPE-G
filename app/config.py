@@ -100,7 +100,7 @@ PERSONA_META = ("title", "description", "engine", "version")
 # at any depth; what it drops is logged. Instance settings belong in settings.json.
 PERSONA_SECTIONS = ("style", "behavior", "voice", "memory", "account")
 PERSONA_DENY = {"privatePaths", "limits", "join", "flirtPhotosAnytime", "maxUnanswered", "ttsUrl", "url", "backends",
-                "who", "base_url", "api_key_env", "open", "enabled", "paths", "formerNames"}
+                "who", "base_url", "api_key_env", "open", "paths", "formerNames"}
 
 
 def _strip_denied(v: Any, path: str, dropped: list[str]) -> Any:
@@ -126,7 +126,11 @@ def persona_layer(pj: dict) -> dict:
         elif k in PERSONA_META:
             persona.setdefault("meta", {})[k] = v
         elif k == "plugins":
-            persona["plugins"] = _strip_denied(v, "plugins", dropped)
+            v = _strip_denied(v, "plugins", dropped)
+            if isinstance(v, dict) and "enabled" in v:     # the allow-list of plugins is the instance's choice
+                v = {x: y for x, y in v.items() if x != "enabled"}
+                dropped.append("plugins.enabled")
+            persona["plugins"] = v
         elif k in PERSONA_SECTIONS:
             out[k] = _strip_denied(v, k, dropped)
         elif k != "gender":                 # old key, ignored without a warning
