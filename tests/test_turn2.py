@@ -270,3 +270,87 @@ async def test_send_uncapped_passes_unanswered_limit(tmp_path):
     c = Ctx(eng, OWNER, "owner", OWNER, [])
     assert await c.send("заготовка") == []
     assert await c.send("заготовка", uncapped=True) == ["заготовка"]
+
+
+def test_scene_field_is_normalized_and_missing_is_none():
+    assert parse_thought('{"scene": "сцена"}')["scene"] == "сцена"
+    assert parse_thought('{"scene": "Флирт."}')["scene"] == "флирт"
+    assert parse_thought('{"scene": "нет | флирт | сцена"}')["scene"] == "нет"        # эхо шаблона — не точное значение
+    assert parse_thought('{"scene": "не сцена"}')["scene"] == "нет"
+    assert parse_thought('{"scene": "no scene"}')["scene"] == "нет"
+    for v in ("сцены нет", "сцена: нет", "не было сцены", "без сцены", "никакой сцены", "флирт или сцена", "сцена/флирт",
+              "сцена идёт", "scene"):
+        assert parse_thought(json.dumps({"scene": v}, ensure_ascii=False))["scene"] == "нет", v
+    assert parse_thought('{"scene": "Сцена."}')["scene"] == "сцена" and parse_thought('{"scene": " \'нет\' "}')["scene"] == "нет"
+    assert parse_thought('{"scene": ""}')["scene"] is None and parse_thought('{"scene": null}')["scene"] is None
+    assert parse_thought('{"scene": "что-то"}')["scene"] == "нет"
+    assert parse_thought('{"form": "text"}')["scene"] is None and parse_thought("не json")["scene"] is None
+    from app.turn2 import THINK
+    assert '"scene"' in THINK and THINK.index('"scene"') < THINK.index('"worth"')
+
+
+async def test_say_scene_note_follows_thought_field(tmp_path, monkeypatch):
+    """«Мысль» решила «нет» — пометки сцены в шаге «сказать» нет, хоть слова её включали; «сцена» — пометка есть,
+    хоть слов не было; мысль упала — как раньше, по словам. hot() здесь: до мысли «по словам», после — по полю."""
+    import time as _t
+    monkeypatch.setattr("core.core.signals.random.random", lambda: 0.99)
+    words = {"v": True}
+    monkeypatch.setattr("core.chat.flirt.hot",
+                        lambda ctx: words["v"] if ctx.report.get("scene") is None else ctx.report["scene"] == "сцена")
+    def run(path, first):
+        eng, _ = make(path, [first, ChatResult("ага", [], "x:y")], extra=V2)
+        eng.db.set("scene:card", {"mode": "секстинг", "phase": "разгон", "ts": _t.time()})
+        return eng
+    eng = run(tmp_path / "a", thought(scene="нет"))
+    await eng.reply([msg(OWNER, "что делаешь", mid=7)])
+    assert "intimate scene" not in eng.llm.reqs[1].messages[-1]["content"]
+    assert "intimate scene" in eng.llm.reqs[0].messages[-1]["content"]          # «мысль» видела пометку по словам
+    words["v"] = False
+    eng = run(tmp_path / "b", thought(scene="сцена"))
+    await eng.reply([msg(OWNER, "ну?", mid=8)])
+    assert "intimate scene" in eng.llm.reqs[1].messages[-1]["content"]
+    words["v"] = True
+    eng = run(tmp_path / "c", thought())                                        # поля нет — по словам
+    await eng.reply([msg(OWNER, "ну?", mid=9)])
+    assert "intimate scene" in eng.llm.reqs[1].messages[-1]["content"]
+
+
+def _spy_scene(monkeypatch):
+    seen = []
+    import app.turn2 as t2
+    orig = t2.scene_by_thought
+
+    async def spy(engine, ctx, topic, named):
+        seen.append(ctx.report.get("scene"))
+        return await orig(engine, ctx, topic, named)
+    monkeypatch.setattr(t2, "scene_by_thought", spy)
+    return seen
+
+
+async def test_service_turn_ignores_scene_field(tmp_path, monkeypatch):
+    """Служебный ход: его сообщения нет — поле scene не используется (None, по словам)."""
+    seen = _spy_scene(monkeypatch)
+    eng, ch = make(tmp_path, [thought(scene="сцена"), ChatResult("эй", [], "x:y")], extra=V2)
+    await eng.service_turn(OWNER, "позови его")
+    assert seen == [None]
+
+
+async def test_thought_failure_leaves_scene_to_words(tmp_path, monkeypatch):
+    """LLMError в «мысли» — поле None, ход идёт по словам (пометка сцены, если слова её включили)."""
+    from app.llm.base import LLMError
+    seen = _spy_scene(monkeypatch)
+    monkeypatch.setattr("core.core.signals.random.random", lambda: 0.99)
+    monkeypatch.setattr("core.chat.flirt.hot", lambda ctx: ctx.report.get("scene") is None)
+    eng, ch = make(tmp_path, [ChatResult("ага", [], "x:y")], extra=V2)
+    orig = eng.llm.chat
+    calls = []
+
+    async def chat(req, role="chat", prefer=None):
+        calls.append(role)
+        if role == "think":
+            raise LLMError("упала")
+        return await orig(req, role=role, prefer=prefer)
+    eng.llm.chat = chat
+    await eng.reply([msg(OWNER, "ну?", mid=11)])
+    assert seen == [None] and "think" in calls
+    assert [t for _, t in ch.sent] == ["ага"]

@@ -4206,3 +4206,66 @@ def test_history_cuts_long_tool_replies():
     assert [m.get("tool_call_id") for m in out] == [m.get("tool_call_id") for m in added]
     assert _as_sent(added, ["ок"], 0) == _as_sent(added, ["ок"])   # 0 — как раньше
     assert _as_sent(added, ["ок"])[1]["content"] == text
+
+
+async def test_hot_follows_scene_field_of_thought(tmp_path, monkeypatch):
+    """Р2: поле scene из «мысли» главнее слов и карточки; нет поля — как раньше (по словам)."""
+    from core.chat import gallery
+    eng, ch = make(tmp_path)
+    monkeypatch.setattr("core.life.state.stage", lambda ctx: 3)
+    eng.db.add_message(OWNER, "in", "сними футболку")
+    eng.db.add_message(OWNER, "out", "целую в шею и держу твои запястья")
+    eng.db.set("scene:card", {"mode": "ролевая", "ts": time.time()})
+
+    def ctx(text, scene="missing"):
+        c = Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, text)])
+        if scene != "missing":
+            c.report["scene"] = scene
+        return c
+    assert gallery.hot(ctx("ммм а дальше"))                       # без поля — как раньше
+    assert gallery.hot(ctx("ммм а дальше", None))                 # None — поля нет
+    assert not gallery.hot(ctx("ммм а дальше", "нет"))            # горячие слова и свежая карточка, но «мысль» говорит «нет»
+    assert not gallery.hot(ctx("ммм а дальше", "флирт"))
+    assert gallery.hot(ctx("как дела с проектом", "сцена"))       # бытовые слова, но «мысль» видит сцену
+
+
+async def test_hot_scene_field_is_stronger_than_card_but_not_than_stop(tmp_path, monkeypatch):
+    """Р2 (после ревизий): поле главнее карточки; карточка следует за полем; стоп владельца главнее поля; группа/чужой — False."""
+    from core.chat import gallery
+    eng, ch = make(tmp_path)
+    monkeypatch.setattr("core.life.state.stage", lambda ctx: 3)
+
+    def ctx(text, scene, chat=OWNER, who="owner"):
+        c = Ctx(eng, chat, who, OWNER if chat == OWNER else None, [msg(chat, text)])
+        c.report["scene"] = scene
+        return c
+    eng.db.set("scene:card", {"mode": "секстинг", "phase": "разгон", "ts": time.time()})
+    assert not gallery.hot(ctx("что делаешь", "нет"))
+    card = eng.db.get("scene:card")
+    assert card["mode"] == "нет" and card["phase"] == "разгон" and time.time() - card["ts"] < 5   # карточка последовала за полем
+    assert gallery.hot(ctx("ну?", "сцена"))                                                      # карточка «нет» не мешает полю
+    eng.db.set("scene:card", {"mode": "ролевая", "ts": time.time()})
+    assert not gallery.hot(ctx("ну?", "флирт")) and eng.db.get("scene:card")["mode"] == "нет"
+    # стоп владельца главнее поля, и конец записан
+    eng.db.set("scene:end", 0)
+    assert not gallery.hot(ctx("я устал", "сцена"))
+    assert float(eng.db.get("scene:end")) > 0
+    # стоп рядом с горячим (сработала бы ветка поля) — всё равно False, конец не сброшен
+    eng.db.set("scene:end", 0)
+    assert gallery.hot(ctx("скинь фото себя", "сцена"))                     # горячее без стопа — поле решает
+    assert not gallery.hot(ctx("спать пора, скинь фото себя на ночь", "сцена"))
+    assert float(eng.db.get("scene:end")) > 0
+    # группа и чужой чат — всегда False
+    assert not gallery.hot(ctx("ммм", "сцена", chat=GROUP, who="group"))
+    assert not gallery.hot(ctx("ммм", "сцена", chat=GUEST, who="guest"))
+
+
+async def test_scene_note_when_field_is_scene_despite_card_no(tmp_path, monkeypatch):
+    from core.chat import flirt
+    eng, ch = make(tmp_path)
+    monkeypatch.setattr("core.life.state.stage", lambda ctx: 3)
+    monkeypatch.setattr("core.chat.flirt.hot", lambda ctx: ctx.report.get("scene") == "сцена")
+    eng.db.set("scene:card", {"mode": "нет", "ts": time.time()})
+    c = Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "ну?")])
+    c.report["scene"] = "сцена"
+    assert "intimate scene" in (flirt.scene_note(c, "") or "")

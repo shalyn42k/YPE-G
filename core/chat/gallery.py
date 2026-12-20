@@ -328,11 +328,21 @@ def hot(ctx) -> bool:
     hit = lambda t: _has(flirt, t) or _has(scene, t) or bool(ASK_PIC.search(t))
     last_hit = max((i for i, (_, t) in enumerate(rows) if hit(t)), default=-1)
     card = ctx.db.get("scene:card") or {}
-    if any(SLEEP_END.search(m.text or "") or stop_rx(ctx).search(m.text or "") for m in ctx.batch):
+    stop_now = any(SLEEP_END.search(m.text or "") or stop_rx(ctx).search(m.text or "") for m in ctx.batch)
+    if stop_now:
         ctx.db.set("scene:end", time.time())     # конец всерьёз — помним: следующие сообщения без «устал» его не отменяют
     ended = time.time() - float(ctx.db.get("scene:end") or 0) < CARD_FRESH_SEC
     if ended and not any(hit(m.text or "") for m in ctx.batch):
         return False                      # владелец сказал «хватит/устал» — сцену возвращает только его новое горячее
+    field = ctx.report.get("scene")       # поле scene шага «мысль» (по смыслу его последнего сообщения) главнее слов и карточки;
+    if field is not None:                 # явный стоп владельца — главнее поля; None (служебный ход, сбой «мысли») — по словам
+        if stop_now or any(SCENE_END.search(m.text or "") for m in ctx.batch):
+            return False                  # стоп в этой же пачке — даже рядом с горячим словом и при поле «сцена»
+        if ended:
+            ctx.db.set("scene:end", 0)
+        if field != "сцена" and card.get("mode") in ("ролевая", "секстинг") and time.time() - card.get("ts", 0) < CARD_FRESH_SEC:
+            ctx.db.set("scene:card", {**card, "mode": "нет", "ts": time.time()})   # карточка следует за полем
+        return field == "сцена"
     if ended:
         ctx.db.set("scene:end", 0)        # владелец сам начал снова — сцена опять идёт (карточка свежая — сразу)
         ended = False

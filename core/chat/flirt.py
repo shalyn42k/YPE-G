@@ -121,7 +121,7 @@ def _manner_pool(ctx) -> list[str]:
 
 
 def _scene_on(ctx, what: str | None, c: dict) -> bool:
-    return what == "scene" or (hot(ctx) and c.get("mode") != "нет")
+    return what == "scene" or (hot(ctx) and (c.get("mode") != "нет" or ctx.report.get("scene") == "сцена"))
 
 
 @hook("notes", order=42)
@@ -136,7 +136,7 @@ def scene_note(ctx, topic):
         return None
     from core.chat import scene
     c = scene.card(ctx)
-    if what == "scene" and c.get("mode") == "нет":
+    if what == "scene" and c.get("mode") == "нет" and ctx.report.get("scene") != "сцена":
         return None                     # карточка видит: разговор ушёл в обычную тему — сцены нет, пока владелец сам не вернёт
     if _scene_on(ctx, what, c):
         pool = _manner_pool(ctx)
