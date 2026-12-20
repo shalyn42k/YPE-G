@@ -382,6 +382,12 @@ def _drafts(ctx):
     return [d for d in (ctx.db.get("group_drafts", []) or []) if time.time() - d["at"] < 6 * 3600][-5:]
 
 
+def _open_asks(ctx):
+    """Открытые вопросы владельцу «это к тебе в группе?» (< 3 ч, не закрытые): [(chat, ask)]."""
+    asks = (ctx.db.get("group_ask", {}) or {}).items()
+    return [(int(a.get("chat") or k), a) for k, a in asks if time.time() - float(a.get("at") or 0) < 3 * 3600 and not a.get("done")]
+
+
 @hook("outgoing", order=90)
 async def group_outgoing(ctx, text: str) -> str:
     if not ctx.is_group:
@@ -412,16 +418,22 @@ def drafts_note(ctx, topic):
 
 @tool(access="owner")
 async def group_send(ctx, text: Annotated[str, "what to send (the approved draft or its variant)"],
-                     chat: Annotated[int, "group id (default — from the latest draft)"] = 0,
+                     chat: Annotated[int, "group id (default — the group of the latest draft or open question)"] = 0,
                      reply_to: Annotated[int, "reply to a message in the group (id), 0 — no quote"] = 0) -> str:
-    """Send a message to a group — ONLY after the owner approved it in the private chat (yes, send, ok) or said what to
-    write. Several lines go out as separate messages. Afterwards — tell the owner briefly that you sent it."""
+    """Send a message to a group — ONLY when there is a basis: a draft the owner saw and approved (yes, send, ok), or an
+    open question where you asked the owner whether to write to that group. Without either the tool sends nothing: show
+    the owner the text and ask first. Several lines go out as separate messages. Afterwards — tell the owner briefly
+    that you sent it."""
     if ctx.is_group or not ctx.is_owner:
         return "This is only possible as agreed with the owner in the private chat."
     d = _drafts(ctx)
     groups = [int(g) for g in ctx.cfg.get("people.groups", {})] + [r[0] for r in ctx.db.conn.execute(
         "SELECT DISTINCT chat_id FROM messages WHERE chat_id<0").fetchall()]
-    target = chat or (d[-1]["chat"] if d else (groups[0] if groups else 0))
+    based = [c for c, _ in _open_asks(ctx)] + [x["chat"] for x in d]      # основание: свежий черновик или открытый вопрос
+    target = chat or (based[-1] if based else 0)
+    if target not in based:
+        return ("No approved draft or open question for a group: show the owner the text and ask first. "
+                "Nothing was sent.")
     if target not in groups:
         return "No such group."
     lines = [b.text for b in split_bubbles(re.sub(r"\[\[[^\]]*\]\]\s*", "", text), max_parts=6)]

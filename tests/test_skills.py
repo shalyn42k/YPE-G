@@ -148,11 +148,58 @@ async def test_group_context_shows_who_talks_to_whom(tmp_path):
     assert "Петя → Гоша (replying to" in eng.llm.reqs[0].messages[-1]["content"]          # решение «к персоне ли» видит то же
 
 
+def _gs_draft(eng, chat=GROUP, age=0):
+    eng.db.set("group_drafts", [{"chat": chat, "text": "привет", "at": time.time() - age}])
+
+
 async def test_group_send_splits_slashes(tmp_path):
     eng, ch = make(tmp_path)
+    _gs_draft(eng)
     from core.people import guests
     await guests.group_send(octx(eng), "привет / как вы", chat=GROUP)
     assert ch.sent == [(GROUP, "привет"), (GROUP, "как вы")]
+
+
+async def test_group_send_no_basis_sends_nothing(tmp_path):
+    eng, ch = make(tmp_path)
+    from core.people import guests
+    r = await guests.group_send(octx(eng), "привет")
+    assert ch.sent == [] and "No approved draft or open question" in r
+
+
+async def test_group_send_goes_to_draft_group(tmp_path):
+    eng, ch = make(tmp_path)
+    _gs_draft(eng)
+    from core.people import guests
+    await guests.group_send(octx(eng), "привет")
+    assert ch.sent == [(GROUP, "привет")]
+
+
+async def test_group_send_open_ask(tmp_path):
+    eng, ch = make(tmp_path)
+    eng.db.set("group_ask", {str(GROUP): {"chat": GROUP, "group": "g", "who": "Петя", "text": "?", "msg_id": 1,
+                                          "at": time.time()}})
+    from core.people import guests
+    await guests.group_send(octx(eng), "привет")
+    assert ch.sent == [(GROUP, "привет")]
+    assert eng.db.get("group_ask")[str(GROUP)]["done"]
+
+
+async def test_group_send_chat_without_basis_refused(tmp_path):
+    eng, ch = make(tmp_path)
+    _gs_draft(eng)
+    eng.db.add_message(OTHER_GROUP, "in", "x", tg_id=1, sender_id=GUEST)           # группа известна, основания нет
+    from core.people import guests
+    r = await guests.group_send(octx(eng), "привет", chat=OTHER_GROUP)
+    assert ch.sent == [] and "No approved draft or open question" in r
+
+
+async def test_group_send_stale_draft_refused(tmp_path):
+    eng, ch = make(tmp_path)
+    _gs_draft(eng, age=7 * 3600)
+    from core.people import guests
+    r = await guests.group_send(octx(eng), "привет", chat=GROUP)
+    assert ch.sent == [] and "No approved draft or open question" in r
 
 
 def test_silence_chance():
