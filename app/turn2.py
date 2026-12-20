@@ -102,6 +102,9 @@ def _chat(engine: Engine, ctx: Ctx, n: int) -> str:
     return "\n".join(lines) or "(start of the conversation)"
 
 
+LENGTHS = ("1", "1-2", "2-3", "3-5")      # перечень из THINK
+
+
 def parse_thought(text: str) -> dict:
     """JSON мысли → только известные поля нужных типов. Не разобралось — пустая мысль (ответит просто текстом)."""
     m = re.search(r"\{.*\}", text or "", re.S)
@@ -117,6 +120,11 @@ def parse_thought(text: str) -> dict:
     t["reply_to"] = int(rt) if rt.isdigit() else None
     for k in ("other", "feel", "want", "length", "use"):
         t[k] = " ".join(str(t.get(k) or "").split())[:200]
+    ln = t["length"]
+    if ln not in LENGTHS:                  # служебный текст из поля в чат не пускаем: первое число/диапазон из перечня, иначе пусто
+        m = re.search(r"\d+(?:\s*-\s*\d+)?", ln)
+        ln = re.sub(r"\s+", "", m.group(0)) if m else ""
+        t["length"] = ln if ln in LENGTHS else ""
     t["serious"], t["task"] = bool(t.get("serious")), bool(t.get("task"))
     w = str(t.get("worth", "")).strip()
     t["worth"] = max(0, min(10, int(float(w)))) if re.fullmatch(r"\d+(\.\d+)?", w) else None

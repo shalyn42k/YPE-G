@@ -233,3 +233,14 @@ async def test_v2_photo_form_can_take_a_new_photo(tmp_path):
                    extra={**V2, "plugins": {"enabled": ["relationship", "photogen"]}})
     await eng.reply([msg(OWNER, "кинь фото как ты сейчас", mid=7)])
     assert {"media_send", "photo_take"} <= {t["name"] for t in eng.llm.reqs[1].tools}
+
+
+def test_length_is_normalized_to_the_listed_values_and_never_leaks():
+    from app.turn2 import cap_lines, render
+    t = parse_thought('{"form": "text", "length": "1-3 words one message. Good."}')
+    assert t["length"] == "" and "words" not in render(t) and "messages" not in render(t)
+    assert parse_thought('{"length": "2-3"}')["length"] == "2-3"
+    assert parse_thought('{"length": "about 1-2 messages"}')["length"] == "1-2"
+    assert parse_thought('{"length": "1 message"}')["length"] == "1"
+    assert "messages: 2-3" in render(parse_thought('{"length": "2-3"}'))
+    assert cap_lines("а\nб\nв\nг\nд", t["length"]) == ("а\nб\nв\nг\nд", 0)

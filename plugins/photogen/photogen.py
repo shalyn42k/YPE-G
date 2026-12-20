@@ -453,6 +453,8 @@ async def photo_take(ctx, scene: Annotated[str, "what is in the shot, in your ow
         if outfits:                              # просьба «погорячее» — ещё не просьба кадра без одежды: в чём-то из списка персоны
             wear = random.choice(outfits)
             thoughts.decision(ctx, "photogen", "wear", f"кадр без одежды владелец прямо не просил — в одежде: {wear}"[:300])
+            explicit = False                     # одетый кадр — обычный путь, как у v1; откровенный — только когда без одежды можно
+            scene = f"{scene}. Wearing: {wear}"
     lvl = level_of(folder, explicit, wear)
     why = level_off(c, lvl, explicit)
     if why and lvl == "nude" and not level_off(c, "sexy", True):     # кадр без одежды нельзя — ближе всего в чём-то из списка персоны

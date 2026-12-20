@@ -496,7 +496,8 @@ async def test_hot_photo_is_in_her_outfit_unless_he_asks_nude(tmp_path):
     me = Ctx(eng, OWNER, "owner", OWNER, [])
     eng.db.add_message(OWNER, "in", "а что-нибудь погорячее?")
     await P.photo_take(me, "на кровати", "флирт", explicit=True)
-    assert "OUTFIT-ONE" in qs[-1] and "must be nude" not in qs[-1]
+    assert "must be nude" not in qs[-1]                           # одетый кадр — обычный путь, наряд идёт в сюжет кадра
+    assert "OUTFIT-ONE" in [c for c in calls if c[0] == "ask"][-1][2]
     eng.db.add_message(OWNER, "in", "разденься для меня")
     await P.photo_take(Ctx(eng, OWNER, "owner", OWNER, []), "на кровати", "флирт", explicit=True)
     assert "must be nude" in qs[-1]
@@ -736,3 +737,23 @@ async def test_photo_decision_only_after_it_went_else_fail(tmp_path, monkeypatch
     await P.photo_take(me, "селфи", "только мне")
     assert ("photogen", "fail") == log[-1][:2] and "Nothing fitting" in log[-1][2]
     assert not any(a[1] == "photo" for a in log)
+
+
+async def test_clothed_decision_drops_explicit_and_uses_the_plain_path(tmp_path):
+    """explicit, но кадр без одежды не просили (wear решён «в одежде») — обычный путь: без двух шагов и правки.
+    Прямая просьба без одежды — откровенный путь как раньше."""
+    edit = [{"type": "http", "url": "http://pc/gen"}]
+    eng, P, calls, sent = _pg(tmp_path, explicit={"edit": edit}, backends=[{"type": "http", "url": "http://pc/gen"}])
+    eng.cfg.set("behavior.flirtPhotosAnytime", True)
+    f = tmp_path / "persona" / "фото.md"
+    f.write_text(f.read_text() + "\n## секси одежда\n- OUTFIT-ONE\n")
+    eng.db.add_message(OWNER, "in", "а что-нибудь погорячее?")
+    out = await P.photo_take(Ctx(eng, OWNER, "owner", OWNER, []), "на кровати", "флирт", explicit=True)
+    assert "Sent" in out
+    system = next(c for c in calls if c[0] == "ask")[1]
+    assert "DRESSED" not in system and "OUTFIT-ONE" in next(c for c in calls if c[0] == "ask")[2]
+    assert not [c for c in calls if c[0] == "edit"]
+    calls.clear()
+    eng.db.add_message(OWNER, "in", "разденься для меня")
+    await P.photo_take(Ctx(eng, OWNER, "owner", OWNER, []), "на кровати", "флирт", explicit=True)
+    assert "DRESSED" in next(c for c in calls if c[0] == "ask")[1] and [c for c in calls if c[0] == "edit"]
