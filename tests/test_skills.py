@@ -4081,3 +4081,22 @@ def test_auto_sleep_not_from_scene_actions(tmp_path, monkeypatch):
     eng.db.set("scene:card", {})
     sleep.sleep_outgoing(c, "всё ложусь спать")
     assert S.asleep(eng.db)
+
+
+async def test_journal_says_who_started_from_the_db(tmp_path):
+    """Дневник: кто начал разговор — фактом из базы. Кусок — продолжение разговора → «started: earlier», модель не
+    гадает «кто первым»; разговор после тишины → первым написал тот, чьё первое сообщение. Род — как в её репликах."""
+    import time as _t
+    eng, ch = make(tmp_path, [ChatResult('{"entries": []}', [], "x:y"), ChatResult('{"entries": []}', [], "x:y")], extra=OPEN)
+    now = _t.time()
+    eng.db.add_message(OWNER, "out", "ты где")
+    eng.db.conn.execute("UPDATE messages SET ts=?", (now - 600,))
+    from core.life import journal
+    await journal.journal_tick(octx(eng))
+    first = eng.llm.reqs[0].messages[0]["content"]
+    assert "started: here — the first message is by you" in first
+    assert "same grammatical gender as your own lines" in eng.llm.reqs[0].system
+    eng.db.add_message(OWNER, "in", "тут")
+    eng.db.conn.execute("UPDATE messages SET ts=? WHERE text='тут'", (now - 300,))
+    await journal.journal_tick(octx(eng))
+    assert "started: earlier" in eng.llm.reqs[1].messages[0]["content"]

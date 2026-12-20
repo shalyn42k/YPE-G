@@ -26,7 +26,8 @@ said/asked what, what you answered, what is worth remembering (news, plans, agre
 small talk with no point — 0 lines. Write each line in the language of that chat.
 In every sentence say who did it: "I wrote to Liza first and asked…", "Liza wrote to me and asked…", "{owner} asked
 me…". Never without a subject ("Wrote to Liza", "Asked…") — later nobody can tell who wrote to whom. Who started the
-conversation — write that too. Names — as in the chat. Do not invent anything and do not read ambiguity in the worst
+conversation — only as the chat's "started:" line says; if it says the conversation began earlier, do not write who
+started it. About yourself — in the same grammatical gender as your own lines ("you") in these chats. Names — as in the chat. Do not invent anything and do not read ambiguity in the worst
 way: understand slang and abbreviations as people in that chat use them; not sure what was meant — stay close to the
 text or skip it.
 private = true if the line is about {owner}'s personal matters (their affairs, work, health, money, plans, relationships,
@@ -59,6 +60,22 @@ def _write_file(ctx, new: list[dict]) -> None:
     cur = ctx.persona.text(rel) or f"# Мой день {S.day(tz)}\n\nОбщая память всех чатов (🔒 — личное владельца, другим не рассказываю).\n\n"
     persona_file(ctx, rel).write_text(cur + "".join(f"- {S.hm(tz, e['ts'])} {e['label']}: {e['text']}{' 🔒' if e['private'] else ''}\n" for e in new),
                                      encoding="utf-8")
+
+
+GAP = 3 * 3600   # тише стольких часов перед сообщением — с него начался новый разговор
+
+
+def started(ctx, chat: int, rows, oname: str) -> str:
+    """Кто начал разговор — фактом из базы, а не догадкой модели по куску: кусок дневника часто середина разговора,
+    и модель писала «я написала первой» и «он написал первым» про один и тот же разговор."""
+    first = rows[0]
+    prev = ctx.db.conn.execute("SELECT ts FROM messages WHERE chat_id=? AND ts<? ORDER BY ts DESC LIMIT 1",
+                               (chat, first["ts"])).fetchone()
+    if prev and first["ts"] - prev["ts"] < GAP:
+        return "started: earlier (this is the continuation of a conversation)"
+    who = "you" if first["direction"] == "out" else (oname if chat == ctx.cfg.owner_id or first["sender_id"] == ctx.cfg.owner_id
+                                                     else short(ctx.cfg.who(first["sender_id"] or chat)))
+    return f"started: here — the first message is by {who}"
 
 
 @every("2m")
@@ -102,7 +119,7 @@ async def journal_tick(ctx):
             if body:
                 lines.append(f"  {S.hm(tz, r['ts'])} {who}: {body}")
         if lines:
-            parts.append(f"=== chat {chat} ({label(ctx, chat)}) ===\n" + "\n".join(lines))
+            parts.append(f"=== chat {chat} ({label(ctx, chat)}) ===\n{started(ctx, chat, rows, oname)}\n" + "\n".join(lines))
     for chat, rows in todo:
         cur[str(chat)] = rows[-1]["ts"]
     ctx.db.set("journal:cursor", cur)
