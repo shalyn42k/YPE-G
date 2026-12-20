@@ -17,6 +17,7 @@ confirm=true (сначала план владельцу). Только для �
 from __future__ import annotations
 
 import datetime as dt
+import errno
 import fnmatch
 import os
 import re
@@ -39,6 +40,28 @@ _warned: set[str] = set()
 
 class Denied(Exception):
     pass
+
+
+VAULT_RO = ("the vault is read-only for you: the owner's notes are handled by the system, not by you. "
+            "Do not say you wrote or changed anything; if the owner wants something noted, "
+            "ask them to say it as a task for the system.")
+_RO_WRITE = "Not allowed: read-only here ({}). Nothing was written — do not say it was."
+_RO_ERRNO = {errno.EROFS: "EROFS", errno.EACCES: "EACCES", errno.EPERM: "EPERM"}
+
+
+def _ro(e: OSError) -> str | None:
+    """Имя errno, если запись не вышла из-за ro-монтирования или прав; другие OSError — None (летят как раньше)."""
+    return _RO_ERRNO.get(e.errno)
+
+
+def _vault_ro(ctx) -> bool:
+    """paths.vaultReadOnly — только настоящий true; любое другое не-false значение — предупреждение и режим выключен."""
+    v = ctx.cfg.get("paths.vaultReadOnly")
+    if v is True:
+        return True
+    if v is not None and v is not False:
+        _warn_once("vaultReadOnly", "paths.vaultReadOnly: «%r» — нужен true/false (булево), режим выключен", v)
+    return False
 
 
 PERSONA_TOP = {"memory", "факты", "правила"}       # папки персоны — псевдоним хранилища не может их перекрыть
@@ -188,6 +211,8 @@ def resolve(ctx, rel: str, write: bool = False, into: bool = False) -> Path:
     base = roots.get(head) if head in roots and head else None
     if head and head in roots and base is None:
         raise Denied("the vault is not connected (paths.vault)")
+    if write and base and head != "media" and _vault_ro(ctx):
+        raise Denied(VAULT_RO)
     if base and head != "media" and _private(ctx) is None:
         raise Denied("the vault is closed: behavior.privatePaths has no valid path")
     if base:
@@ -344,7 +369,6 @@ async def file_write(ctx, path: Annotated[str, "path"], text: Annotated[str, "te
         return "Not allowed: this is a folder, not a file."
     if mode == "create" and src.exists():
         return "This file already exists — choose append or replace."
-    p.parent.mkdir(parents=True, exist_ok=True)
     if mode == "replace" and src.exists():
         try:
             _backup(ctx, [src], "replace")
@@ -352,9 +376,16 @@ async def file_write(ctx, path: Annotated[str, "path"], text: Annotated[str, "te
             return f"Not allowed: {e}"
     if mode == "append" and src.is_file():
         cur = src.read_text(encoding="utf-8")
-        p.write_text(cur + ("" if cur.endswith("\n") or not cur else "\n") + text.rstrip("\n") + "\n", encoding="utf-8")
+        out = cur + ("" if cur.endswith("\n") or not cur else "\n") + text.rstrip("\n") + "\n"
     else:
-        p.write_text(text.rstrip("\n") + "\n", encoding="utf-8")
+        out = text.rstrip("\n") + "\n"
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(out, encoding="utf-8")
+    except OSError as e:
+        if name := _ro(e):
+            return _RO_WRITE.format(name)
+        raise
     ctx.db.event("file", op=mode, path=_rel(ctx, p))
     return "Written."
 
@@ -377,8 +408,13 @@ async def file_edit(ctx, path: Annotated[str, "path"], old: Annotated[str, "the 
         _backup(ctx, [src], "edit")
     except Denied as e:
         return f"Not allowed: {e}"
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(cur.replace(old, new, 1), encoding="utf-8")
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(cur.replace(old, new, 1), encoding="utf-8")
+    except OSError as e:
+        if name := _ro(e):
+            return _RO_WRITE.format(name)
+        raise
     ctx.db.event("file", op="edit", path=_rel(ctx, p))
     return "Edited."
 
@@ -409,9 +445,15 @@ async def file_move(ctx, sources: Annotated[list[str], "what to move (files/fold
         bk = _backup(ctx, src, "move")
     except Denied as e:
         return f"Not allowed: {e}"
-    dst.mkdir(parents=True, exist_ok=True)
-    for p in src:
-        shutil.move(str(p), str(dst / p.name))
+    try:
+        dst.mkdir(parents=True, exist_ok=True)
+        for p in src:
+            shutil.move(str(p), str(dst / p.name))
+    except OSError as e:
+        if _ro(e):
+            return ("Not allowed: read-only here — some files may already be copied or moved: "
+                    "check what is in the target before trying again")
+        raise
     ctx.db.event("file", op="move", n=len(src), to=_rel(ctx, dst), backup=str(bk))
     return f"Moved {len(src)} → {_rel(ctx, dst)}. Backup: {bk.name}. Check links to them (canvas, notes), if any."
 
@@ -419,16 +461,27 @@ async def file_move(ctx, sources: Annotated[list[str], "what to move (files/fold
 @tool(access="owner")
 async def file_delete(ctx, path: Annotated[str, "what to delete"], confirm: Annotated[bool, "true — the owner directly asked to delete it"] = False) -> str:
     """Delete a file or folder (it goes to a backup trash, not forever). Only at the owner's direct request."""
+    try:
+        p = resolve(ctx, path, write=True)            # отказ (в т.ч. хранилище только на чтение) — раньше просьбы о confirm
+    except Denied as e:
+        return f"Not allowed: {e}"
     if not confirm:
         return "Deleting only at the owner's direct request — ask them, then repeat with confirm=true."
     try:
-        p = resolve(ctx, path, write=True)
         if not p.exists():
             return "No such thing."
         bk = _backup(ctx, [p], "trash")
     except Denied as e:
         return f"Not allowed: {e}"
-    (shutil.rmtree if p.is_dir() else os.remove)(p)
+    try:
+        (shutil.rmtree if p.is_dir() else os.remove)(p)
+    except OSError as e:
+        if name := _ro(e):
+            if p.is_dir():
+                return (f"Not allowed: read-only here ({name}) — some files may already be deleted (a backup was made): "
+                        "check what is left before trying again")
+            return f"Not allowed: read-only here ({name}). Nothing was deleted — do not say it was."
+        raise
     ctx.db.event("file", op="delete", path=_rel(ctx, p), backup=str(bk))
     return f"Deleted (a copy is in backup {bk.name})."
 

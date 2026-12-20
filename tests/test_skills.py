@@ -297,6 +297,147 @@ async def test_files_privacy_and_layout(tmp_path):
     assert "confirm" in await files.file_delete(c, "Notes/a.md")
 
 
+async def test_vault_readonly_setting(tmp_path):
+    from core.work import files
+    eng, _ = make(tmp_path, extra={"paths": {"vaultReadOnly": True}})
+    c = octx(eng)
+    note = tmp_path / "vault/Notes/a.md"
+    before = note.read_text()
+    for path in ("_vault/Notes/a.md", "Notes/a.md"):
+        for r in (await files.file_write(c, path, "x", mode="replace"), await files.file_write(c, path, "x"),
+                  await files.file_edit(c, path, "сайт", "блог"), await files.file_delete(c, path, confirm=True),
+                  await files.file_move(c, [path], "memory")):
+            assert r.startswith("Not allowed: the vault is read-only for you") and "Do not say you wrote or changed" in r
+    assert "Not allowed" in await files.file_move(c, ["memory/x.md"], "Notes")
+    assert "Not allowed" in await files.file_write(c, "_vault/new.md", "x", mode="create")
+    assert note.read_text() == before and not (tmp_path / "vault/new.md").exists()
+    assert "сайт" in await files.file_read(c, "Notes/a.md")
+    assert "a.md" in await files.file_list(c, "Notes")
+    assert "a.md" in await files.file_search(c, "a.md")
+    assert await files.file_write(c, "memory/n.md", "ок") == "Written."
+
+
+async def test_vault_readonly_bypass_attempts(tmp_path):
+    from core.work import files
+    eng, _ = make(tmp_path, extra={"paths": {"vaultReadOnly": True}})
+    c = octx(eng)
+    vault = tmp_path / "vault"
+    (tmp_path / "data").mkdir(exist_ok=True)
+    state = files.state_dir(eng.cfg)
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "link").symlink_to(vault, target_is_directory=True)
+    note = vault / "Notes/a.md"
+    before = note.read_text()
+    for path in ("_vaultX/a.md", str(vault / "Notes/a.md"), "_vault/../vault/Notes/a.md", "notes/a.md",
+                 "NOTES/a.md", "link/Notes/a.md", "memory/../../vault/Notes/a.md"):
+        r = await files.file_write(c, path, "x", mode="replace")
+        r2 = await files.file_edit(c, path, "сайт", "блог")
+        assert note.read_text() == before, path
+        assert not (vault / "_vaultX").exists() and not (vault / "Notes/NOTES").exists()
+        assert r.startswith("Not allowed") or r == "Written.", (path, r)
+        assert r2 != "Edited." or note.read_text() == before
+    assert note.read_text() == before
+    assert "Not allowed" in await files.file_write(c, "link/new.md", "x")
+    assert not (vault / "new.md").exists()
+    r = await files.file_delete(c, "Notes/a.md")           # без confirm: отказ ro сразу
+    assert r.startswith("Not allowed: the vault is read-only")
+    assert await files.file_write(c, "media/x.txt", "ок") == "Written."
+
+
+@pytest.mark.parametrize("val", ["true", 1, "yes", 0, "", "false"])
+async def test_vault_readonly_non_bool_is_off_with_warning(tmp_path, caplog, val):
+    from core.work import files
+    files._warned.discard("vaultReadOnly")
+    eng, _ = make(tmp_path, extra={"paths": {"vaultReadOnly": val}})
+    c = octx(eng)
+    with caplog.at_level("WARNING", logger="files"):
+        assert await files.file_write(c, "Notes/a.md", "ещё") == "Written."
+    assert "vaultReadOnly" in caplog.text
+
+
+async def test_vault_writable_by_default(tmp_path):
+    from core.work import files
+    eng, _ = make(tmp_path)
+    c = octx(eng)
+    assert await files.file_write(c, "Notes/a.md", "ещё") == "Written."
+    assert "ещё" in (tmp_path / "vault/Notes/a.md").read_text()
+
+
+async def test_write_oserror_readonly_is_a_refusal(tmp_path, monkeypatch):
+    import errno
+    from pathlib import Path
+    from core.work import files
+    eng, _ = make(tmp_path)
+    c = octx(eng)
+    real = Path.write_text
+
+    def ro(self, *a, **k):
+        raise OSError(errno.EROFS, "Read-only file system")
+    monkeypatch.setattr(Path, "write_text", ro)
+    assert await files.file_write(c, "Notes/a.md", "x") == "Not allowed: read-only here (EROFS). Nothing was written — do not say it was."
+    assert await files.file_edit(c, "Notes/a.md", "сайт", "блог") == "Not allowed: read-only here (EROFS). Nothing was written — do not say it was."
+    monkeypatch.setattr(Path, "write_text", lambda self, *a, **k: (_ for _ in ()).throw(OSError(errno.ENOSPC, "full")))
+    with pytest.raises(OSError):
+        await files.file_write(c, "Notes/a.md", "x")
+    monkeypatch.setattr(Path, "write_text", real)
+
+    def rm(p):
+        raise OSError(errno.EACCES, "denied")
+    monkeypatch.setattr(files.os, "remove", rm)
+    assert await files.file_delete(c, "Notes/a.md", confirm=True) == "Not allowed: read-only here (EACCES). Nothing was deleted — do not say it was."
+
+    def mv(*a, **k):
+        raise OSError(errno.EPERM, "no")
+    monkeypatch.setattr(files.shutil, "move", mv)
+    r = await files.file_move(c, ["Notes/a.md"], "memory")
+    assert r.startswith("Not allowed: read-only here — some files may already be copied or moved")
+    assert (tmp_path / "vault/Notes/a.md").exists() and not (tmp_path / "persona/memory/a.md").exists()
+
+
+async def test_move_two_sources_none_touched_when_vault_ro(tmp_path):
+    from core.work import files
+    eng, _ = make(tmp_path, extra={"paths": {"vaultReadOnly": True}})
+    c = octx(eng)
+    (tmp_path / "vault/Notes/b.md").write_text("б")
+    r = await files.file_move(c, ["Notes/a.md", "_vault/Notes/b.md"], "memory")
+    assert r.startswith("Not allowed: the vault is read-only")
+    assert (tmp_path / "vault/Notes/a.md").read_text() == "заметка про сайт"
+    assert (tmp_path / "vault/Notes/b.md").read_text() == "б"
+    assert not list((tmp_path / "persona/memory").glob("*.md"))
+
+
+async def test_delete_folder_partial_failure_mentions_backup(tmp_path, monkeypatch):
+    import errno
+    from core.work import files
+    eng, _ = make(tmp_path)
+    c = octx(eng)
+    d = tmp_path / "vault/Notes/dir"
+    d.mkdir()
+    (d / "1.md").write_text("1")
+    (d / "2.md").write_text("2")
+    real = files.os.remove
+    calls = []
+
+    def rm(path, *a, **k):
+        calls.append(path)
+        if len(calls) == 2:
+            raise OSError(errno.EACCES, "denied")
+        real(path, *a, **k)
+
+    def fake_rmtree(path):
+        for f in sorted(path.iterdir()):
+            files.os.remove(f)
+        path.rmdir()
+    monkeypatch.setattr(files.os, "remove", rm)
+    monkeypatch.setattr(files.shutil, "rmtree", fake_rmtree)
+    r = await files.file_delete(c, "Notes/dir", confirm=True)
+    assert r == ("Not allowed: read-only here (EACCES) — some files may already be deleted (a backup was made): "
+                 "check what is left before trying again")
+    assert len(list(d.iterdir())) == 1                                  # первый удалён, второй остался
+    bk = list((tmp_path / "data").rglob("backups/*-trash/dir"))
+    assert bk and len(list(bk[0].iterdir())) == 2                       # бэкап полный
+
+
 async def test_guest_note_and_no_owner_tools(tmp_path):
     eng, ch = make(tmp_path, [ChatResult("привет", [], "x:y")])
     await eng.reply([msg(GUEST, "привет, кто ты")])
