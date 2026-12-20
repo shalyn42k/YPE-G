@@ -419,3 +419,185 @@ async def test_v2_redo_in_group_goes_to_group_not_owner(tmp_path):
     await eng.reply([msg(GROUP, "Или зассала?", sender=OWNER, mid=5, mentioned=True)])
     assert len(eng.llm.reqs) == 3 and "was not sent" in eng.llm.reqs[2].messages[-1]["content"]
     assert ch.sent == [(GROUP, "ха, ну ты даёшь")] and eng.db.events("redo")
+
+
+def _names(tools):
+    return {s["name"] for s in tools}
+
+
+async def test_v2_tools_need_narrows_set(tmp_path):
+    """need=[files]: TEXT_TOOLS + инструменты files + tools_more, без people/group_send; пусто и неизвестное — полный набор;
+    task_handled + need — без OUTWARD; не-дело — как раньше (без tools_more)."""
+    from app.engine import Ctx
+    from app.turn2 import _tools, tool_groups
+    eng, ch = make(tmp_path, extra=V2)
+    ctx = Ctx(eng, OWNER, "owner", OWNER, [])
+    groups = tool_groups(eng, ctx)
+    assert "file_read" in groups["files"] and "people_note" in groups["people"] and "group_send" in groups["people"] and "forward_from" in groups["chat"]
+    full = _names(_tools(eng, ctx, {"task": True, "form": "text"}))
+    got = _names(_tools(eng, ctx, {"task": True, "form": "text", "need": ["files"]}))
+    assert got == {"memory_search", "people_recall", "quote_myself", "tools_more", *groups["files"]}
+    assert not got & {"people_note", "group_send"} and "tools_more" not in full
+    assert _names(_tools(eng, ctx, {"task": True, "form": "text", "need": []})) == full
+    assert _names(_tools(eng, ctx, {"task": True, "form": "text", "need": ["нет-такой"]})) == full
+    assert "tools_more" not in _names(_tools(eng, ctx, {"task": False, "form": "text", "need": ["files"]}))
+    ctx.report["task_handled"] = "notes_to_system"
+    t = {"task": True, "form": "text", "need": ["chat", "files", "people", "life"]}
+    names = _names(_tools(eng, ctx, t))
+    assert "tools_more" in names and not names & {"group_send", "reach_out", "forward_from"} and "file_read" in names
+    assert not _names(_tools(eng, ctx, {**t, "need": []})) & {"group_send", "reach_out", "forward_from"}
+    wide = _names(_tools(eng, ctx, t, widen=True))
+    assert "people_note" in wide and "tools_more" not in wide and not wide & {"group_send", "reach_out", "forward_from"}
+
+
+async def test_v2_need_in_thought_prompt_and_parse(tmp_path):
+    """Поле need: нормализуется (строка → список, регистр, дубли), в «подумать» владельца — строка groups; неизвестные
+    группы из мысли выкидываются."""
+    assert parse_thought('{"need": ["Files", "files", " people "]}')["need"] == ["files", "people"]
+    assert parse_thought('{"need": "files, life"}')["need"] == ["files", "life"]
+    assert parse_thought('{"need": 5}')["need"] == [] and parse_thought("не json")["need"] == []
+    eng, ch = make(tmp_path, [thought(task=True, need=["files", "ерунда"]), ChatResult("ок", [], "x:y")], extra=V2)
+    await eng.reply([msg(OWNER, "найди заметку", mid=5)])
+    think, say = eng.llm.reqs
+    assert "groups: " in think.system and "files — notes and files" in think.system and '"need"' in think.system
+    assert eng.db.events("tools_set") and "tools_more" in _names(say.tools) and "people_note" not in _names(say.tools)
+    assert eng.db.events("thought")
+
+
+async def test_v2_tools_more_widens_next_round(tmp_path):
+    """Скрипт: tools_more → file_read → текст. Первый раунд — суженный набор, второй и третий — полный; событие tools_set."""
+    from app.llm.base import ToolCall
+    eng, ch = make(tmp_path, [thought(task=True, need=["life"]),
+                              ChatResult("", [ToolCall("1", "tools_more", {})], "x:y"),
+                              ChatResult("", [ToolCall("2", "file_read", {"path": "Notes/a.md"})], "x:y"),
+                              ChatResult("там про сайт", [], "x:y")], extra=V2)
+    await eng.reply([msg(OWNER, "что в заметке про сайт", mid=5)])
+    _, r1, r2, r3 = eng.llm.reqs
+    assert "tools_more" in _names(r1.tools) and "file_read" not in _names(r1.tools)
+    assert "file_read" in _names(r2.tools) and "tools_more" not in _names(r2.tools) and _names(r3.tools) == _names(r2.tools)
+    assert "заметка про сайт" in r3.messages[-1]["content"] and [t for _, t in ch.sent] == ["там про сайт"]
+    import json as _j
+    ev = [_j.loads(e["data"]) for e in eng.db.events("tools_set")]
+    assert {e["need"] for e in ev} == {"life", "more"}
+
+
+def _fill(eng, n):
+    for i in range(n):
+        eng.db.append_history(OWNER, [{"role": "user", "content": f"u{i}"}, {"role": "assistant", "content": f"a{i}"}])
+
+
+async def test_v2_say_history_setting(tmp_path):
+    """chat.v2SayHistory=0 — вся сессия; =4 — четыре последних сообщения; «подумать» своё (thinkHistory)."""
+    eng, ch = make(tmp_path, [thought(), ChatResult("ок", [], "x:y")], extra=V2)
+    _fill(eng, 5)
+    await eng.reply([msg(OWNER, "привет", mid=5)])
+    think, say = eng.llm.reqs
+    assert len(say.messages) == 11 and "u4" in think.messages[0]["content"]
+    eng, ch = make(tmp_path / "b", [thought(), ChatResult("ок", [], "x:y")], extra={**V2, "chat": {**V2["chat"], "v2SayHistory": 4}})
+    _fill(eng, 5)
+    await eng.reply([msg(OWNER, "привет", mid=5)])
+    think, say = eng.llm.reqs
+    assert [m["content"] for m in say.messages[:-1]] == ["u3", "a3", "u4", "a4"]
+    assert "u2" in think.messages[0]["content"]                                   # «подумать» не тронута
+
+
+async def test_v2_say_history_keeps_tool_pair(tmp_path):
+    """Окно начинается с сообщения собеседника: пара assistant tool_calls ↔ tool не рвётся."""
+    from app.turn2 import say_history
+    from app.engine import Ctx
+    eng, ch = make(tmp_path, extra={"chat": {"turn": "v2", "v2SayHistory": 2}})
+    call = {"id": "1", "type": "function", "function": {"name": "file_read", "arguments": "{}"}}
+    eng.db.append_history(OWNER, [{"role": "user", "content": "старое"}, {"role": "assistant", "content": "ок"},
+                                  {"role": "user", "content": "найди"}, {"role": "assistant", "content": None, "tool_calls": [call]},
+                                  {"role": "tool", "tool_call_id": "1", "content": "текст"}, {"role": "assistant", "content": "нашла"}])
+    h = say_history(eng, Ctx(eng, OWNER, "owner", OWNER, []))
+    assert [m["role"] for m in h] == ["user", "assistant", "tool", "assistant"] and h[0]["content"] == "найди"
+
+
+async def test_v2_need_prompt_owner_only_and_guest_group_unaffected(tmp_path):
+    """Строка groups: и слово need — только в «подумать» владельца; у гостя и группы need набор не расширяет и не сужает."""
+    from app.engine import Ctx
+    from app.turn2 import _tools, THINK
+    from tests.test_skills import GROUP, GUEST
+    assert "need" not in THINK and "groups:" not in THINK
+    eng, ch = make(tmp_path, [thought(), ChatResult("привет", [], "x:y")], extra=V2)
+    await eng.reply([msg(GUEST, "привет", mid=5)])
+    sys_ = eng.llm.reqs[0].system
+    assert "groups:" not in sys_ and "need" not in sys_
+    for chat, tier in ((GUEST, "guest"), (GROUP, "group")):
+        ctx = Ctx(eng, chat, tier, chat, [])
+        a = _names(_tools(eng, ctx, {"task": True, "form": "text", "need": ["files", "people"]}))
+        b = _names(_tools(eng, ctx, {"task": True, "form": "text", "need": []}))
+        assert a == b and "tools_more" not in a and "file_read" not in a
+
+
+async def test_v2_thought_event_has_need(tmp_path):
+    import json as _j
+    eng, ch = make(tmp_path, [thought(task=True, need=["files"]), ChatResult("ок", [], "x:y")], extra=V2)
+    await eng.reply([msg(OWNER, "найди заметку", mid=5)])
+    assert _j.loads(eng.db.events("thought")[0]["data"])["need"] == ["files"]
+
+
+async def test_v2_tools_more_with_task_handled_keeps_outward_out(tmp_path, monkeypatch):
+    """Настоящий llm.run: дело передано кодом, мысль назвала группу, модель зовёт tools_more — во втором раунде полный набор,
+    но group_send / reach_out / forward_from в нём нет."""
+    import app.turn2 as t2
+    from app.llm.base import ToolCall
+    orig = t2.signals
+
+    async def sig(engine, ctx):
+        ctx.report["task_handled"] = "notes_to_system"
+        return await orig(engine, ctx)
+    monkeypatch.setattr(t2, "signals", sig)
+    eng, ch = make(tmp_path, [thought(task=True, need=["files"]), ChatResult("", [ToolCall("1", "tools_more", {})], "x:y"),
+                              ChatResult("готово", [], "x:y")], extra=V2)
+    await eng.reply([msg(OWNER, "запиши", mid=5)])
+    _, r1, r2 = eng.llm.reqs
+    bad = {"group_send", "reach_out", "forward_from"}
+    assert "tools_more" in _names(r1.tools) and not _names(r1.tools) & bad
+    assert "people_note" in _names(r2.tools) and not _names(r2.tools) & bad and "tools_more" not in _names(r2.tools)
+
+
+def test_v2_say_history_bad_setting_warns_once(tmp_path, caplog):
+    import app.turn2 as t2
+    from app.engine import Ctx
+    t2._warned.clear()
+    eng, ch = make(tmp_path, extra=V2)
+    _fill(eng, 3)
+    ctx = Ctx(eng, OWNER, "owner", OWNER, [])
+    for bad in ("abc", "4.5", [4], -1, True, 2.5):
+        eng.cfg.data["chat"]["v2SayHistory"] = bad
+        assert len(t2.say_history(eng, ctx)) == 6                       # окно выключено — вся сессия
+    assert sum("v2SayHistory" in r.getMessage() for r in caplog.records) == 1
+    eng.cfg.data["chat"]["v2SayHistory"] = "2"
+    assert len(t2.say_history(eng, ctx)) == 2
+
+
+def test_v2_say_history_window_edges(tmp_path):
+    from app.turn2 import say_history
+    from app.engine import Ctx
+    eng, ch = make(tmp_path, extra=V2)
+    ctx = Ctx(eng, OWNER, "owner", OWNER, [])
+    eng.db.append_history(OWNER, [{"role": "assistant", "content": "a0"}, {"role": "user", "content": "u1"},
+                                  {"role": "assistant", "content": "a1"}])
+    def win(n):
+        eng.cfg.data["chat"]["v2SayHistory"] = n
+        return [m["content"] for m in say_history(eng, ctx)]
+    assert win(10) == ["a0", "u1", "a1"] and win(3) == ["a0", "u1", "a1"]      # N больше или равно длине — всё
+    assert win(1) == ["u1", "a1"]                                              # N=1: назад до сообщения собеседника
+    assert win(2) == ["u1", "a1"]
+    eng2, _ = make(tmp_path / "b", extra=V2)                                   # история с ответа ассистента, нет user
+    eng2.db.append_history(OWNER, [{"role": "assistant", "content": "x"}, {"role": "assistant", "content": "y"}])
+    eng2.cfg.data["chat"]["v2SayHistory"] = 1
+    assert len(say_history(eng2, Ctx(eng2, OWNER, "owner", OWNER, []))) == 2   # нечего сдвигать — не режем вслепую
+
+
+async def test_v2_say_history_in_redo(tmp_path):
+    """Повтор после «эха» берёт те же сообщения, что и первый запрос (окно), плюс ответ и пометку."""
+    eng, ch = make(tmp_path, [thought(), ChatResult("Зассала?", [], "x:y"), ChatResult("ха, ну ты даёшь", [], "x:y")],
+                   extra={"chat": {"turn": "v2", "v2SayHistory": 2}})
+    _fill(eng, 4)
+    await eng.reply([msg(OWNER, "Или зассала?", mid=5)])
+    _, first, redo = eng.llm.reqs
+    assert [m["content"] for m in first.messages[:-1]] == ["u3", "a3"]
+    assert redo.messages[:len(first.messages)] == first.messages and len(redo.messages) == len(first.messages) + 2

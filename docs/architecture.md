@@ -145,8 +145,15 @@ step, not rewriting the engine.
   sends promised messages takes the chat id from `ctx.cfg.owner_id` itself.
 
 - **`ctx.report["task_handled"] = "<plugin name>"`**: a plugin sets it when code has already done what the owner asked
-  (e.g. passed it to the system). Then a thought with `task: true` does not open all tools for the say step — only the
-  usual set (text tools + the form's tools).
+  (e.g. passed it to the system). Then a thought with `task: true` gives the say step all tools except the ones that write to other people and
+  chats (`group_send`, `reach_out`, `forward_from`); with a non-empty `need` — only the narrowed set (below) plus
+  `tools_more`, again without those three.
+- **Tool groups and the thought field `need`** (v2, owner's practical tasks): a tool's group comes from the module that
+  declares it — `core.work.*` → `files`, `core.people.*` → `people`, `core.life.*` → `life`, `core.chat.*` → `chat`,
+  a plugin → its name (`core.core.*` has none). The think prompt lists the groups in one line (`groups: files — …`);
+  the thought answers `need: [groups]`. Known groups → the say step gets the text tools, the form's tools, those groups'
+  tools and `tools_more`; empty or unknown `need` → all tools, as before. Calling `tools_more` gives the next round of
+  the same turn the full set. Event `tools_set` (chat, task, need, n; `need: "more"` on widening) shows how often it happens.
 
 **Hooks** (canonical list with signatures: the comment above `HOOK_POINTS` in `app/skills.py`): `incoming`, `joined`,
 `control`, `gate`, `flags`, `signals`, `outgoing`, `turn_done`, `status`, `menu`, `menu_persona`, `panel`,

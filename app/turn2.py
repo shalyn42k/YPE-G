@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("turn2")
 
-THOUGHT_KEYS = ("other", "answer", "reply_to", "feel", "want", "form", "length", "use", "serious", "task", "worth", "scene")
+THOUGHT_KEYS = ("other", "answer", "reply_to", "feel", "want", "form", "length", "use", "serious", "task", "need", "worth", "scene")
 FORMS = ("text", "sticker", "photo", "gif", "meme", "voice", "reaction", "silence")
 FORM_TOOLS = {"sticker": ["sticker_send", "sticker_find"], "photo": ["media_send", "photo_take"],   # photo_take — новый кадр (photogen)
               "gif": ["gif_send"],
@@ -29,6 +29,13 @@ TEXT_TOOLS = ["memory_search", "people_recall", "quote_myself"]
 # инструменты, которые пишут другим людям / в другие чаты: когда дело уже передано кодом (task_handled), их не дают —
 # иначе модель ищет, кому бы ещё «передать» (писала в группу). Остальные инструменты дела (память, занятость…) остаются.
 OUTWARD_TOOLS = {"group_send", "reach_out", "forward_from"}
+# группы инструментов дела: по модулю, где инструмент объявлен (core.work.* → files …; плагин → его имя). Описание
+# core-групп — короткая карта здесь, плагина — первая строка описания его первого инструмента.
+CORE_GROUPS = {"work": "files", "people": "people", "life": "life", "chat": "chat"}
+GROUP_DESC = {"files": "notes and files", "people": "what you know about people",
+              "life": "your day, mood, busy time, plans", "chat": "chats, groups, media, voice"}
+MORE_TOOL = {"name": "tools_more", "parameters": {"type": "object", "properties": {}, "required": []},
+             "description": "the tool you need is not here — call this to get all your tools"}
 
 # пометки v1, которые в v2 заменены сигналами (они командуют поведением); остальные пометки ядра — контекст и защита
 # (кто пишет, что было в группе, память о людях, скрины, язык) — идут в «сказать» как есть
@@ -131,6 +138,9 @@ def parse_thought(text: str) -> dict:
     t["answer"] = [int(x) for x in (t.get("answer") or []) if str(x).lstrip("#").isdigit()] if isinstance(t.get("answer"), list) else []
     rt = str(t.get("reply_to") or "").lstrip("#")
     t["reply_to"] = int(rt) if rt.isdigit() else None
+    nd = t.get("need")
+    nd = re.split(r"[,;\s]+", nd) if isinstance(nd, str) else nd if isinstance(nd, list) else []
+    t["need"] = list(dict.fromkeys(g for x in nd if isinstance(x, str) and (g := x.strip().lower())))
     for k in ("other", "feel", "want", "length", "use"):
         t[k] = " ".join(str(t.get(k) or "").split())[:200]
     ln = t["length"]
@@ -260,11 +270,50 @@ async def scene_by_thought(engine: Engine, ctx: Ctx, topic: str, named: list[tup
     return [n for _, n in named]
 
 
+def tool_group(module: str) -> str | None:
+    """Группа инструмента по модулю: core.work.files → files, core.people.* → people, ypeg_plugins.<имя>.* → <имя>;
+    остальное ядро (core.core.*) — без группы."""
+    parts = module.split(".")
+    if parts[0] == "core":
+        return CORE_GROUPS.get(parts[1]) if len(parts) > 2 else None
+    return parts[1] if parts[0] in ("plugins", "ypeg_plugins") and len(parts) > 2 else None
+
+
+def tool_groups(engine: Engine, ctx: Ctx) -> dict[str, list[str]]:
+    """Группы из реестра: имя → инструменты, доступные в этом ходе (по уровню доступа, как в v1)."""
+    out: dict[str, list[str]] = {}
+    for s in engine._tools(ctx):
+        tool = engine.reg.tools.get(s["name"])
+        if tool and (g := tool_group(tool.module)):
+            out.setdefault(g, []).append(s["name"])
+    return out
+
+
+def _first_phrase(text: str) -> str:
+    """Короткое описание группы плагина: первая фраза описания первого инструмента, без скобок, до 70 знаков по слову."""
+    t = " ".join(re.sub(r"\([^)]*\)", "", str(text or "")).split())
+    t = re.split(r"(?<=[.!?])\s|\s—\s", t, maxsplit=1)[0].rstrip(". ")
+    return (t if len(t) <= 70 else t[:70].rsplit(" ", 1)[0]).strip()
+
+
+def groups_line(engine: Engine, ctx: Ctx) -> str:
+    gs = tool_groups(engine, ctx)
+    parts = []
+    for g, names in gs.items():
+        d = GROUP_DESC.get(g) or _first_phrase(engine.reg.tools[names[0]].description)
+        parts.append(f"{g} — {d}")
+    if not parts:
+        return ""
+    return ("groups: " + "; ".join(parts) + "\nIf the task needs tools, add to the JSON the field \"need\": [names of the groups "
+            "above that this task needs]; [] if unsure.")
+
+
 async def think(engine: Engine, ctx: Ctx, sig: list[str], extra: list[str] | None = None) -> dict:
     p = engine.persona
     who = "\n\n".join(d.body for f in ("IDENTITY.md", "SOUL.md") if (d := p.doc(f)) and d.body)
     rx = reactions(p)
-    system = THINK + "\n\n=== WHO YOU ARE ===\n" + who + ("\n\n=== YOUR REACTIONS ===\n" + rx if rx else "")
+    gl = groups_line(engine, ctx) if ctx.is_owner else ""
+    system = THINK + ("\n" + gl if gl else "") + "\n\n=== WHO YOU ARE ===\n" + who + ("\n\n=== YOUR REACTIONS ===\n" + rx if rx else "")
     if ex := liked_examples(ctx):
         system += "\n\n=== THE OWNER ON YOUR LINES ===\n" + ex
     ctx_txt = "\n".join(extra or [])[:int(engine.cfg.get("chat.v2.thinkContextChars", 3000))]
@@ -282,19 +331,60 @@ async def think(engine: Engine, ctx: Ctx, sig: list[str], extra: list[str] | Non
     except LLMError as e:
         log.warning("подумать не вышло: %s", e)
         t = parse_thought("")
+    if ctx.is_owner and t.get("need"):                  # только известные группы; неизвестное — как «пусто»
+        known = tool_groups(engine, ctx)
+        t["need"] = [g for g in t["need"] if g in known]
     ctx.report["thought"] = t
-    engine.db.event("thought", chat=ctx.chat_id, **{k: t.get(k) for k in ("other", "feel", "want", "form", "length", "reply_to")})
+    engine.db.event("thought", chat=ctx.chat_id, **{k: t.get(k) for k in ("other", "feel", "want", "form", "length", "reply_to", "need")})
     return t
 
 
-def _tools(engine: Engine, ctx: Ctx, t: dict) -> list[dict]:
+def _tools(engine: Engine, ctx: Ctx, t: dict, widen: bool = False) -> list[dict]:
+    """Набор инструментов шага «сказать» — одна функция. Дело (task + владелец): мысль назвала известные группы (need) —
+    TEXT_TOOLS + форма + эти группы + tools_more; иначе (или widen — после tools_more) полный набор. При task_handled
+    во всех случаях без OUTWARD_TOOLS."""
     specs = engine._tools(ctx)
     if t.get("task") and ctx.is_owner:
-        if ctx.report.get("task_handled"):              # дело уже передано кодом: полный набор без пишущих другим
-            return [s for s in specs if s["name"] not in OUTWARD_TOOLS]
-        return specs                                    # дело — все инструменты персоны (по уровню доступа, как в v1)
+        if ctx.report.get("task_handled"):              # дело уже передано кодом: без пишущих другим
+            specs = [s for s in specs if s["name"] not in OUTWARD_TOOLS]
+        known = tool_groups(engine, ctx)
+        need = [g for g in t.get("need") or [] if g in known]
+        if widen or not need:
+            return specs                                # дело — все инструменты персоны (по уровню доступа, как в v1)
+        want = set(TEXT_TOOLS) | set(FORM_TOOLS.get(t.get("form"), [])) | {n for g in need for n in known[g]}
+        return [s for s in specs if s["name"] in want] + [MORE_TOOL]
     want = set(TEXT_TOOLS) | set(FORM_TOOLS.get(t.get("form"), []))
     return [s for s in specs if s["name"] in want]
+
+
+_warned: set[str] = set()
+
+
+def _window(v) -> int:
+    """chat.v2SayHistory → целое ≥ 0. Не число (строка, дробь, список, bool, минус) — 0 (вся сессия) и одно предупреждение."""
+    if v is None:
+        return 0
+    if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
+        return v
+    if isinstance(v, str) and v.strip().isdigit():
+        return int(v)
+    if "v2SayHistory" not in _warned:
+        _warned.add("v2SayHistory")
+        log.warning("chat.v2SayHistory: «%r» — нужно целое число ≥ 0; окно выключено (вся сессия)", v)
+    return 0
+
+
+def say_history(engine: Engine, ctx: Ctx) -> list[dict]:
+    """История для «сказать»: chat.v2SayHistory = 0 — вся сессия; N > 0 — последние N сообщений, начало сдвигается назад
+    до сообщения собеседника (ход целиком: пара tool_calls ↔ tool не рвётся, первым не встаёт ответ или результат)."""
+    hist = engine.db.history(ctx.chat_id)
+    n = _window(engine.cfg.get("chat.v2SayHistory", 0))
+    if n <= 0 or len(hist) <= n:
+        return hist
+    i = len(hist) - n
+    while i > 0 and hist[i].get("role") != "user":
+        i -= 1
+    return hist[i:]
 
 
 async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]:
@@ -336,13 +426,21 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
             system.append(s)
     ctx.report["hidden"] = "\n\n".join([*system, *notes])      # the leak filter (no_leak) checks the reply against it
     req = ChatRequest(system=HIDDEN_HEADER + "\n\n".join(system) + "\n=== END OF HIDDEN NOTES ===",
-                      messages=[*engine.db.history(ctx.chat_id), turn_msg], tools=_tools(engine, ctx, t),
+                      messages=[*say_history(engine, ctx), turn_msg], tools=_tools(engine, ctx, t),
                       max_tokens=int(engine.cfg.get("llm.maxTokens", 1500)), temperature=engine.temperature(ctx),
                       reasoning=engine.cfg.get("chat.v2.reasoning", "none"))
     steps: list[dict] = []
     ctx.report["steps"] = steps
+    engine.db.event("tools_set", chat=ctx.chat_id, task=bool(t.get("task")), need=",".join(t.get("need") or []), n=len(req.tools))
+
+    async def run_tool(c):
+        if c.name == "tools_more" and any(s["name"] == "tools_more" for s in req.tools):
+            req.tools = _tools(engine, ctx, t, widen=True)      # следующий раунд хода — с полным набором
+            engine.db.event("tools_set", chat=ctx.chat_id, task=True, need="more", n=len(req.tools))
+            return "All your tools are available now."
+        return await engine.run_tool(ctx, c)
     try:
-        result, added = await engine.llm.run(req, lambda c: engine.run_tool(ctx, c), role="say",
+        result, added = await engine.llm.run(req, run_tool, role="say",
                                              max_rounds=int(engine.cfg.get("llm.maxToolRounds", 8)), on_step=steps.append)
     except LLMError as e:
         log.error("ход v2 не удался: %s", e)
