@@ -179,17 +179,17 @@ async def send_media(ctx, kind: str = "", query: str = "", id: str = "", caption
             return ("You already sent this photo here today — NOTHING was sent. Do not send it again and do not say you did. "
                     + (others(ctx, g, kind) or "Say it in words or get out of it (no new photos, too lazy to take one)."))
     pool.sort(key=lambda i: i.get("lastSent") or "")
-    fresh = [i for i in pool if not i.get("lastSent") or time.time() - dt.datetime.fromisoformat(i["lastSent"]).timestamp() > 7 * 86400]
+    unseen = [i for i in pool if not i.get("lastSent") or time.time() - dt.datetime.fromisoformat(i["lastSent"]).timestamp() > 7 * 86400]
     queued = (ctx.report.setdefault("after_text", []) if ctx.batch and "t0" in ctx.report
               and not ctx.report.get("turn_over") and not fresh_own else None)   # идёт ответ владельцу (кончился — фото из фона уходит сразу)
     if queued is not None:
         taken = {getattr(f, "item_id", None) for f in queued}
         pool = [i for i in pool if i["id"] not in taken]   # одно и то же фото дважды за ход — не уходит
-        fresh = [i for i in fresh if i["id"] not in taken]
+        unseen = [i for i in unseen if i["id"] not in taken]
         if not pool:
             return ("This photo is already going out in this reply — NOT sent a second time. There is no other fitting one: "
                     "do not call media_send again this turn.")
-    item = random.choice(fresh or pool[:max(1, len(pool) // 3)])
+    item = random.choice(unseen or pool[:max(1, len(pool) // 3)])
     k = "video" if item["ext"] in (".mp4", ".mov", ".webm") else "animation" if item["ext"] == ".gif" else "photo"
 
     async def send() -> str | None:

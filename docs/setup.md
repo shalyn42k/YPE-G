@@ -218,7 +218,7 @@ changes here. Secrets (API keys, bot token, api_id/hash) — only in `.env`; the
 | `paths` | `data`, `state` (default `<data>/<id>`), `db`, `gallery`, `vault` (a notes folder for the file tools; unset — closed), `vaultAliases` |
 | `plugins` | `enabled` (allow-list), `paths`, per-plugin settings |
 | `behavior` | `maxUnanswered` (4), `flirtPhotosAnytime`, `privatePaths` (closed vault folders — set them explicitly), `reachOut`, `group`, `limits` |
-| `chat` | human-like speed: `typingCps`, `readCps`, `typingMaxSec`, `bubblePauseSec`, `quietAfterTypingSec`, `burstDebounceSec`, `minorFollowupChars`; `onePhone` (types in one chat at a time); `langAuto` (answer in the other person's language); `crossChat` (links a group and private chats); `humanDelay: false` — no pauses |
+| `chat` | human-like speed: `typingCps`, `readCps`, `typingMaxSec`, `bubblePauseSec`, `quietAfterTypingSec`, `burstDebounceSec`, `minorFollowupChars`; `typeWhileThinking` (default on: «typing…» shows while the model thinks longer than reading would take, credited to the first bubble; never in groups), `typeAheadMaxSec` (cap on that, default 12); `onePhone` (types in one chat at a time); `langAuto` (answer in the other person's language); `crossChat` (links a group and private chats); `humanDelay: false` — no pauses |
 | `voice.ttsUrl` | your TTS server (see Voice in the [README](README.md)) |
 | `debug`, `vision` | the "brain" bot (`thoughtsChat`, `lang`, `thoughtsLevel`: `brief` / `checks` / `all`); `vision.selfCheck` — check at start that the vision model really sees images |
 | `core.disabled` | switch off built-in modules (needs a restart) |
