@@ -176,11 +176,18 @@ def _hay(r) -> str:
     return " ".join((r["description"], r["text"], r["joke"], r["tags"], r["caption"])).lower()
 
 
+def harmful(ctx, r) -> bool:
+    """Мем зовёт к самоубийству или самоповреждению: слова — words.md «## harm» (шаблон набора «Мемы»). Нет раздела
+    ни в одном слое — фильтр не включается."""
+    rx = ctx.persona.words("harm")
+    return bool(rx and rx.search(_hay(r)))
+
+
 def candidates(ctx, query: str, memes: bool, chat_id: int, allow_nsfw: bool) -> tuple[int, list]:
     rows = ctx.db.conn.execute(
         "SELECT * FROM pics WHERE status='ok' AND is_meme=? " + ("" if allow_nsfw else "AND nsfw=0 ") +
         "AND id NOT IN (SELECT pic_id FROM pic_sent WHERE chat_id=?)", (int(memes), chat_id)).fetchall()
-    rows = [r for r in rows if Path(r["file"]).is_file()]
+    rows = [r for r in rows if Path(r["file"]).is_file() and not harmful(ctx, r)]
     words = _stems(query)
     if not words:
         return 0, rows
@@ -198,11 +205,12 @@ async def send_pic(ctx, query: str, memes: bool, pid: int = 0, caption: str = ""
     allow_nsfw = nsfw_ok(ctx)
     if pid:
         r = ctx.db.conn.execute("SELECT * FROM pics WHERE id=? AND status='ok'", (pid,)).fetchone()
-        if not r or (r["nsfw"] and not allow_nsfw):
+        if not r or (r["nsfw"] and not allow_nsfw) or harmful(ctx, r):
             return "No such one (or not allowed for this person) — nothing was sent."
         pool = [r]
     else:
         best, pool = candidates(ctx, query, memes, ctx.chat_id, allow_nsfw)
+        pool = [r for r in pool if not harmful(ctx, r)]
         if not pool:
             what = "meme" if memes else "picture"
             return (f"No fitting {what} (or you already sent them all to this person) — NOTHING was sent. Do not say you "
@@ -234,13 +242,12 @@ async def send_pic(ctx, query: str, memes: bool, pid: int = 0, caption: str = ""
 
 
 def list_pics(ctx, memes: bool) -> str:
-    rows = ctx.db.conn.execute("SELECT id, description, text FROM pics WHERE status='ok' AND is_meme=? ORDER BY id DESC LIMIT 40",
-                               (int(memes),)).fetchall()
-    total = ctx.db.conn.execute("SELECT COUNT(*) FROM pics WHERE status='ok' AND is_meme=?", (int(memes),)).fetchone()[0]
-    if not rows:
+    allr = [r for r in ctx.db.conn.execute("SELECT * FROM pics WHERE status='ok' AND is_meme=? ORDER BY id DESC",
+                                           (int(memes),)).fetchall() if not harmful(ctx, r)]
+    if not allr:
         return "Empty so far."
-    return f"Total {total}, latest:\n" + "\n".join(f"id {r['id']}: {r['description']}" + (f" «{r['text'][:60]}»" if r["text"] else "")
-                                                      for r in rows)
+    return f"Total {len(allr)}, latest:\n" + "\n".join(f"id {r['id']}: {r['description']}" + (f" «{r['text'][:60]}»" if r["text"] else "")
+                                                          for r in allr[:40])
 
 
 @hook("notes", order=45)
@@ -370,7 +377,7 @@ async def meme_follow_through(ctx, report):
         pool = ctx.db.conn.execute(
             "SELECT * FROM pics WHERE status='ok' AND is_meme=1 " + ("" if allow else "AND nsfw=0 ") +
             "AND id NOT IN (SELECT pic_id FROM pic_sent WHERE chat_id=?) ORDER BY id DESC LIMIT 5", (ctx.chat_id,)).fetchall()
-        pool = [r for r in pool if Path(r["file"]).is_file()][:1]
+        pool = [r for r in pool if Path(r["file"]).is_file() and not harmful(ctx, r)][:1]
     if not pool:
         return
     res = await send_pic(ctx, "", True, pool[0]["id"])

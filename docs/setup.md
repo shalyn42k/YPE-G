@@ -136,7 +136,7 @@ brackets); whether to mirror it or keep its own manner — a section of yours, e
 
 **`words.md`** — sections `## dirty`, `## flirt`, `## scene`, `## photo_ask` (template in Relationship stages),
 `## laugh`, `## meh` (template in Learning),
-`## nude_ask` (New photo), `## nsfw_sticker` (Stickers). A line is `- pattern` (a case-insensitive regex). Unlike
+`## nude_ask` (New photo), `## nsfw_sticker` (Stickers), `## harm` (Memes: a meme whose text or description calls to suicide or self-harm is never sent; catches e.g. «kill yourself», «убей себя»; no section — no filter). A line is `- pattern` (a case-insensitive regex). Unlike
 `реакции.md`, the layers **add up**: the persona adds words to a plugin's template but cannot remove one — so writing
 to the persona's files cannot switch off, for example, the explicit-sticker filter. Templates have no grammatical
 gender; gendered forms go in the persona's own `words.md`. Without `## nsfw_sticker` in any layer no stickers are sent
