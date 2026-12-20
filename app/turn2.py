@@ -348,16 +348,21 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
     ctx.report["usage"] = _sum_usage(steps)
     engine.db.event("turn", chat=ctx.chat_id, role="chat", turn="v2", service=bool(ctx.service), model=result.ref,
                     **ctx.report["usage"])
-    text, cut = drop_meta(result.text), 0
-    if not ctx.report.get("uncapped"):                       # обещанное сообщение длиной «мысли» не режется
-        text, cut = cap_lines(text, t.get("length", ""))
-    if cut:
-        engine.db.event("suppressed", what="over_length", chat=ctx.chat_id, length=t.get("length"), lines=cut)
-    if t.get("reply_to") and text and "[[reply_to:" not in text:
-        text = f"[[reply_to:{t['reply_to']}]] {text}"
+    def prep(raw: str) -> str:                                # служебное прочь, длина по «мысли», цитата — и для повтора
+        text, cut = drop_meta(raw), 0
+        if not ctx.report.get("uncapped"):                   # обещанное сообщение длиной «мысли» не режется
+            text, cut = cap_lines(text, t.get("length", ""))
+        if cut:
+            engine.db.event("suppressed", what="over_length", chat=ctx.chat_id, length=t.get("length"), lines=cut)
+        if t.get("reply_to") and text and "[[reply_to:" not in text:
+            text = f"[[reply_to:{t['reply_to']}]] {text}"
+        return text
+    text = prep(result.text)
     if engine.should_rethink(ctx, added):
         return []
     sent = await engine.deliver(ctx, text)
+    if not sent and ctx.report.get("redo"):                  # фильтр выкинул весь ответ и сказал почему — один повтор, как в v1
+        result, added, sent = await engine._redo(ctx, req, "say", result, added, ctx.report.pop("redo"), prep)
     if engine.carry(ctx, added, sent):
         return []
     engine.db.append_history(ctx.chat_id, [_text_only(user_msg), *_as_sent(added, sent, engine.tool_keep)])

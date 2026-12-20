@@ -455,7 +455,7 @@ class Engine:
         await self._maybe_compact(ctx)
         return sent
 
-    async def _redo(self, ctx: Ctx, req: ChatRequest, role: str, result, added: list[dict], why: str):
+    async def _redo(self, ctx: Ctx, req: ChatRequest, role: str, result, added: list[dict], why: str, prep=None):
         """Фильтр выкинул ответ целиком и оставил причину (ctx.report["redo"]: не на языке собеседника, только повтор
         слов собеседника…) — вместо молчания один раз переспросить ту же модель: прежний ответ и пометка «это не ушло:
         <why>, напиши заново». Не вышло — молчит, как раньше. Инструменты во втором заходе не даём: только текст."""
@@ -469,7 +469,7 @@ class Engine:
         except LLMError as e:
             log.warning("повтор ответа не удался: %s", e)
             return result, added, []
-        sent = await self.deliver(ctx, res2.text)
+        sent = await self.deliver(ctx, prep(res2.text) if prep else res2.text)     # prep: v2 готовит текст, как обычный ответ
         if sent:
             added = [*[m for m in added if m.get("role") != "assistant" or m.get("tool_calls")],
                      {"role": "assistant", "content": res2.text}]

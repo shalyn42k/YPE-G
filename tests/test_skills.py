@@ -4316,3 +4316,40 @@ async def test_scene_note_when_field_is_scene_despite_card_no(tmp_path, monkeypa
     c = Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "ну?")])
     c.report["scene"] = "сцена"
     assert "intimate scene" in (flirt.scene_note(c, "") or "")
+
+
+async def test_quote_myself_does_not_send_text_itself(tmp_path):
+    from core.chat.gallery import quote_myself
+    eng, ch = make(tmp_path)
+    eng.db.add_message(OWNER, "out", "я писала про ключи от дачи", tg_id=777)
+    c = Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "ну?", mid=5)])
+    r = await quote_myself(c, "ключи дачи")
+    assert ch.sent == [] and "[[reply_to:777]]" in r and "quoted" not in c.report      # текст пойдёт обычным ответом хода
+    from app.text import split_bubbles
+    [b] = split_bubbles("[[reply_to:777]] Ключи у меня")
+    assert b.reply_to == 777 and b.text == "Ключи у меня"                              # метка с id её сообщения — как с его id
+    r = await quote_myself(c, "ключи дачи", mode="forward")
+    assert ch.forwards and ch.sent == [] and "Forwarded" in r
+    assert "No such message" in await quote_myself(c, "совсем другое")
+
+
+def test_parrot_with_reply_tag_and_short_echo(tmp_path):
+    from core.core.filters import no_parrot
+    eng, _ch = make(tmp_path)
+    c = lambda t: Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, t)])
+    cc = c("Так тебя тогда ещё не было")
+    assert no_parrot(cc, "[[reply_to:5]] Так тебя тогда еще не было") is None and "repeats" in cc.report["redo"]   # метка не выключает
+    cc = c("Или зассала?")
+    assert no_parrot(cc, "Зассала?") is None and "repeats" in cc.report["redo"]          # короткий повтор-вопрос подряд
+    assert no_parrot(c("Или зассала?"), "[[reply_to:5]] Зассала?") is None
+    assert no_parrot(c("завтра утром или вечером?"), "Завтра утром?") is None
+    for his, mine in [("я тоже тебя люблю", "Я тоже"), ("люблю тебя", "Люблю тебя"), ("кофе будешь", "Кофе"),
+                      ("завтра утром или вечером", "Завтра утром"), ("привет", "прив"),
+                      ("мне неприятно, понимаешь", "понимаю"), ("ты придёшь?", "да"), ("сегодня?", "сегодня"),
+                      ("как дела", "Как?"), ("когда приедешь", "Когда?"),
+                      ("я серьёзно", "Серьёзно?"), ("это правда", "Правда?"), ("приходи вечером", "Вечером?")]:
+        assert no_parrot(c(his), mine) == mine
+    keep = "[[reply_to:5]] бедный\n\nиди ляг"
+    assert no_parrot(c("я устал"), keep) == keep                                         # метка цитаты у прошедшего сохраняется
+    assert no_parrot(c("я устал"), "[[reply_to:5]] устал значит\n\nиди ляг") == "[[reply_to:5]] иди ляг"
+    assert no_parrot(c("я устал"), "[[reply_to:5]] [фото] устал") == "[[reply_to:5]] [фото] устал"

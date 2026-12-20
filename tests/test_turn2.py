@@ -354,3 +354,22 @@ async def test_thought_failure_leaves_scene_to_words(tmp_path, monkeypatch):
     await eng.reply([msg(OWNER, "ну?", mid=11)])
     assert seen == [None] and "think" in calls
     assert [t for _, t in ch.sent] == ["ага"]
+
+
+async def test_v2_redo_after_filter_dropped_whole_answer(tmp_path):
+    """Фильтр погасил весь ответ и оставил причину — один повтор тем же запросом; без причины — молчание, как было."""
+    eng, ch = make(tmp_path, [thought(), ChatResult("Зассала?", [], "x:y"), ChatResult("ха, ну ты даёшь", [], "x:y")], extra=V2)
+    await eng.reply([msg(OWNER, "Или зассала?", mid=5)])
+    assert len(eng.llm.reqs) == 3 and "was not sent" in eng.llm.reqs[2].messages[-1]["content"]
+    assert [t for _, t in ch.sent] == ["ха, ну ты даёшь"] and eng.db.events("redo")
+    eng, ch = make(tmp_path / "b", [thought(), ChatResult("Серьёзно?", [], "x:y")], extra=V2)
+    await eng.reply([msg(OWNER, "я серьёзно", mid=5)])
+    assert len(eng.llm.reqs) == 2 and [t for _, t in ch.sent] == ["Серьёзно?"]             # не эхо — без повтора
+    eng, ch = make(tmp_path / "c", [thought(length="1"), ChatResult("Зассала?", [], "x:y"),
+                                    ChatResult("Зассала?", [], "x:y")], extra=V2)
+    await eng.reply([msg(OWNER, "Или зассала?", mid=5)])
+    assert len(eng.llm.reqs) == 3 and ch.sent == []                  # повтор тоже эхо — тишина, второго повтора нет
+    eng, ch = make(tmp_path / "d", [thought(length="1"), ChatResult("Зассала?", [], "x:y"),
+                                    ChatResult("ну и ну\n\nвторая строка\n\nтретья", [], "x:y")], extra=V2)
+    await eng.reply([msg(OWNER, "Или зассала?", mid=5)])
+    assert [t for _, t in ch.sent] == ["ну и ну", "вторая строка"]   # повтор режется по длине «мысли» (1 + запас), как обычный ответ

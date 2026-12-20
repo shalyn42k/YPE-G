@@ -396,10 +396,10 @@ async def avatar_set(ctx, query: Annotated[str, "which photo, in your own words"
 
 
 @tool(access="owner")
-async def quote_myself(ctx, query: Annotated[str, "words from your old message"], text: Annotated[str, "what to add (briefly)"] = "",
+async def quote_myself(ctx, query: Annotated[str, "words from your old message"],
                        mode: Annotated[Literal["reply", "forward"], "reply — reply to it, forward — forward it"] = "reply") -> str:
-    """Return to YOUR OWN old message that they did not answer: find it by words and reply to it or forward it, with your
-    text. Usually NO_REPLY after this."""
+    """Return to YOUR OWN old message that they did not answer: find it by words, then reply to it (you get its id — write
+    your reply as normal text starting with [[reply_to:id]]) or forward it. Write only one message after this."""
     words = [w for w in (query or "").lower().split() if len(w) > 2]
     rows = ctx.db.conn.execute("SELECT * FROM messages WHERE chat_id=? AND direction='out' AND tg_id IS NOT NULL ORDER BY ts DESC LIMIT 200",
                                (ctx.chat_id,)).fetchall()
@@ -409,14 +409,10 @@ async def quote_myself(ctx, query: Annotated[str, "words from your old message"]
         return "No such message of yours found"
     if mode == "forward":
         await ctx.channel.forward(ctx.chat_id, hit["tg_id"])
-        if text:
-            mid = await ctx.channel.send_text(ctx.chat_id, text)
-            ctx.db.add_message(ctx.chat_id, "out", text, tg_id=mid)
-    else:
-        t = text or "??"
-        mid = await ctx.channel.send_text(ctx.chat_id, t, reply_to=hit["tg_id"])
-        ctx.db.add_message(ctx.chat_id, "out", t, tg_id=mid, reply_to=hit["tg_id"])
-    return "ok"
+        return "Forwarded. Add your words, if any, in your normal reply."
+    # сам текст не шлём: ответ уйдёт обычным путём хода (фильтры, утечки, лимиты), метка сделает цитату
+    return (f"Found your message #{hit['tg_id']}. Write your reply now as normal text starting with [[reply_to:{hit['tg_id']}]] — "
+            "it will quote that message. Do not call this tool again this turn.")
 
 
 

@@ -298,37 +298,75 @@ FILLER = {"значит", "говоришь", "говорит", "да", "ну", 
           "типа", "say", "so", "huh", "oh"}
 
 
+QUOTE_TAG = re.compile(r"\[\[reply_to(?::\d+|_current)\]\]\s*")
+YESNO = {"да", "нет", "ага", "ок", "окей", "угу", "неа", "yes", "no", "ok", "okay",
+         "что", "как", "когда", "где", "куда", "зачем", "почему", "кто", "какой", "какая", "какое", "какие", "сколько",
+         "чего", "чё", "че", "what", "how", "when", "where", "why", "who"}   # короткий ответ или уточнение «как?» — не эхо
+
+
+def _words(s: str) -> list[str]:
+    return re.findall(r"[а-яёa-z]+", (s or "").lower().replace("ё", "е"))
+
+
+def _contiguous(mine: list[str], his: list[str]) -> bool:
+    """Её слова (по началу слова) идут подряд в его сообщении."""
+    key = lambda w: w if len(w) < 4 else w[:4]
+    m, h = [key(w) for w in mine], [key(w) for w in his]
+    return bool(m) and any(h[i:i + len(m)] == m for i in range(len(h) - len(m) + 1))
+
+
 @hook("outgoing", order=65)
 def no_parrot(ctx, text: str) -> str | None:
     """Эхо фразы собеседника первым пузырём («хочу больше» → «Больше значит»): короткий (до 4 слов) первый пузырь, все
     слова которого — из последнего сообщения собеседника (по началу слова) или связки, а за ним есть ещё пузыри, — не
-    уходит. Последний пузырь не трогаем: ответ не должен остаться пустым."""
+    уходит. Последний пузырь не трогаем: ответ не должен остаться пустым. Одиночный пузырь из 1–3 слов с «?» на конце, целиком
+    лежащий подряд в его последнем сообщении, которое само кончается на «?» («Зассала?» на «Или зассала?»), — эхо: заново. Метка цитаты
+    [[reply_to:N]] проверку не выключает (снимается на время проверки и возвращается у прошедшего ответа)."""
     if not text or not ctx.batch:
         return text
-    his = " ".join(m.text or "" for m in ctx.batch)
-    stems = {w[:4] for w in re.findall(r"[а-яёa-z]{3,}", his.lower())}
-    bubbles = [b for b in re.split(r"\n\s*\n", text) if b.strip()]
+    his = " ".join(m.text or "" for m in ctx.batch).replace("ё", "е")
+    stems = {w[:4] for w in re.findall(r"[а-яеa-z]{3,}", his.lower())}
     if not stems:
         return text
-    if len(bubbles) == 1:                        # весь ответ — слова собеседника («да норм на работе завал»): переспросить
-        w = [x for x in re.findall(r"[а-яёa-z]+", text.lower()) if x not in FILLER and len(x) >= 3]
-        if len(w) >= 3 and all(x[:4] in stems for x in w) and not re.search(r"\[\[|\[(фото|стикер)", text):
-            ctx.db.event("suppressed", what="parrot", text=text[:120])
-            ctx.report["redo"] = "this just repeats their words — answer your own way: a reaction, an opinion, your own move"
-            return None
+    raw = [b for b in re.split(r"\n\s*\n", text) if b.strip()]
+    tags = [(QUOTE_TAG.match(b.lstrip()) or [""])[0] for b in raw]          # метка в начале пузыря
+    bubbles = [QUOTE_TAG.sub("", b).strip() for b in raw]
+    bubbles = [b for b in bubbles if b]
+    if len(bubbles) != len(raw):
         return text
-    words = re.findall(r"[а-яёa-z]+", bubbles[0].lower())
+    skip = lambda b: re.search(r"\[\[|\[(фото|стикер)", b)                  # служебные метки, фото, стикеры — не эхо
+    words = re.findall(r"[а-яёa-z]+", bubbles[0].lower().replace("ё", "е"))
     if len(words) == 1 and re.search(r"[юу]$", words[0]) and any(   # «понимаешь» → «понимаю»: ответ, а не эхо
             w[:4] == words[0][:4] and re.search(r"(?:е|и|ё)шь$", w) for w in re.findall(r"[а-яё]+", his.lower())):
         return text
     if GREET.match(" ".join(words)):              # «прив» на «привет», «доброе» на «доброе утро» — приветствие, не эхо
         return text
+    if len(bubbles) == 1:
+        if skip(bubbles[0]):
+            return text
+        w = [x for x in re.findall(r"[а-яёa-z]+", bubbles[0].lower().replace("ё", "е")) if x not in FILLER and len(x) >= 3]
+        parrot = len(w) >= 3 and all(x[:4] in stems for x in w)             # весь ответ — слова собеседника
+        if not parrot and 1 <= len(_words(bubbles[0])) <= 3:                # короткое эхо подряд: «Зассала?» на «Или зассала?»
+            mine = [x for x in _words(bubbles[0]) if x not in FILLER]
+            last = ctx.batch[-1].text or ""
+            hw = [x for x in _words(last) if x not in FILLER]
+            ends_q = bubbles[0].rstrip().endswith("?") and last.rstrip().endswith("?")   # повтор его вопроса; иначе («Серьёзно?» на «я серьёзно») — ответ
+            plain = len(mine) == len(_words(bubbles[0]))                    # со связкой («Больше значит») — уже реплика, как раньше
+            parrot = ends_q and plain and any(len(x) >= 3 for x in mine) and not (len(mine) == 1 and mine[0] in YESNO) \
+                and _contiguous(mine, hw)
+        if parrot:
+            ctx.db.event("suppressed", what="parrot", text=bubbles[0][:120])
+            ctx.report["redo"] = "this just repeats their words — answer your own way: a reaction, an opinion, your own move"
+            return None
+        return text
     real = [w for w in words if w not in FILLER]
-    if not real or len(words) > 4 or re.search(r"\[\[|\[(фото|стикер)", bubbles[0]):
+    if not real or len(words) > 4 or skip(bubbles[0]):
         return text
     if all(w[:4] in stems for w in real if len(w) >= 3) and any(len(w) >= 3 for w in real):
         ctx.db.event("suppressed", what="parrot", text=bubbles[0][:120])
-        return "\n\n".join(bubbles[1:])
+        if tags[0] and not tags[1]:                   # цитата первого пузыря переходит к следующему
+            tags[1] = tags[0].strip() + " "
+        return "\n\n".join(t + b for t, b in zip(tags[1:], bubbles[1:]))
     return text
 
 
