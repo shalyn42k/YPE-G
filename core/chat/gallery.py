@@ -115,13 +115,22 @@ async def media_send(ctx, kind: Annotated[Literal["me", "other", "meme", "pic", 
                      caption: Annotated[str, "usually empty. A caption only if it is about what is IN the photo; say the rest in a separate message"] = "",
                      list: Annotated[bool, "only show the gallery"] = False) -> str:
     """Send a photo/video from your gallery. If nothing matches the query, nothing is sent and you will be told.
-    Without query — a random fitting one by kind. Without parameters — shows the gallery.
+    Without query — a random fitting one by kind. Without parameters — shows the last 15 you can send now; an older
+    one — find it with query.
     A photo of yourself (me) — only if it matches what you just said about yourself: where you are, what you are doing,
     what you are wearing (said "I'm at the shop" — do not send a photo from bed). And not instead of answering their
     question. The same photo to this chat — at most once a day (unless they asked for exactly that one: then by id).
     Memes and pictures (meme/pic) — to anyone; what the owner sent you (other) — only to them.
     A meme id is the number from a hint or the list (list with kind meme)."""
     return await send_media(ctx, kind, query, id, caption, list)
+
+
+LIST_MAX = 15        # строк в списке галереи: длинный список лёг бы в историю и в каждый ход
+LIST_DESC = 90
+
+
+def _short(text: str) -> str:
+    return text if len(text) <= LIST_DESC else text[:LIST_DESC - 1].rstrip() + "…"
 
 
 async def send_media(ctx, kind: str = "", query: str = "", id: str = "", caption: str = "", list: bool = False, *,
@@ -144,10 +153,17 @@ async def send_media(ctx, kind: str = "", query: str = "", id: str = "", caption
         g = {"items": [i for i in g["items"] if i["kind"] == "me" and not i.get("private")]}
     if not g["items"]:
         return "The gallery is empty. Save photos with media_save."
-    if list or not (kind or query or id):
-        return "\n".join(f"{i['id']} [{i['kind']}] {i['description']}" + (f" (sent {i['lastSent'][:10]})" if i.get("lastSent") else "")
-                         for i in g["items"])
     fresh_own = fresh and ctx.is_owner and not ctx.is_group     # свой свежий кадр — только в чат владельца
+    if list or not (kind or query or id):
+        shown = [i for i in g["items"] if os.path.exists(i["file"]) and (not i.get("flirt") or fresh_own or flirt_open(ctx))
+                 and (not kind or i["kind"] == kind)]
+        if not shown:
+            return "Nothing to show right now."
+        lines = [f"{i['id']} [{i['kind']}] {_short(i['description'])}" + (f" (sent {i['lastSent'][:10]})" if i.get("lastSent") else "")
+                 for i in shown[-LIST_MAX:]]                  # последние добавленные — в конце
+        if len(shown) > LIST_MAX:
+            lines.append(f"…and {len(shown) - LIST_MAX} more — ask with query to find a specific one.")
+        return "\n".join(lines)
     pool = [i for i in g["items"] if os.path.exists(i["file"]) and (not i.get("flirt") or fresh_own or flirt_open(ctx))]
     if not query and not id:                       # наугад — только настоящие фото персоны, не аватарки и рисунки
         pool = [i for i in pool if not NOT_PHOTO.search(i["description"])]

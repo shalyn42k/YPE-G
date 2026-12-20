@@ -3238,6 +3238,7 @@ def test_scene_not_from_making_a_video_and_ends_when_talk_moves_on(tmp_path, mon
     eng, ch = make(tmp_path)
     rx = eng.persona.words("scene")                        # шаблон плагина «Отношения»
     assert not rx.search("У меня же в планах снять видео типо") and not rx.search("сняла квартиру")
+    assert not rx.search("будешь ими командовать, всеми") and not rx.search("скомандуй агентам")   # дела — не сцена
     assert rx.search("сними футболку") and rx.search("можешь снять свитер")
     monkeypatch.setattr("core.life.state.stage", lambda ctx: 3)
     eng.db.add_message(OWNER, "out", "ты пошляк", ts=time.time() - 300)
@@ -4150,3 +4151,34 @@ async def test_journal_says_who_started_from_the_db(tmp_path):
     eng.db.conn.execute("UPDATE messages SET ts=? WHERE text='тут'", (now - 300,))
     await journal.journal_tick(octx(eng))
     assert "started: earlier" in eng.llm.reqs[1].messages[0]["content"]
+
+
+async def test_gallery_list_hides_flirt_and_is_short(tmp_path, monkeypatch):
+    import core.chat.gallery as G
+    eng, ch = make(tmp_path, extra=OPEN)
+    f = tmp_path / "a.jpg"
+    f.write_bytes(b"x")
+    items = [{"id": "f1", "kind": "me", "file": str(f), "ext": ".jpg", "description": "секретный флирт", "flirt": True},
+             {"id": "p1", "kind": "me", "file": str(f), "ext": ".jpg", "description": "обычное"},
+             {"id": "gone", "kind": "me", "file": str(tmp_path / "нет.jpg"), "ext": ".jpg", "description": "файл потерян"}]
+    eng.db.set("gallery", {"items": items})
+    c = octx(eng)
+    monkeypatch.setattr(G, "flirt_open", lambda ctx: False)
+    out = await G.media_send(c, list=True)
+    assert "p1" in out and "f1" not in out and "gone" not in out
+    monkeypatch.setattr(G, "flirt_open", lambda ctx: True)
+    assert "f1" in await G.media_send(c, list=True)
+
+
+async def test_gallery_list_capped_and_descriptions_cut(tmp_path):
+    import core.chat.gallery as G
+    eng, ch = make(tmp_path, extra=OPEN)
+    f = tmp_path / "a.jpg"
+    f.write_bytes(b"x")
+    eng.db.set("gallery", {"items": [{"id": f"i{n}", "kind": "me", "file": str(f), "ext": ".jpg", "description": "д" * 300}
+                                     for n in range(40)]})
+    lines = (await G.media_send(octx(eng), list=True)).splitlines()
+    assert len(lines) == 16 and lines[-1].startswith("…and 25 more")
+    assert lines[0].startswith("i25 ") and lines[14].startswith("i39 ")
+    assert all(len(ln) < 120 for ln in lines[:15]) and lines[0].endswith("…")
+
