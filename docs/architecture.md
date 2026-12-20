@@ -187,6 +187,14 @@ occasion + mood + character → write, tease, or stay silent. A new kind of init
 - **Output filter registry.** Every filter that patches model output is registered with: what it catches, which model,
   date, a test example. On a model change, run the eval without the filter; if not needed — delete it. The number of
   filters should go down over time.
+  Registry (only `no_thinking`, `core/core/filters.py`; other filters are added when touched):
+
+  | Filter | What it catches | Example | Test |
+  |---|---|---|---|
+  | `no_thinking`: THINK_STRONG | a reasoning label ("final answer", "let me reconsider") — one is enough | `Финальный ответ: «вот так»` | `test_model_thinking_never_reaches_him` |
+  | `no_thinking`: THINK_WEAK | 3+ different weak signs of the model talking to itself, incl. about the number of its messages (2026-12-20) | `Это 4-е сообщение. В пределах трёх? … объединю. Может:` | `test_reasoning_about_message_count_never_reaches_him` |
+  | `no_thinking`: INSTR_* | a list of instructions to itself instead of a reply | `И не пиши ничего лишнего. И не ставь точку.` | `test_instruction_garbage_never_reaches_him` |
+
 - **Eval on 2–3 different models** (cheap fast, mid, another vendor) with `tools/eval/` (scenarios + run + "is she
   alive" judge) on a demo persona. A prompt change is accepted only if no model got worse.
 

@@ -51,6 +51,7 @@ class ChatResult:
     usage: dict = field(default_factory=dict)
     reasoning: str = ""
     ref: str = ""          # "провайдер:модель" из конфига, которой ответили
+    finish: str = ""       # finish_reason провайдера ("length" — ответ оборван лимитом токенов)
 
     def assistant_message(self) -> dict:
         """Сообщение ассистента для истории (формат OpenAI)."""

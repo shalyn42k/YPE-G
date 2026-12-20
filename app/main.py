@@ -51,6 +51,7 @@ def check_state(cfg: Config) -> None:
 def build(cfg: Config, channel=None, registry=None) -> Engine:
     db = open_db(cfg.get("paths.db"))
     llm = LLM(cfg.get("providers"), cfg.get("models"))
+    llm.on_event = db.event
     persona = Persona(Path(cfg.get("persona.dir")), state=Path(cfg.get("paths.state")) if cfg.get("paths.state") else None,
                       files=cfg.get("persona.files") or list(DEFAULT_FILES),
                       lore_budget=int(cfg.get("persona.loreBudget", 1800)))

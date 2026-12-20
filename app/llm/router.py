@@ -58,6 +58,7 @@ class LLM:
         self.models_cfg = models_cfg or {}
         self.defaults = defaults or {}
         self._providers: dict[str, Provider] = {}
+        self.on_event: Callable[..., None] | None = None   # (kind, **data) — движок подключает запись в базу
 
     def provider(self, name: str) -> Provider:
         if name not in self._providers:
@@ -114,6 +115,8 @@ class LLM:
                     log.warning("модель %s вернула пустой ответ (размышления съели лимит) — повторяю без размышлений", ref)
                     res = await prov.chat(model, dataclasses.replace(r, reasoning="none"))
                 res.ref = ref
+                if res.finish == "length" and self.on_event:   # обрыв по лимиту токенов — только видно, поведение прежнее
+                    self.on_event("truncated", role=role, model=ref)
                 return res
             except LLMError as e:
                 log.warning("модель %s не ответила: %s", ref, e)

@@ -78,7 +78,7 @@ class OpenAICompatProvider:
         usage = resp.usage.model_dump() if resp.usage else {}
         reasoning = getattr(msg, "reasoning", None) or getattr(msg, "reasoning_content", None) or ""
         return ChatResult(text=msg.content or "", tool_calls=calls, model=f"{self.name}:{model}",
-                          usage=usage, reasoning=reasoning)
+                          usage=usage, reasoning=reasoning, finish=resp.choices[0].finish_reason or "")
 
 
 def _strip_images(m: dict) -> dict:

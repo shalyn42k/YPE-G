@@ -3951,6 +3951,56 @@ async def test_model_thinking_never_reaches_him(tmp_path):
     assert "reasoning" in eng2.llm.reqs[1].messages[-1]["content"]
 
 
+async def test_reasoning_about_message_count_never_reaches_him(tmp_path):
+    """Сандбокс 2026-12-20 (р3, v1): после реплик ушло рассуждение «это 4-е сообщение, предел три, объединю». Целиком не
+    уходит; живые фразы с одним из признаков — уходят."""
+    from core.core.filters import no_thinking
+    eng, ch = make(tmp_path)
+    leak = ("И вопрос про сборы: может он знает что за пятница/суббота.\nСтоит спросить - \"а вы вообще куда собираетесь?\". "
+            "Это 4-е сообщение. Нормально в пределах трёх? Предел три. Ладно три сообщения в последнем объединю. Может:")
+    c = Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "ну")])
+    assert no_thinking(c, leak) is None and "reasoning" in c.report["redo"]
+    en = "That's the 4th message. Within three, so I'll merge the last two. Maybe:"
+    assert no_thinking(Ctx(eng, OWNER, "owner", OWNER, []), en) is None
+    for ok in ("объединим наши планы, ок?", "стоит спросить у него", "может: ты и прав", "в пределах разумного, да",
+               "предел моего терпения", "ладно, объединю два дела в один день", "i'll merge these two tomorrow",
+               "maybe: but not today", "это уже 4-е сообщение подряд от тебя, ты чего"):
+        assert no_thinking(Ctx(eng, OWNER, "owner", OWNER, []), ok) == ok
+
+
+async def test_length_finish_reason_writes_truncated_event(tmp_path):
+    """Обрыв по лимиту токенов (finish_reason="length") виден в базе: роль и модель; ответ при этом не меняется."""
+    from types import SimpleNamespace as NS
+
+    from app.llm.base import ChatRequest
+    from app.llm.openai_compat import OpenAICompatProvider
+    from app.llm.router import LLM
+
+    def resp(finish):
+        return NS(choices=[NS(message=NS(content="обрыв", tool_calls=None), finish_reason=finish)], usage=None)
+
+    class Completions:
+        def __init__(self):
+            self.items = [resp("length"), resp("stop")]
+
+        async def create(self, **kw):
+            return self.items.pop(0)
+
+    prov = OpenAICompatProvider("a", {"api_key": "k", "base_url": "http://x"})
+    prov.client = NS(chat=NS(completions=Completions()))
+    eng, _ = make(tmp_path)
+    llm = LLM({}, {"chat": "a:m1"})
+    llm._providers["a"] = prov
+    llm.on_event = eng.db.event
+    req = ChatRequest(system="s", messages=[{"role": "user", "content": "x"}])
+    res = await llm.chat(req, role="service")
+    assert res.text == "обрыв" and res.finish == "length"
+    ev = [json.loads(r["data"]) for r in eng.db.events("truncated")]
+    assert ev == [{"role": "service", "model": "a:m1"}]
+    await llm.chat(req)       # "stop" — события нет
+    assert len(eng.db.events("truncated")) == 1
+
+
 async def test_instruction_garbage_never_reaches_him(tmp_path):
     """Вместо ответа — список указаний самой себе (сандбокс 2026-12-19, «флирт с фото»): целиком не уходит, движок
     переспрашивает раз. Живые сообщения с парой просьб и «поставь точку» в смысле «хватит» — уходят."""
