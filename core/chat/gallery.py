@@ -342,10 +342,17 @@ def hot(ctx) -> bool:
             ctx.db.set("scene:end", 0)
         if field != "сцена" and card.get("mode") in ("ролевая", "секстинг") and time.time() - card.get("ts", 0) < CARD_FRESH_SEC:
             ctx.db.set("scene:card", {**card, "mode": "нет", "ts": time.time()})   # карточка следует за полем
+        ctx.db.set("scene:last", {"v": field, "ts": time.time()})                 # последнее решение «мысли» — для ходов без поля
         return field == "сцена"
     if ended:
         ctx.db.set("scene:end", 0)        # владелец сам начал снова — сцена опять идёт (карточка свежая — сразу)
         ended = False
+    last = ctx.db.get("scene:last") or {}
+    if last.get("v") and time.time() - float(last.get("ts") or 0) <= HOT_MIN * 60:
+        # хода без «мысли» (проактив, сигналы до «мысли») решает её последнее свежее решение, а не горячие слова
+        if stop_now or any(SCENE_END.search(m.text or "") for m in ctx.batch):
+            return False
+        return last["v"] == "сцена"
     if card.get("mode") in ("ролевая", "секстинг") and time.time() - card.get("ts", 0) < CARD_FRESH_SEC and not ended:
         return True                       # карточка (модель по всей переписке) видит сцену — она главнее слов-признаков:
         # «ладно, только тихо» сцену не выключает; «не сейчас» — только если у них есть своё стоп-слово

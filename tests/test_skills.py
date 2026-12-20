@@ -4436,6 +4436,31 @@ async def test_hot_follows_scene_field_of_thought(tmp_path, monkeypatch):
     assert gallery.hot(ctx("как дела с проектом", "сцена"))       # бытовые слова, но «мысль» видит сцену
 
 
+async def test_hot_without_field_uses_last_thought_decision(tmp_path, monkeypatch):
+    """Б4: хода без поля «мысли» решает её последнее свежее решение (scene:last), а не горячие слова."""
+    from core.chat import gallery
+    eng, ch = make(tmp_path)
+    monkeypatch.setattr("core.life.state.stage", lambda ctx: 3)
+    eng.db.add_message(OWNER, "in", "сними футболку")
+    eng.db.add_message(OWNER, "out", "целую в шею и держу твои запястья")
+
+    def ctx(text, scene="missing"):
+        c = Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, text)])
+        if scene != "missing":
+            c.report["scene"] = scene
+        return c
+    assert gallery.hot(ctx("ммм а дальше", "сцена"))
+    last = eng.db.get("scene:last")
+    assert last["v"] == "сцена" and time.time() - last["ts"] < 5
+    assert gallery.hot(ctx("как дела с проектом"))                         # без поля, свежее «сцена» — True
+    assert not gallery.hot(ctx("я устал, скинь фото себя"))                # стоп в пачке при свежем «сцена»
+    eng.db.set("scene:end", 0)
+    eng.db.set("scene:last", {"v": "сцена", "ts": time.time() - gallery.HOT_MIN * 60 - 5})
+    assert gallery.hot(ctx("ммм а дальше"))                                # не свежее — старое правило по словам
+    assert not gallery.hot(ctx("ммм а дальше", "нет"))                     # решение «нет»
+    assert not gallery.hot(ctx("ммм а дальше"))                            # слова горячие, но решает мысль, не слова
+
+
 async def test_hot_scene_field_is_stronger_than_card_but_not_than_stop(tmp_path, monkeypatch):
     """Р2 (после ревизий): поле главнее карточки; карточка следует за полем; стоп владельца главнее поля; группа/чужой — False."""
     from core.chat import gallery
