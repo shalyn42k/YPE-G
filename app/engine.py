@@ -194,6 +194,7 @@ class Engine:
         self._recent_in: dict[int, list[Incoming]] = {}
         self.quiet_after_typing = cfg.get("chat.quietAfterTypingSec", [2, 3] if v2 else [3, 4])
         self.history_limit = int(cfg.get("chat.historyChars", 120_000))
+        self.tool_keep = int(cfg.get("chat.toolKeepChars", 1500))        # длинный ответ инструмента в истории — только начало; 0 — целиком
         self.reset_hour = int(cfg.get("chat.dayResetHour", 4))
         self.human_delay = bool(cfg.get("chat.humanDelay", True))
         self.typing_cps = cfg.get("chat.typingCps", [6, 9])            # симв/с с телефона; «печатает…» = символы / скорость
@@ -446,7 +447,7 @@ class Engine:
             return []
         # в историю — сообщение БЕЗ пометок хода и без картинок: иначе ломается кеш и раздувается запрос;
         # ответ персоны — только то, что реально ушло (перебили посреди — остальное в unsaid, а не «я уже сказала»)
-        self.db.append_history(ctx.chat_id, [_text_only(user_msg), *_as_sent(added, sent)])
+        self.db.append_history(ctx.chat_id, [_text_only(user_msg), *_as_sent(added, sent, self.tool_keep)])
         ctx.report["sent"] = sent
         await self._turn_done(ctx)
         await self._maybe_compact(ctx)
@@ -799,12 +800,28 @@ def _prepend(msg: dict, notes: str) -> dict:
     return {**msg, "content": [{"type": "text", "text": notes}, *c]}
 
 
-def _as_sent(added: list[dict], sent: list[str]) -> list[dict]:
+def _cut_tool(content: str, keep: int) -> str:
+    """Длинный ответ инструмента для истории: текущий ход видел его целиком, следующим нужно только начало."""
+    try:
+        json.loads(content)
+    except ValueError:
+        window = content[:keep]
+        i = max(window.rfind("\n"), window.rfind(" "))
+        head = window[:i] if i > 0 else window
+        return f"{head}\n[… cut: {len(content) - len(head)} more chars; call the tool again if you need it]"
+    return json.dumps({"cut": True, "chars": len(content), "preview": content[:max(keep - 80, 0)]}, ensure_ascii=False)
+
+
+def _as_sent(added: list[dict], sent: list[str], tool_keep: int = 0) -> list[dict]:
     """В истории реплики персоны = только то, что правда ушло. Иначе персона «помнит», что сказала то, чего собеседник
     не видел: текст рядом с вызовом инструмента (не отправляется), ответ, урезанный или заглушённый фильтрами (флуд,
     редактор), перебитый посреди. Сверяемся только с отправленным."""
     out = [({**m, "content": ""} if m.get("role") == "assistant" and m.get("tool_calls") and m.get("content") else m)
            for m in added]
+    if tool_keep > 0:       # режем только сохраняемое; сообщение и tool_call_id остаются
+        out = [({**m, "content": _cut_tool(m["content"], tool_keep)}
+                if m.get("role") == "tool" and isinstance(m.get("content"), str) and len(m["content"]) > tool_keep else m)
+               for m in out]
     if out and out[-1].get("role") == "assistant" and not out[-1].get("tool_calls"):
         if sent:
             out[-1] = {**out[-1], "content": "\n\n".join(sent)}

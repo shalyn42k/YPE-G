@@ -4182,3 +4182,27 @@ async def test_gallery_list_capped_and_descriptions_cut(tmp_path):
     assert lines[0].startswith("i25 ") and lines[14].startswith("i39 ")
     assert all(len(ln) < 120 for ln in lines[:15]) and lines[0].endswith("…")
 
+
+def test_history_cuts_long_tool_replies():
+    """Длинный ответ инструмента в истории — только начало; JSON остаётся валидным; пары вызов-ответ целы."""
+    import json
+    from app.engine import _as_sent
+    text = "слово " * 900                                           # 5400 знаков
+    as_json = json.dumps({"items": ["x" * 50] * 100})              # так кладёт router не-строку
+    added = [{"role": "assistant", "content": "", "tool_calls": [{"id": "a"}, {"id": "b"}, {"id": "c"}, {"id": "d"}]},
+             {"role": "tool", "tool_call_id": "a", "content": text},
+             {"role": "tool", "tool_call_id": "b", "content": as_json},
+             {"role": "tool", "tool_call_id": "c", "content": "коротко"},
+             {"role": "tool", "tool_call_id": "d", "content": [{"type": "image_url"}]},
+             {"role": "assistant", "content": "ок"}]
+    out = _as_sent(added, ["ок"], 1500)
+    a, b, c, d = out[1:5]
+    assert a["content"].startswith("слово слово") and len(a["content"].split("\n[")[0]) <= 1500
+    head, marker = a["content"].split("\n[… cut: ")
+    assert head.endswith("слово") and marker == f"{len(text) - len(head)} more chars; call the tool again if you need it]"
+    j = json.loads(b["content"])
+    assert j["cut"] is True and j["chars"] == len(as_json) and as_json.startswith(j["preview"]) and len(j["preview"]) == 1420
+    assert c["content"] == "коротко" and d["content"] == [{"type": "image_url"}] and out[-1] == added[-1]
+    assert [m.get("tool_call_id") for m in out] == [m.get("tool_call_id") for m in added]
+    assert _as_sent(added, ["ок"], 0) == _as_sent(added, ["ок"])   # 0 — как раньше
+    assert _as_sent(added, ["ок"])[1]["content"] == text

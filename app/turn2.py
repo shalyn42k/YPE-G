@@ -325,7 +325,7 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
     sent = await engine.deliver(ctx, text)
     if engine.carry(ctx, added, sent):
         return []
-    engine.db.append_history(ctx.chat_id, [_text_only(user_msg), *_as_sent(added, sent)])
+    engine.db.append_history(ctx.chat_id, [_text_only(user_msg), *_as_sent(added, sent, engine.tool_keep)])
     ctx.report["sent"] = sent
     await engine._turn_done(ctx)
     await engine._maybe_compact(ctx)
