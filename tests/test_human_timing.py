@@ -219,3 +219,44 @@ async def test_v2_types_like_v1(tmp_path, slept):
     ctx.report["v2"] = True
     await eng.deliver(ctx, text)
     assert statuses(eng, "typing")[0]["sec"] == pytest.approx(len(text) / 5, abs=0.01)
+
+
+async def test_no_type_ahead_in_groups(tmp_path):
+    """В группе «печатает…» до решения модели не показываем: она может промолчать, а статус увидят все."""
+    from app.engine import Ctx
+    eng, ch = human(tmp_path, [])
+    m = msg(OWNER, "ну что")
+    eng.last_inbound[OWNER] = m
+    assert eng._type_ahead(Ctx(eng, OWNER, "owner", OWNER, [m])) is not None   # личный чат — как раньше
+    g = -100500
+    mg = msg(OWNER, "ну что")
+    mg.chat_id = g
+    eng.last_inbound[g] = mg
+    assert eng._type_ahead(Ctx(eng, g, "owner", OWNER, [mg])) is None
+
+
+async def test_type_ahead_is_capped(tmp_path, monkeypatch):
+    """Модель думала 40 с — «печатает…» показывали не дольше потолка, stop() отдаёт не больше потолка."""
+    import app.engine as engine
+    eng, ch = human(tmp_path, [])
+    assert float(eng.cfg.get("chat.typeAheadMaxSec", 12)) == 12
+    now = [1000.0]
+    monkeypatch.setattr(engine.time, "time", lambda: now[0])
+    shown = []
+
+    async def show(chat_id, kind):
+        shown.append(now[0])
+    eng._show = show
+
+    async def fake_sleep(sec, *a, **k):
+        now[0] += sec
+        await real(0)
+    real = asyncio.sleep
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    ahead = engine._Ahead(eng, OWNER, now[0])
+    for _ in range(30):
+        await real(0)
+    now[0] += 40
+    assert ahead.stop() == 12.0
+    assert shown and max(shown) - shown[0] <= 12
+    assert len(shown) <= 3

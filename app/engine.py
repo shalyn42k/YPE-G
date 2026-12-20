@@ -582,6 +582,8 @@ class Engine:
         показанное вычитается из печати первого пузыря: от его сообщения до ответа примерно одинаково при любом
         reasoning. Модель решила промолчать — «печатала и передумала» (только после долгого раздумья)."""
         inbound = self.last_inbound.get(ctx.chat_id)
+        if ctx.is_group:                       # в группе «печатает…» и тишина видны всем: печать только после ответа
+            return None
         if not (self.human_delay and ctx.batch and inbound and self.cfg.get("chat.typeWhileThinking", True)):
             return None
         think = 0.9 + min(len(ctx.text), 600) / self.read_cps + 1.5
@@ -834,6 +836,7 @@ class _Ahead:
 
     def __init__(self, eng: "Engine", chat_id: int, start_at: float):
         self.eng, self.chat_id, self.t0, self.done = eng, chat_id, None, None
+        self.cap = float(eng.cfg.get("chat.typeAheadMaxSec", 12))     # дольше не показываем: Telegram гасит сам
         self.task = asyncio.create_task(self._run(start_at))
 
     async def _run(self, start_at: float) -> None:
@@ -841,14 +844,14 @@ class _Ahead:
         if wait > 0:
             await asyncio.sleep(wait)
         self.t0 = time.time()
-        while True:
+        while time.time() - self.t0 < self.cap:
             await self.eng._show(self.chat_id, "typing")
             await asyncio.sleep(4.5)
 
     def stop(self) -> float:
         if self.done is None:
             self.task.cancel()
-            self.done = time.time() - self.t0 if self.t0 else 0.0
+            self.done = min(time.time() - self.t0, self.cap) if self.t0 else 0.0
             if self.done:
                 self.eng.status("typing", self.chat_id, sec=round(self.done, 1), at=self.t0, ahead=True)
         return self.done
