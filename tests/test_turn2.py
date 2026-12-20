@@ -244,3 +244,29 @@ def test_length_is_normalized_to_the_listed_values_and_never_leaks():
     assert parse_thought('{"length": "1 message"}')["length"] == "1"
     assert "messages: 2-3" in render(parse_thought('{"length": "2-3"}'))
     assert cap_lines("а\nб\nв\nг\nд", t["length"]) == ("а\nб\nв\nг\nд", 0)
+
+
+async def test_v2_uncapped_say_is_not_cut_by_thought_length(tmp_path):
+    """ctx.say(uncapped=True) — обещанное сообщение: 8 строк при «мысли» 1-2 уходят все; без uncapped — режется."""
+    from app.engine import Ctx
+    eight = "\n".join(f"пункт {i}" for i in range(8))
+    eng, ch = make(tmp_path, [thought(length="1-2"), ChatResult(eight, [], "x:y"),
+                              thought(length="1-2"), ChatResult(eight, [], "x:y")], extra=V2)
+    c = Ctx(eng, OWNER, "owner", OWNER, [])
+    assert len(await c.say("перескажи сводку", uncapped=True)) == 8
+    eng.db.add_message(OWNER, "in", "ок")
+    c2 = Ctx(eng, OWNER, "owner", OWNER, [])
+    assert len(await c2.say("перескажи сводку")) == 3
+
+
+async def test_send_uncapped_passes_unanswered_limit(tmp_path):
+    """ctx.send(uncapped=True) после 6 её сообщений без ответа уходит; без флага — [] как раньше."""
+    import time
+    from app.engine import Ctx
+    eng, ch = make(tmp_path, extra={"behavior": {"maxUnanswered": 2}})
+    eng.db.add_message(OWNER, "in", "спокойной ночи", ts=time.time() - 9 * 3600)
+    for i in range(6):
+        eng.db.add_message(OWNER, "out", f"эй {i}", ts=time.time() - 3600 + i * 600)
+    c = Ctx(eng, OWNER, "owner", OWNER, [])
+    assert await c.send("заготовка") == []
+    assert await c.send("заготовка", uncapped=True) == ["заготовка"]

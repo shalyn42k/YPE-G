@@ -130,9 +130,11 @@ class Ctx:
             kw |= {"foreign": True, "extra_tools": tuple(extra_tools)}
         return await self.engine.service_turn(chat_id or self.engine.cfg.owner_id, prompt, role=role, label=label, **kw)
 
-    async def send(self, text: str, chat_id: int | None = None) -> list[str]:
-        """Отправить готовый текст без модели (заготовки)."""
+    async def send(self, text: str, chat_id: int | None = None, uncapped: bool = False) -> list[str]:
+        """Отправить готовый текст без модели (заготовки). uncapped — обещанное сообщение: не режется лимитом «без ответа»."""
         c = Ctx(self.engine, chat_id or self.chat_id, self.tier)
+        if uncapped:
+            c.report["uncapped"] = True
         return await self.engine.deliver(c, text)
 
 

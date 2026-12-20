@@ -139,6 +139,10 @@ step, not rewriting the engine.
   statuses). History compaction moves into memory.
 - **The thought gives no rights.** Tools are limited by `@tool(access=…)`; extra fields of the thought are dropped by
   code.
+- **A promised message** (`ctx.say(..., uncapped=True)`, `ctx.send(..., uncapped=True)`): something the owner asked
+  for himself (a reminder, a digest retold). It is not cut to the thought's `length` and passes the
+  `behavior.maxUnanswered` limit; every other filter applies. The engine does not check the addressee — a plugin that
+  sends promised messages takes the chat id from `ctx.cfg.owner_id` itself.
 
 **Hooks** (canonical list with signatures: the comment above `HOOK_POINTS` in `app/skills.py`): `incoming`, `joined`,
 `control`, `gate`, `flags`, `signals`, `outgoing`, `turn_done`, `status`, `menu`, `menu_persona`, `panel`,
