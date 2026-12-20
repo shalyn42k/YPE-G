@@ -389,3 +389,33 @@ async def test_v2_task_handled_drops_only_outward_tools(tmp_path):
     names = {s["name"] for s in _tools(eng, ctx, t)}
     assert not names & {"group_send", "reach_out", "forward_from"} and {"busy_set", "people_note", "memory_search"} <= names
     assert {s["name"] for s in _tools(eng, Ctx(eng, OWNER, "owner", OWNER, []), t)} == full
+
+
+async def test_v2_quote_myself_then_one_reply_with_label(tmp_path):
+    """Мысль «задача» → инструмент quote_myself сам ничего не шлёт; текст с меткой уходит одним сообщением, цитатой её прошлого."""
+    from app.llm.base import ToolCall
+    eng, ch = make(tmp_path, [thought(task=True), ChatResult("", [ToolCall("1", "quote_myself", {"query": "ключи дачи", "mode": "reply"})], "x:y"),
+                              ChatResult("[[reply_to:777]] так что с ключами", [], "x:y")], extra=V2)
+    eng.db.add_message(OWNER, "out", "я писала про ключи от дачи", tg_id=777)
+    await eng.reply([msg(OWNER, "ну и?", mid=5)])
+    say = eng.llm.reqs[1]
+    assert "quote_myself" in {t["name"] for t in say.tools} and len(eng.llm.reqs) == 3
+    assert [t for _, t in ch.sent] == ["так что с ключами"]                                 # ровно одно сообщение, не два
+    assert eng.db.recent_messages(OWNER, 1)[0]["reply_to"] == 777
+
+
+async def test_v2_redo_in_service_turn(tmp_path):
+    """Служебный ход (пишет первой): фильтр выкинул весь ответ с причиной — один повтор, второй ответ уходит."""
+    eng, ch = make(tmp_path, [thought(), ChatResult("Финальный ответ: «эй, ты где»", [], "x:y"), ChatResult("эй, ты где", [], "x:y")], extra=V2)
+    sent = await eng.service_turn(OWNER, "напиши первой, если хочешь")
+    assert len(eng.llm.reqs) == 3 and "was not sent" in eng.llm.reqs[2].messages[-1]["content"]
+    assert sent == ["эй, ты где"] and [t for _, t in ch.sent] == ["эй, ты где"] and eng.db.events("redo")
+
+
+async def test_v2_redo_in_group_goes_to_group_not_owner(tmp_path):
+    """Группа, к персоне обратились: ответ — эхо вопроса → повтор; второй ответ уходит в группу, владельцу в личку — ничего."""
+    from tests.test_skills import GROUP
+    eng, ch = make(tmp_path, [thought(), ChatResult("Зассала?", [], "x:y"), ChatResult("ха, ну ты даёшь", [], "x:y")], extra=V2)
+    await eng.reply([msg(GROUP, "Или зассала?", sender=OWNER, mid=5, mentioned=True)])
+    assert len(eng.llm.reqs) == 3 and "was not sent" in eng.llm.reqs[2].messages[-1]["content"]
+    assert ch.sent == [(GROUP, "ха, ну ты даёшь")] and eng.db.events("redo")
