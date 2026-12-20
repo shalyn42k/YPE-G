@@ -61,6 +61,36 @@ THINK_WEAK = re.compile(r"\b1\s*[–-]\s*3 слов|\bбез вопроса\b|н
                         re.I | re.M)
 
 
+TOOL_MARKUP = re.compile(
+    r"<\s*/?\s*[｜|]\s*DSML|</?\s*(?:function_calls|invoke|parameter|tool_call|tool_calls|tool_use)\b|"
+    r"<\|tool[▁_ ]?call|\[TOOL_CALLS\]|\{\s*\"name\"\s*:\s*\"[^\"\n]*\"\s*,\s*\"arguments\"\s*:\s*\{", re.I)
+
+
+@hook("outgoing", order=6)
+def no_tool_markup(ctx, text: str) -> str | None:
+    """Модель написала вызов инструмента своим форматом прямо в текст ответа (замер юмора 2026-12-20: «<｜DSML｜ calls>
+    <｜DSML｜ invoke name="reply_to"/>…»). Абзацы и строки с машинным признаком вырезаются; осталось живое — уходит
+    оно, не осталось ничего — ответ не уходит, движок один раз переспрашивает. Код внутри ``` не трогается."""
+    if not text or "```" in text or not TOOL_MARKUP.search(text):
+        return text
+    out, cut = [], []
+    for p in re.split(r"\n\s*\n", text):
+        if not TOOL_MARKUP.search(p):
+            out.append(p)
+            continue
+        keep = []
+        for line in p.split("\n"):
+            (cut if TOOL_MARKUP.search(line) else keep).append(line)
+        if any(x.strip() for x in keep):
+            out.append("\n".join(keep))
+    ctx.db.event("suppressed", what="tool_markup", text=text[:300])
+    res = "\n\n".join(out).strip()
+    if res:
+        return res
+    ctx.report["redo"] = "a tool call got into the reply as text — write only the message itself, or call the tool properly"
+    return None
+
+
 @hook("outgoing", order=7)
 def no_thinking(ctx, text: str) -> str | None:
     """Модель вывалила в ответ свои рассуждения («Подходящие короткие: …», «Финальный ответ: «вот так»», «Actually let

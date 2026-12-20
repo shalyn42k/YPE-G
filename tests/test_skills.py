@@ -4068,6 +4068,25 @@ async def test_instruction_garbage_never_reaches_him(tmp_path):
         assert no_thinking(Ctx(eng, OWNER, "owner", OWNER, []), ok) == ok
 
 
+async def test_tool_markup_never_reaches_him(tmp_path):
+    """Модель написала вызов инструмента текстом (замер юмора 2026-12-20, DSML): целиком — не уходит и просит повтор;
+    живой текст рядом уходит без разметки; «<3», «<b>» и код в ``` не трогаются."""
+    from core.core.filters import no_tool_markup
+    eng, ch = make(tmp_path)
+    dsml = ('<｜DSML｜ calls>\n<｜DSML｜ invoke name="reply_to"/>\n<｜DSML｜ parameter name="id">5</｜DSML｜ parameter>')
+    c = Ctx(eng, OWNER, "owner", OWNER, [])
+    assert no_tool_markup(c, dsml) is None and "tool call" in c.report["redo"]
+    assert eng.db.events("suppressed")
+    c = Ctx(eng, OWNER, "owner", OWNER, [])
+    assert no_tool_markup(c, 'ну привет\n<｜DSML｜ invoke name="x">') == "ну привет" and "redo" not in c.report
+    assert no_tool_markup(c, 'ну привет\n\n<invoke name="x">\n\nкак дела') == "ну привет\n\nкак дела"
+    for bad in ('<invoke name="reply_to">', "<function_calls>", "</tool_use>", "<|tool_call_begin|>", "[TOOL_CALLS] x",
+                '{"name": "reply_to", "arguments": {"id": 5}}'):
+        assert no_tool_markup(Ctx(eng, OWNER, "owner", OWNER, []), bad) is None
+    for ok in ("люблю тебя <3", "это <b>важно</b>", "a < b и b > c", "```\n<invoke name=\"x\">\n```"):
+        assert no_tool_markup(Ctx(eng, OWNER, "owner", OWNER, []), ok) == ok
+
+
 async def test_voice_only_in_his_language(tmp_path):
     """Собеседник пишет по-английски — голосовое по-русски не уходит (сандбокс 2026-12-18, «РП по-английски»)."""
     from core.chat.voice import script, voice_send
