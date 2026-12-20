@@ -658,6 +658,10 @@ async def shoot(ctx, c: dict, scene: str, folder: str, caption: str, explicit: b
     gid = gallery_add(ctx, img, folder, shot.get("name") or scene, desc)
     st.update(n=st["n"] + 1, cost=round(st["cost"] + cost, 4))
     ctx.db.set(KEY, st)
-    thoughts.decision(ctx, "photogen", "photo", f"{folder} · {gid} · {model} · ${cost:.2f} · {shot['prompt'][:160]}")
     ctx.report.pop("photogen_pending", None)     # это и есть то фото — владельцу можно
-    return await gallery_send(ctx, gid, caption)
+    out = await gallery_send(ctx, gid, caption)
+    if out.startswith("Sent"):                   # «фото» — только когда ушло; иначе в «мозге» видно, почему нет
+        thoughts.decision(ctx, "photogen", "photo", f"{folder} · {gid} · {model} · ${cost:.2f} · {shot['prompt'][:160]}")
+    else:
+        thoughts.decision(ctx, "photogen", "fail", f"снято ({gid}), но не ушло: {out}"[:300])
+    return out

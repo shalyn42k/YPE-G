@@ -121,6 +121,14 @@ async def media_send(ctx, kind: Annotated[Literal["me", "other", "meme", "pic", 
     question. The same photo to this chat — at most once a day (unless they asked for exactly that one: then by id).
     Memes and pictures (meme/pic) — to anyone; what the owner sent you (other) — only to them.
     A meme id is the number from a hint or the list (list with kind meme)."""
+    return await send_media(ctx, kind, query, id, caption, list)
+
+
+async def send_media(ctx, kind: str = "", query: str = "", id: str = "", caption: str = "", list: bool = False, *,
+                     fresh: bool = False) -> str:
+    """Тело media_send. fresh — только для кадра, который персона сама что-то минуту назад сняла в этом чате
+    (зовёт gallery_send, модели параметра не видно): в личке владельца не перепроверять флирт и слать сразу, а не в
+    очередь after_text хода. Доступ гостю и в группе от fresh не меняется."""
     if kind in ("meme", "pic"):
         from core.chat import memes
         if list:
@@ -139,7 +147,8 @@ async def media_send(ctx, kind: Annotated[Literal["me", "other", "meme", "pic", 
     if list or not (kind or query or id):
         return "\n".join(f"{i['id']} [{i['kind']}] {i['description']}" + (f" (sent {i['lastSent'][:10]})" if i.get("lastSent") else "")
                          for i in g["items"])
-    pool = [i for i in g["items"] if os.path.exists(i["file"]) and (not i.get("flirt") or flirt_open(ctx))]
+    fresh_own = fresh and ctx.is_owner and not ctx.is_group     # свой свежий кадр — только в чат владельца
+    pool = [i for i in g["items"] if os.path.exists(i["file"]) and (not i.get("flirt") or fresh_own or flirt_open(ctx))]
     if not query and not id:                       # наугад — только настоящие фото персоны, не аватарки и рисунки
         pool = [i for i in pool if not NOT_PHOTO.search(i["description"])]
     if id:
@@ -172,7 +181,7 @@ async def media_send(ctx, kind: Annotated[Literal["me", "other", "meme", "pic", 
     pool.sort(key=lambda i: i.get("lastSent") or "")
     fresh = [i for i in pool if not i.get("lastSent") or time.time() - dt.datetime.fromisoformat(i["lastSent"]).timestamp() > 7 * 86400]
     queued = (ctx.report.setdefault("after_text", []) if ctx.batch and "t0" in ctx.report
-              and not ctx.report.get("turn_over") else None)   # идёт ответ владельцу (кончился — фото из фона уходит сразу)
+              and not ctx.report.get("turn_over") and not fresh_own else None)   # идёт ответ владельцу (кончился — фото из фона уходит сразу)
     if queued is not None:
         taken = {getattr(f, "item_id", None) for f in queued}
         pool = [i for i in pool if i["id"] not in taken]   # одно и то же фото дважды за ход — не уходит

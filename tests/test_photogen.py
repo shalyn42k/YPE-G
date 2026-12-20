@@ -5,7 +5,7 @@ import re
 import sys
 
 from app.engine import Ctx
-from tests.test_skills import GUEST, GROUP, OWNER, make
+from tests.test_skills import GUEST, GROUP, OWNER, make, msg
 
 JPG = b"\xff\xd8\xff\xe0" + b"0" * 64
 PHOTO_MD = """# Фото
@@ -684,3 +684,55 @@ def test_short_take_it_off_counts_as_asked_to_undress():
         assert rx.search(t), t
     for t in ("сними себя", "сними видео", "сними на камеру", "снимай как идёшь", "скинь фотку", "take a pic"):
         assert not rx.search(t), t
+
+
+async def test_fresh_flirt_shot_still_goes_when_flirt_closed_by_send_time(tmp_path, monkeypatch):
+    """Фон снимал минуту-две; к отправке флирт закрылся — свой только что снятый кадр всё равно уходит владельцу."""
+    import core.chat.gallery as G
+    eng, P, calls, sent = _pg(tmp_path)
+    me = Ctx(eng, OWNER, "owner", OWNER, [])
+    monkeypatch.setattr(G, "flirt_open", lambda ctx: False)          # именно там, где media_send проверяет заново
+    out = await P.photo_take(me, "в худи на кровати", "флирт")
+    assert out.startswith("Sent"), out
+    assert sent and sent[0][0] == OWNER
+    assert any(r["text"].startswith("[фото:") for r in eng.db.recent_messages(OWNER, 5))
+    assert any(d for d in eng.db.conn.execute("SELECT 1 FROM messages WHERE text LIKE '[фото: %'"))
+
+
+async def test_fresh_flirt_shot_not_sent_to_guest_or_group(tmp_path, monkeypatch):
+    """Доступ не ослаблен: откровенный кадр гостю и в группу не уходит, даже как «свежий»."""
+    import core.chat.gallery as G
+    from app.sdk import gallery_add, gallery_send
+    eng, P, calls, sent = _pg(tmp_path)
+    monkeypatch.setattr(G, "flirt_open", lambda ctx: False)
+    gid = gallery_add(Ctx(eng, OWNER, "owner", OWNER, []), JPG + b"2", "флирт", "в худи", "in my hoodie / в худи")
+    for chat, tier in ((GUEST, "guest"), (GROUP, "guest")):
+        out = await gallery_send(Ctx(eng, chat, tier, GUEST, []), gid)
+        assert not out.startswith("Sent"), out
+    group_as_owner = Ctx(eng, GROUP, "owner", OWNER, [])
+    assert not (await gallery_send(group_as_owner, gid)).startswith("Sent")
+    assert not sent
+
+
+async def test_fresh_shot_from_background_goes_at_once_not_into_after_text(tmp_path):
+    """Фон отправляет сразу, даже если у исходного хода нет turn_over и есть after_text: очередь хода уже не сольют."""
+    eng, P, calls, sent = _pg(tmp_path)
+    me = Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "скинь фото")])
+    me.report["t0"] = 1.0                                             # ход идёт и не кончился
+    out = await P.photo_take(me, "селфи", "только мне")
+    assert out.startswith("Sent"), out
+    assert sent and not me.report.get("after_text")
+
+
+async def test_photo_decision_only_after_it_went_else_fail(tmp_path, monkeypatch):
+    eng, P, calls, sent = _pg(tmp_path)
+    me = Ctx(eng, OWNER, "owner", OWNER, [])
+    log = []
+    monkeypatch.setattr(P.thoughts, "decision", lambda ctx, *a: log.append(a))
+
+    async def nope(ctx, id, caption=""):
+        return "Nothing fitting — nothing was sent"
+    monkeypatch.setattr(P, "gallery_send", nope)
+    await P.photo_take(me, "селфи", "только мне")
+    assert ("photogen", "fail") == log[-1][:2] and "Nothing fitting" in log[-1][2]
+    assert not any(a[1] == "photo" for a in log)

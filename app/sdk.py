@@ -81,10 +81,12 @@ def flirt_open(ctx) -> bool:
 
 
 async def gallery_send(ctx, id: str, caption: str = "") -> str:
-    """Отправить фото из галереи по id тем же путём, что media_send: те же проверки доступа (чужим — только «всем»,
-    «флирт» — только во флирте), в ответе фото уходит после текста персоны. Возвращает итог для модели."""
-    from core.chat.gallery import media_send
-    return await media_send(ctx, kind="me", id=id, caption=caption)
+    """Отправить СВОЙ ТОЛЬКО ЧТО СНЯТЫЙ кадр по id (так зовёт photogen) тем же путём, что media_send: доступ тот же
+    (чужим и в группе — только «всем»), но в личке владельца «флирт» заново не проверяется (кадр снят по этому
+    разговору минуту назад) и уходит сразу, не в очередь хода. Старые фото из галереи — media_send / gallery_send_like.
+    Возвращает итог для модели."""
+    from core.chat.gallery import send_media
+    return await send_media(ctx, kind="me", id=id, caption=caption, fresh=True)
 
 
 async def gallery_send_like(ctx, query: str, caption: str = "") -> str:
