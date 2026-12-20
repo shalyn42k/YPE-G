@@ -183,3 +183,39 @@ def test_voice_hold_realtime_or_instant():
     assert hold_seconds(on, 8.0, 3.0) == pytest.approx(5.7)          # говорит в реальном времени — ждём остаток
     assert hold_seconds(on, 2.0, 5.0) == 0.0                          # синтез дольше самого голосового — сразу
     assert hold_seconds(off, 8.0, 0.5) == 0.0                         # realtime: false — сразу, как готово
+
+
+async def test_typing_shown_while_thinking_is_credited_to_the_first_bubble(tmp_path, slept):
+    """Модель думала долго и «печатает…» уже показывалось 6 с — первый пузырь печатается на 6 с меньше (не меньше 1 с):
+    от его сообщения до ответа примерно одинаково при любом reasoning."""
+    from app.engine import Ctx
+    text = "слушай а ты вчера дошёл до дома нормально"       # 42 символа → 8.4 с при 5 симв/с
+    eng, ch = human(tmp_path, [])
+
+    class Typed:
+        def stop(self):
+            return 6.0
+    m = msg(OWNER, "ну что")
+    m.ts = time.time() - 300
+    eng.last_inbound[OWNER] = m
+    ctx = Ctx(eng, OWNER, "owner", OWNER, [m])
+    ctx.report["ahead"] = Typed()
+    await eng.deliver(ctx, text)
+    assert statuses(eng, "typing")[0]["sec"] == pytest.approx(len(text) / 5 - 6, abs=0.01)
+    ctx.report["ahead"] = Typed()
+    await eng.deliver(ctx, "ок")
+    assert statuses(eng, "typing")[-1]["sec"] == pytest.approx(1.0, abs=0.01)
+
+
+async def test_v2_types_like_v1(tmp_path, slept):
+    """v2 печатает так же, как v1: по длине текста, а не 1–2 с на любой пузырь."""
+    from app.engine import Ctx
+    text = "слушай а ты вчера дошёл до дома нормально"
+    eng, ch = human(tmp_path, [])
+    m = msg(OWNER, "ну что")
+    m.ts = time.time() - 300
+    eng.last_inbound[OWNER] = m
+    ctx = Ctx(eng, OWNER, "owner", OWNER, [m])
+    ctx.report["v2"] = True
+    await eng.deliver(ctx, text)
+    assert statuses(eng, "typing")[0]["sec"] == pytest.approx(len(text) / 5, abs=0.01)

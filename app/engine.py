@@ -352,7 +352,12 @@ class Engine:
             for n in range(self.max_rethinks + 1):
                 await self.channel.mark_read(ctx.chat_id, ctx.batch[-1].msg_id)
                 ctx.report["rethinks"] = n
-                sent = await self._turn(ctx, self.format_batch(ctx.batch, tier), role="chat")
+                ahead = ctx.report["ahead"] = self._type_ahead(ctx)
+                try:
+                    sent = await self._turn(ctx, self.format_batch(ctx.batch, tier), role="chat")
+                finally:
+                    if ahead:
+                        ahead.stop()
                 if not ctx.report.get("rethink"):
                     return sent
                 # собеседник дописал, пока персона думала: прежняя мысль — в корзину, думает заново над всей пачкой
@@ -528,19 +533,16 @@ class Engine:
         stop = (lambda: self._interrupted(ctx, started))
         # 1) как человек: прочитать и подумать (это время уже ушло на модель — досиживаем остаток молча),
         #    потом «печатает…» ровно столько, сколько печатается первая реплика — это не сокращается
-        if ctx.report.get("v2"):                                  # v2: быстро — «печатает» 1–2 с, без досиживания «чтения»
-            lo, hi = self.cfg.get("chat.typingSec", [1, 2]) if self.human_delay else (0, 0)
-            if not await self.act(ctx.chat_id, "typing", random.uniform(lo, hi), stop) or self._interrupted(ctx, started):
-                self._stash(ctx, bubbles, whole=True)
-                return []
-        elif self.human_delay:
-            if inbound and ctx.batch:
+        ahead = ctx.report.pop("ahead", None)
+        typed = ahead.stop() if ahead else 0.0                   # «печатает…» уже шло, пока модель думала
+        if self.human_delay:
+            if inbound and ctx.batch and not typed:
                 think = 0.9 + min(len(ctx.text), 600) / self.read_cps + random.uniform(0, 1.5)
                 rest = think - (time.time() - inbound.ts)
                 if rest > 0:
                     await asyncio.sleep(min(rest, 30.0))
-            if not await self.act(ctx.chat_id, "typing", typing_seconds(bubbles[0].text, cps, self.typing_max), stop) \
-                    or self._interrupted(ctx, started):
+            first = max(1.0, typing_seconds(bubbles[0].text, cps, self.typing_max) - typed)
+            if not await self.act(ctx.chat_id, "typing", first, stop) or self._interrupted(ctx, started):
                 self._stash(ctx, bubbles, whole=True)           # собеседник дописал, пока персона печатала — ответ откладываем
                 return []
         # 2) собеседник снова печатает — не перебиваем; дописал новое — этот ответ откладываем
@@ -559,11 +561,7 @@ class Engine:
                 if self._interrupted(ctx, started) or (ctx.batch and await self.channel.is_typing(ctx.chat_id)):
                     self._stash(ctx, bubbles[i:])
                     break
-                if ctx.report.get("v2"):
-                    lo, hi = self.cfg.get("chat.typingSec", [1, 2])
-                    pause = random.uniform(0.5, 1.5) + random.uniform(lo, hi) if self.human_delay else 0
-                else:
-                    pause = random.uniform(*self.bubble_pause) + typing_seconds(b.text, cps, self.typing_max) if self.human_delay else 0
+                pause = random.uniform(*self.bubble_pause) + typing_seconds(b.text, cps, self.typing_max) if self.human_delay else 0
                 if not await self.act(ctx.chat_id, "typing", pause, stop) or self._interrupted(ctx, started):
                     self._stash(ctx, bubbles[i:])
                     break
@@ -578,6 +576,16 @@ class Engine:
             self.status("sent", ctx.chat_id, n=len(b.text))
             sent.append(b.text)
         return sent
+
+    def _type_ahead(self, ctx: Ctx) -> "_Ahead | None":
+        """Модель думает дольше, чем человек читал бы сообщение, — «печатает…» показывается уже во время раздумий, а
+        показанное вычитается из печати первого пузыря: от его сообщения до ответа примерно одинаково при любом
+        reasoning. Модель решила промолчать — «печатала и передумала» (только после долгого раздумья)."""
+        inbound = self.last_inbound.get(ctx.chat_id)
+        if not (self.human_delay and ctx.batch and inbound and self.cfg.get("chat.typeWhileThinking", True)):
+            return None
+        think = 0.9 + min(len(ctx.text), 600) / self.read_cps + 1.5
+        return _Ahead(self, ctx.chat_id, inbound.ts + think)
 
     async def act(self, chat_id: int, kind: str, seconds: float, stop=None) -> bool:
         """Показывать статус kind («typing», «record_voice», «upload_photo», «choose_sticker»…) seconds секунд.
@@ -819,3 +827,28 @@ def _image_part(path: str) -> dict | None:
         return None
     mime = mimetypes.guess_type(path)[0] or "image/jpeg"
     return {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(data).decode()}"}}
+
+
+class _Ahead:
+    """«Печатает…», пока модель думает (см. Engine._type_ahead). stop() — сколько секунд статус уже показывался."""
+
+    def __init__(self, eng: "Engine", chat_id: int, start_at: float):
+        self.eng, self.chat_id, self.t0, self.done = eng, chat_id, None, None
+        self.task = asyncio.create_task(self._run(start_at))
+
+    async def _run(self, start_at: float) -> None:
+        wait = start_at - time.time()
+        if wait > 0:
+            await asyncio.sleep(wait)
+        self.t0 = time.time()
+        while True:
+            await self.eng._show(self.chat_id, "typing")
+            await asyncio.sleep(4.5)
+
+    def stop(self) -> float:
+        if self.done is None:
+            self.task.cancel()
+            self.done = time.time() - self.t0 if self.t0 else 0.0
+            if self.done:
+                self.eng.status("typing", self.chat_id, sec=round(self.done, 1), at=self.t0, ahead=True)
+        return self.done
