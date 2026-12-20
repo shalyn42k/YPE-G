@@ -373,3 +373,19 @@ async def test_v2_redo_after_filter_dropped_whole_answer(tmp_path):
                                     ChatResult("ну и ну\n\nвторая строка\n\nтретья", [], "x:y")], extra=V2)
     await eng.reply([msg(OWNER, "Или зассала?", mid=5)])
     assert [t for _, t in ch.sent] == ["ну и ну", "вторая строка"]   # повтор режется по длине «мысли» (1 + запас), как обычный ответ
+
+
+async def test_v2_task_handled_drops_only_outward_tools(tmp_path):
+    """task=true: без флага — полный набор; с task_handled — без пишущих другим, остальное (busy_set, people_note) на месте;
+    флаг не переходит в следующий ход (новый ctx)."""
+    from app.engine import Ctx
+    from app.turn2 import _tools
+    eng, ch = make(tmp_path, extra=V2)
+    t = {"task": True, "form": "text"}
+    full = {s["name"] for s in _tools(eng, Ctx(eng, OWNER, "owner", OWNER, []), t)}
+    assert {"group_send", "reach_out", "forward_from", "busy_set", "people_note"} <= full
+    ctx = Ctx(eng, OWNER, "owner", OWNER, [])
+    ctx.report["task_handled"] = "notes_to_system"
+    names = {s["name"] for s in _tools(eng, ctx, t)}
+    assert not names & {"group_send", "reach_out", "forward_from"} and {"busy_set", "people_note", "memory_search"} <= names
+    assert {s["name"] for s in _tools(eng, Ctx(eng, OWNER, "owner", OWNER, []), t)} == full

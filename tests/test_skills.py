@@ -160,46 +160,54 @@ async def test_group_send_splits_slashes(tmp_path):
     assert ch.sent == [(GROUP, "привет"), (GROUP, "как вы")]
 
 
-async def test_group_send_no_basis_sends_nothing(tmp_path):
+async def test_group_send_without_chat_refused_with_group_names(tmp_path):
     eng, ch = make(tmp_path)
+    _gs_draft(eng)                                      # черновик есть, но группу надо назвать — не угадываем
     from core.people import guests
     r = await guests.group_send(octx(eng), "привет")
-    assert ch.sent == [] and "No approved draft or open question" in r
+    assert ch.sent == [] and "Name the group explicitly" in r and "чат" in r and "Nothing was sent" in r
 
 
-async def test_group_send_goes_to_draft_group(tmp_path):
+async def test_group_send_unknown_chat_refused(tmp_path):
     eng, ch = make(tmp_path)
-    _gs_draft(eng)
     from core.people import guests
-    await guests.group_send(octx(eng), "привет")
-    assert ch.sent == [(GROUP, "привет")]
+    r = await guests.group_send(octx(eng), "привет", chat=OTHER_GROUP)       # такой группы у неё нет
+    assert ch.sent == [] and "Name the group explicitly" in r
 
 
-async def test_group_send_open_ask(tmp_path):
+async def test_group_send_named_group_without_draft_sends(tmp_path):
     eng, ch = make(tmp_path)
-    eng.db.set("group_ask", {str(GROUP): {"chat": GROUP, "group": "g", "who": "Петя", "text": "?", "msg_id": 1,
-                                          "at": time.time()}})
-    from core.people import guests
-    await guests.group_send(octx(eng), "привет")
-    assert ch.sent == [(GROUP, "привет")]
-    assert eng.db.get("group_ask")[str(GROUP)]["done"]
-
-
-async def test_group_send_chat_without_basis_refused(tmp_path):
-    eng, ch = make(tmp_path)
-    _gs_draft(eng)
-    eng.db.add_message(OTHER_GROUP, "in", "x", tg_id=1, sender_id=GUEST)           # группа известна, основания нет
-    from core.people import guests
-    r = await guests.group_send(octx(eng), "привет", chat=OTHER_GROUP)
-    assert ch.sent == [] and "No approved draft or open question" in r
-
-
-async def test_group_send_stale_draft_refused(tmp_path):
-    eng, ch = make(tmp_path)
-    _gs_draft(eng, age=7 * 3600)
     from core.people import guests
     r = await guests.group_send(octx(eng), "привет", chat=GROUP)
-    assert ch.sent == [] and "No approved draft or open question" in r
+    assert ch.sent == [(GROUP, "привет")] and r == "Sent to the group."
+
+
+async def test_group_send_keeps_draft_of_other_group(tmp_path):
+    eng, ch = make(tmp_path)
+    eng.db.add_message(OTHER_GROUP, "in", "x", tg_id=1, sender_id=GUEST)           # вторая известная группа
+    now = time.time()
+    eng.db.set("group_drafts", [{"chat": GROUP, "text": "а", "at": now}, {"chat": OTHER_GROUP, "text": "б", "at": now}])
+    from core.people import guests
+    await guests.group_send(octx(eng), "привет", chat=GROUP)
+    assert [d["chat"] for d in eng.db.get("group_drafts")] == [OTHER_GROUP]
+
+
+async def test_group_send_non_group_refused_drafts_kept(tmp_path):
+    eng, ch = make(tmp_path)
+    _gs_draft(eng)
+    from core.people import guests
+    for bad in (GUEST, OWNER, 12345):                    # личка, свой чат, чужой положительный id
+        r = await guests.group_send(octx(eng), "привет", chat=bad)
+        assert "Name the group explicitly" in r
+    assert ch.sent == [] and len(eng.db.get("group_drafts")) == 1
+
+
+async def test_drafts_note_names_the_group(tmp_path):
+    eng, _ = make(tmp_path)
+    _gs_draft(eng)
+    from core.people import guests
+    n = guests.drafts_note(octx(eng), "")
+    assert f"chat={GROUP}" in n and "«чат»" in n
 
 
 def test_silence_chance():

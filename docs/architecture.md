@@ -144,6 +144,10 @@ step, not rewriting the engine.
   `behavior.maxUnanswered` limit; every other filter applies. The engine does not check the addressee — a plugin that
   sends promised messages takes the chat id from `ctx.cfg.owner_id` itself.
 
+- **`ctx.report["task_handled"] = "<plugin name>"`**: a plugin sets it when code has already done what the owner asked
+  (e.g. passed it to the system). Then a thought with `task: true` does not open all tools for the say step — only the
+  usual set (text tools + the form's tools).
+
 **Hooks** (canonical list with signatures: the comment above `HOOK_POINTS` in `app/skills.py`): `incoming`, `joined`,
 `control`, `gate`, `flags`, `signals`, `outgoing`, `turn_done`, `status`, `menu`, `menu_persona`, `panel`,
 `reach_weight`; `notes` and `system` are v1 and go away with it.

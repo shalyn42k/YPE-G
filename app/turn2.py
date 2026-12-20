@@ -26,6 +26,9 @@ FORM_TOOLS = {"sticker": ["sticker_send", "sticker_find"], "photo": ["media_send
               "gif": ["gif_send"],
               "meme": ["media_send"], "voice": ["voice_send"], "reaction": ["react_message"]}
 TEXT_TOOLS = ["memory_search", "people_recall", "quote_myself"]
+# инструменты, которые пишут другим людям / в другие чаты: когда дело уже передано кодом (task_handled), их не дают —
+# иначе модель ищет, кому бы ещё «передать» (писала в группу). Остальные инструменты дела (память, занятость…) остаются.
+OUTWARD_TOOLS = {"group_send", "reach_out", "forward_from"}
 
 # пометки v1, которые в v2 заменены сигналами (они командуют поведением); остальные пометки ядра — контекст и защита
 # (кто пишет, что было в группе, память о людях, скрины, язык) — идут в «сказать» как есть
@@ -287,6 +290,8 @@ async def think(engine: Engine, ctx: Ctx, sig: list[str], extra: list[str] | Non
 def _tools(engine: Engine, ctx: Ctx, t: dict) -> list[dict]:
     specs = engine._tools(ctx)
     if t.get("task") and ctx.is_owner:
+        if ctx.report.get("task_handled"):              # дело уже передано кодом: полный набор без пишущих другим
+            return [s for s in specs if s["name"] not in OUTWARD_TOOLS]
         return specs                                    # дело — все инструменты персоны (по уровню доступа, как в v1)
     want = set(TEXT_TOOLS) | set(FORM_TOOLS.get(t.get("form"), []))
     return [s for s in specs if s["name"] in want]

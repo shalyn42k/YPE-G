@@ -364,28 +364,8 @@ def group_context(ctx, topic):
             "to Pete:\n" + "\n".join(row_line(ctx.db, ctx.cfg, r, me_id=_my_id(ctx)) for r in rows) + "]")
 
 
-@hook("notes", order=36)
-def group_ask_note(ctx, topic):
-    if not ctx.is_owner or ctx.is_group:
-        return None
-    asks = [a for a in (ctx.db.get("group_ask", {}) or {}).values() if time.time() - a["at"] < 3 * 3600 and not a.get("done")]
-    if not asks:
-        return None
-    a = asks[-1]
-    return (f"[You asked the owner whether this in «{a['group']}» is to you: {a['who']} — «{a['text']}». If the owner "
-            f"says it is to you / answer — come up with a short reply to the group and send it right away with group_send "
-            f"(chat {a['chat']}, reply_to {a['msg_id']}) — this is already approved, do not ask again; then tell the owner "
-            "briefly that you answered. If not to you / do not answer — drop it.]")
-
-
 def _drafts(ctx):
     return [d for d in (ctx.db.get("group_drafts", []) or []) if time.time() - d["at"] < 6 * 3600][-5:]
-
-
-def _open_asks(ctx):
-    """Открытые вопросы владельцу «это к тебе в группе?» (< 3 ч, не закрытые): [(chat, ask)]."""
-    asks = (ctx.db.get("group_ask", {}) or {}).items()
-    return [(int(a.get("chat") or k), a) for k, a in asks if time.time() - float(a.get("at") or 0) < 3 * 3600 and not a.get("done")]
 
 
 @hook("outgoing", order=90)
@@ -412,30 +392,26 @@ def drafts_note(ctx, topic):
     if not d:
         return None
     return (f"[You asked the owner whether to send this to the group: «{d[-1]['text'].replace(chr(10), ' / ')}». "
-            "Approved (yes, send, ok) — call group_send with this text and say briefly that you sent it. Corrected it "
+            f"Approved (yes, send, ok) — call group_send with this text and chat={d[-1]['chat']} («{ctx.cfg.who(d[-1]['chat'])}») "
+            "and say briefly that you sent it. Corrected it "
             "(\"write it better…\") — group_send with their version. Refused or ignored — do not send.]")
 
 
 @tool(access="owner")
-async def group_send(ctx, text: Annotated[str, "what to send (the approved draft or its variant)"],
-                     chat: Annotated[int, "group id (default — the group of the latest draft or open question)"] = 0,
+async def group_send(ctx, text: Annotated[str, "what to send"],
+                     chat: Annotated[int, "group id — required, the group to write to"] = 0,
                      reply_to: Annotated[int, "reply to a message in the group (id), 0 — no quote"] = 0) -> str:
-    """Send a message to a group — ONLY when there is a basis: a draft the owner saw and approved (yes, send, ok), or an
-    open question where you asked the owner whether to write to that group. Without either the tool sends nothing: show
-    the owner the text and ask first. Several lines go out as separate messages. Afterwards — tell the owner briefly
-    that you sent it."""
+    """Write to a Telegram GROUP chat with other people in it, in your own name. Not for passing things to the system /
+    the boss / agents — that happens by itself, never through a group. Name the group explicitly. Several lines go out
+    as separate messages."""
     if ctx.is_group or not ctx.is_owner:
         return "This is only possible as agreed with the owner in the private chat."
-    d = _drafts(ctx)
     groups = [int(g) for g in ctx.cfg.get("people.groups", {})] + [r[0] for r in ctx.db.conn.execute(
         "SELECT DISTINCT chat_id FROM messages WHERE chat_id<0").fetchall()]
-    based = [c for c, _ in _open_asks(ctx)] + [x["chat"] for x in d]      # основание: свежий черновик или открытый вопрос
-    target = chat or (based[-1] if based else 0)
-    if target not in based:
-        return ("No approved draft or open question for a group: show the owner the text and ask first. "
-                "Nothing was sent.")
-    if target not in groups:
-        return "No such group."
+    target = chat
+    if target not in groups:                  # без chat или чужой id — не угадываем группу
+        names = ", ".join(dict.fromkeys(f"{ctx.cfg.who(g)} ({g})" for g in groups)) or "none known"
+        return f"Name the group explicitly: one of {names}. Nothing was sent."
     lines = [b.text for b in split_bubbles(re.sub(r"\[\[[^\]]*\]\]\s*", "", text), max_parts=6)]
     if not lines:
         return "Empty text — nothing to send."
@@ -446,11 +422,7 @@ async def group_send(ctx, text: Annotated[str, "what to send (the approved draft
         rt = reply_to if (reply_to and i == 0) else None
         mid = await ctx.channel.send_text(target, l, reply_to=rt)
         ctx.db.add_message(target, "out", l, tg_id=mid, reply_to=rt)
-    ctx.db.set("group_drafts", [])
-    asks = ctx.db.get("group_ask", {}) or {}
-    if str(target) in asks:
-        asks[str(target)]["done"] = True
-        ctx.db.set("group_ask", asks)
+    ctx.db.set("group_drafts", [x for x in (ctx.db.get("group_drafts", []) or []) if x["chat"] != target])   # только этой группы
     return "Sent to the group."
 
 
