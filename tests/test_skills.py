@@ -4361,11 +4361,91 @@ async def test_journal_says_who_started_from_the_db(tmp_path):
     await journal.journal_tick(octx(eng))
     first = eng.llm.reqs[0].messages[0]["content"]
     assert "started: here — the first message is by you" in first
-    assert "same grammatical gender as your own lines" in eng.llm.reqs[0].system
+    assert "same grammatical form as your own lines" in eng.llm.reqs[0].system
     eng.db.add_message(OWNER, "in", "тут")
     eng.db.conn.execute("UPDATE messages SET ts=? WHERE text='тут'", (now - 300,))
     await journal.journal_tick(octx(eng))
     assert "started: earlier" in eng.llm.reqs[1].messages[0]["content"]
+
+
+def _say_out(eng, texts):
+    for i, t in enumerate(texts):
+        eng.db.add_message(OWNER, "out", t, tg_id=1000 + i)
+
+
+async def test_journal_request_has_own_lines_from_same_chat_only(tmp_path):
+    """Образцы формы — её строки из ТОГО ЖЕ чата раньше куска (≤ 3, > 25 знаков, без медиа, ≤ 160 знаков); строка из
+    другого чата (личка владельца) в блок не попадает; ранних строк нет — строки образцов нет."""
+    from core.life import journal
+    eng, ch = make(tmp_path, [ChatResult('{"entries": []}', [], "x:y"), ChatResult('{"entries": []}', [], "x:y")], extra=OPEN)
+    eng.db.add_message(OWNER, "in", "тут", sender_id=OWNER)
+    eng.db.conn.execute("UPDATE messages SET ts=?", (time.time() - 600,))
+    await journal.journal_tick(octx(eng))
+    first = eng.llm.reqs[0]
+    assert "your earlier lines here" not in first.messages[0]["content"]
+    assert "your earlier lines here" in first.system and "gender" not in first.system.lower()
+    eng.db.add_message(555, "out", "секрет из другой лички, длинная строка", tg_id=9)
+    for i, t in enumerate(["я ответила ей что-то длинное и понятное", "коротко", "x" * 300,
+                           "подпись к картинке, достаточно длинная"]):
+        eng.db.add_message(OWNER, "out", t, tg_id=i + 1, media={"kind": "photo"} if i == 3 else None)
+    eng.db.conn.execute("UPDATE messages SET ts=ts-25000 WHERE direction='out'")
+    eng.db.add_message(OWNER, "in", "ещё", sender_id=OWNER)
+    eng.db.conn.execute("UPDATE messages SET ts=? WHERE text='ещё'", (time.time() - 300,))
+    await journal.journal_tick(octx(eng))
+    body = eng.llm.reqs[1].messages[0]["content"]
+    line = next(ln for ln in body.splitlines() if "your earlier lines here" in ln)
+    assert "я ответила ей что-то длинное и понятное" in line and "x" * 160 in line and "x" * 161 not in line
+    assert "секрет из другой лички" not in body and "коротко" not in line and "подпись к картинке" not in line
+
+
+def test_journal_own_lines_same_chat_before_chunk_max3(tmp_path):
+    from core.life import journal
+    eng, ch = make(tmp_path, extra=OPEN)
+    for i in range(5):
+        eng.db.add_message(OWNER, "out", f"строка номер {i}, достаточно длинная", ts=100 + i)
+    eng.db.add_message(555, "out", "чужой чат, достаточно длинная строка", ts=101)
+    eng.db.add_message(OWNER, "out", "после куска, достаточно длинная строка", ts=300)
+    got = journal.own_lines(octx(eng), OWNER, 200)
+    assert got == [f"строка номер {i}, достаточно длинная" for i in (2, 3, 4)]
+    assert journal.own_lines(octx(eng), 777, 200) == []
+
+
+async def _journal_mine(tmp_path, mine, she_wrote):
+    from core.life import journal
+    reply = '{"entries": [{"chat": %d, "text": "Я ответил Бобу", "private": false, "mine": %s}]}' % (OWNER, mine)
+    eng, ch = make(tmp_path, [ChatResult(reply, [], "x:y")], extra=OPEN)
+    eng.db.add_message(OWNER, "in", "привет", sender_id=OWNER)
+    if she_wrote:
+        eng.db.add_message(OWNER, "out", "ответила")
+    eng.db.conn.execute("UPDATE messages SET ts=?", (time.time() - 600,))
+    await journal.journal_tick(octx(eng))
+    return eng, [e["text"] for e in journal.entries(octx(eng))]
+
+
+async def test_journal_mine_true_without_her_lines_is_dropped(tmp_path):
+    eng, got = await _journal_mine(tmp_path, "true", False)
+    assert got == []
+    ev = eng.db.conn.execute("SELECT data FROM events WHERE kind='suppressed'").fetchall()
+    assert any("journal_self" in r["data"] for r in ev)
+    assert "Only lines marked \"you\" are yours" in eng.llm.reqs[0].system
+
+
+async def test_journal_mine_false_is_kept(tmp_path):
+    assert (await _journal_mine(tmp_path, "false", False))[1] == ["Я ответил Бобу"]
+
+
+async def test_journal_mine_true_with_her_line_is_kept(tmp_path):
+    assert (await _journal_mine(tmp_path, "true", True))[1] == ["Я ответил Бобу"]
+
+
+async def test_journal_keeps_entries_with_mid_sentence_i_when_she_wrote_nothing(tmp_path):
+    from core.life import journal
+    t = "Пэт спросила, где я был; Боб заметил, что я долго молчал"
+    eng, ch = make(tmp_path, [ChatResult('{"entries": [{"chat": %d, "text": "%s", "private": false}]}' % (OWNER, t), [], "x:y")], extra=OPEN)
+    eng.db.add_message(OWNER, "in", "привет", sender_id=OWNER)
+    eng.db.conn.execute("UPDATE messages SET ts=?", (time.time() - 600,))
+    await journal.journal_tick(octx(eng))
+    assert [e["text"] for e in journal.entries(octx(eng))] == [t]
 
 
 async def test_gallery_list_hides_flirt_and_is_short(tmp_path, monkeypatch):

@@ -32,7 +32,6 @@ ALLOW: dict[str, tuple[str, ...]] = {
     # persona files written in the persona's language: the template the code creates for a new persona
     "core/chat/gallery_inbox.py": ("# Галерея",),
     "core/chat/scene.py": ("# Близость — мой вкус",),
-    "core/life/journal.py": ("\n\nОбщая память всех чатов",),
     "core/life/nightly.py": (" — от владельца нет сообщений уже ", " — владелец не отвечал мне в личке ~",
                              "отношения: ", "факты/из-памяти.md"),
     "core/people/notes.py": ("# Друзья и знакомые", "# Группы"),

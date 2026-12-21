@@ -24,10 +24,12 @@ PROMPT = """You are {name}. You keep a short diary of your day. Below are fresh 
 separately; "you" is you). For each chat write 0–2 lines in the first person, short and human: what happened, who
 said/asked what, what you answered, what is worth remembering (news, plans, agreements, jokes, who went at whom). Empty
 small talk with no point — 0 lines. Write each line in the language of that chat.
-In every sentence say who did it: "I wrote to Liza first and asked…", "Liza wrote to me and asked…", "{owner} asked
-me…". Never without a subject ("Wrote to Liza", "Asked…") — later nobody can tell who wrote to whom. Who started the
+In every sentence say who did it: "I wrote to <name> first and asked…", "<name> wrote to me and asked…", "{owner} asked
+me…". Never without a subject ("Wrote to <name>", "Asked…") — later nobody can tell who wrote to whom. Who started the
 conversation — only as the chat's "started:" line says; if it says the conversation began earlier, do not write who
-started it. About yourself — in the same grammatical gender as your own lines ("you") in these chats. Names — as in the chat. Do not invent anything and do not read ambiguity in the worst
+started it. About yourself — in the same grammatical form as your own lines (see "your earlier lines here", form
+only — never write about their content). Only lines marked "you" are yours. What {owner} or anyone else wrote is theirs — "{owner}
+answered…", never "I answered…"; if you wrote nothing in a chat, do not write what you did there. Names — as in the chat. Do not invent anything and do not read ambiguity in the worst
 way: understand slang and abbreviations as people in that chat use them; not sure what was meant — stay close to the
 text or skip it.
 private = true if the line is about {owner}'s personal matters (their affairs, work, health, money, plans, relationships,
@@ -35,7 +37,23 @@ secrets, what they confided in you) or something a person told you in secret. Ev
 your mood, what you did) — false.
 "Name → Whom" — whom the message is addressed to (by reply, @username); "→ probably Whom" — a guess.
 {not_me}
-Return STRICTLY JSON: {{"entries": [{{"chat": <chat id>, "text": "...", "private": false}}]}}"""
+Return STRICTLY JSON: {{"entries": [{{"chat": <chat id>, "text": "...", "private": false, "mine": false}}]}}
+"mine": true if the entry describes something you did yourself (answered, wrote, joked…); false if it only reports what others said or did."""
+
+
+def own_lines(ctx, chat: int, before: float, n: int = 3) -> list[str]:
+    """Её последние исходящие в ЭТОМ же чате раньше куска: образец формы речи о себе (не новости). Из других чатов не
+    берём: личное владельца не должно перетечь в запись про группу. Длиннее 25 знаков, без медиа, каждая ≤ 160 знаков."""
+    out: list[str] = []
+    for r in ctx.db.conn.execute("SELECT text, media FROM messages WHERE chat_id=? AND direction='out' AND ts<? "
+                                 "ORDER BY ts DESC LIMIT 50", (chat, before)):
+        t = " ".join((r["text"] or "").split())
+        if r["media"] or len(t) <= 25:
+            continue
+        out.append(t[:160])
+        if len(out) >= n:
+            break
+    return out[::-1]
 
 
 def _cfg(ctx) -> dict:
@@ -57,8 +75,8 @@ def entries(ctx, hours: float = 24) -> list[dict]:
 def _write_file(ctx, new: list[dict]) -> None:
     tz = S.his_tz(ctx)
     rel = f"memory/день-{S.day(tz)}.md"
-    cur = ctx.persona.text(rel) or f"# Мой день {S.day(tz)}\n\nОбщая память всех чатов (🔒 — личное владельца, другим не рассказываю).\n\n"
-    persona_file(ctx, rel).write_text(cur + "".join(f"- {S.hm(tz, e['ts'])} {e['label']}: {e['text']}{' 🔒' if e['private'] else ''}\n" for e in new),
+    cur = ctx.persona.text(rel) or f"# Day {S.day(tz)}\n\nShared memory of all chats ([private] — the owner's personal matters, not told to others).\n\n"
+    persona_file(ctx, rel).write_text(cur + "".join(f"- {S.hm(tz, e['ts'])} {e['label']}: {e['text']}{' [private]' if e['private'] else ''}\n" for e in new),
                                      encoding="utf-8")
 
 
@@ -119,7 +137,9 @@ async def journal_tick(ctx):
             if body:
                 lines.append(f"  {S.hm(tz, r['ts'])} {who}: {body}")
         if lines:
-            parts.append(f"=== chat {chat} ({label(ctx, chat)}) ===\n{started(ctx, chat, rows, oname)}\n" + "\n".join(lines))
+            own = own_lines(ctx, chat, rows[0]["ts"])
+            here = ("\n  your earlier lines here (form only, not news): " + " / ".join(f"«{t}»" for t in own)) if own else ""
+            parts.append(f"=== chat {chat} ({label(ctx, chat)}) ===\n{started(ctx, chat, rows, oname)}{here}\n" + "\n".join(lines))
     for chat, rows in todo:
         cur[str(chat)] = rows[-1]["ts"]
     ctx.db.set("journal:cursor", cur)
@@ -135,6 +155,7 @@ async def journal_tick(ctx):
         ctx.db.event("job_error", job="journal", error=str(e)[:200])
         return
     ids = {chat for chat, _ in todo}
+    wrote = {chat for chat, rows in todo if any(r["direction"] == "out" for r in rows)}
     last = {chat: rows[-1]["ts"] for chat, rows in todo}
     new = []
     for e in data.get("entries") or []:
@@ -143,6 +164,10 @@ async def journal_tick(ctx):
         except (TypeError, ValueError):
             continue
         text = " ".join(str(e.get("text") or "").split())[:300]
+        if chat in ids and text and chat not in wrote and e.get("mine") is True:
+            # её строк в куске нет, а модель пометила запись как её действие — чужое действие, приписанное себе
+            ctx.db.event("suppressed", what="journal_self", chat=chat, text=text[:120])
+            continue
         if chat in ids and text:
             new.append({"ts": last[chat], "chat": chat, "label": label(ctx, chat), "text": text,
                         "private": bool(e.get("private")) or (chat == ctx.cfg.owner_id and bool(e.get("private", True)))})
