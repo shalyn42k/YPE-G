@@ -1,0 +1,224 @@
+"""Docs claims test (docs/architecture.md §17): what the docs say and the code can count is checked against the code.
+
+A number that this test checks stands in the text with a dagger: `12†`. A mismatch fails the test with the claim, the
+place in the document and what the code says. Measurements on the live install are not checked here: they carry a
+date and a source."""
+import ast
+import re
+from pathlib import Path
+
+from tests.test_architecture import ROOT, imports_of
+
+TOP = ("app", "core", "plugins", "tools")
+LIMIT = 500          # §17: files ≤ ~500 lines
+TOLERANCE = 0.10     # for "~N"
+DOC = "docs/architecture.md"
+SIX = {"relationship", "attitude", "learning", "yandere", "persona_switch", "photogen"}
+
+
+def section2(root: Path) -> str:
+    text = (root / DOC).read_text(encoding="utf-8")
+    m = re.search(r"^## 2\. Layers and dependencies\n(.*?)^## 3\. ", text, re.S | re.M)
+    assert m, f"{DOC}: section 2 not found"
+    return m.group(1)
+
+
+def _bullet(sec: str, start: str) -> str:
+    m = re.search(rf"^- {re.escape(start)}.*?(?=^- |^\n|\Z)", sec, re.S | re.M)
+    assert m, f"{DOC} §2: the item '{start}…' is missing"
+    return m.group(0)
+
+
+def py_files(root: Path, tops=TOP):
+    return sorted(p for t in tops for p in (root / t).rglob("*.py"))
+
+
+def rel(root: Path, p: Path) -> str:
+    return p.relative_to(root).as_posix()
+
+
+# ---- the claims; each returns a list of messages, empty when the doc is right
+
+def claim_six_by_name(root: Path) -> list[str]:
+    sec = section2(root)
+    m = re.search(r"knows six†\s+by name\s+\((.*?)\)\. ", sec, re.S)
+    if not m:
+        return [f"{DOC} §2: 'knows six† by name (…)' is missing"]
+    inside = m.group(1)
+    named = set(re.findall(r"`([a-z_]+)`", inside.split(":")[0]))
+    files = re.findall(r"`((?:app|core)/[a-z0-9_/]+\.py)`", inside)
+    msgs = []
+    if named != SIX:
+        msgs.append(f"{DOC} §2: the plugins core knows by name are {sorted(named)}, the test expects {sorted(SIX)}")
+    strings: dict[str, set[str]] = {}
+    for p in py_files(root, ("core",)):
+        for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+            if isinstance(n, ast.Constant) and n.value in named:
+                strings.setdefault(rel(root, p), set()).add(n.value)
+    for name in sorted(named):
+        if not any(name in s for s in strings.values()):
+            msgs.append(f"{DOC} §2: core does not know '{name}' by name any more — remove it from the list")
+    for f in files:
+        if f not in strings:
+            msgs.append(f"{DOC} §2: {f} has none of the names {sorted(named)} as a string — remove it from the list")
+    return msgs
+
+
+def claim_chat_life(root: Path) -> list[str]:
+    sec = section2(root)
+    m = re.search(r"\(\s*(\d+)† imports each way\)", sec)
+    if not m:
+        return [f"{DOC} §2: '(N† imports each way)' is missing"]
+    n = {"chat->life": 0, "life->chat": 0}
+    for p in py_files(root, ("core",)):
+        r = rel(root, p)
+        for _, mod in imports_of(r, ast.parse(p.read_text(encoding="utf-8"))):
+            if r.startswith("core/chat/") and (mod == "core.life" or mod.startswith("core.life.")):
+                n["chat->life"] += 1
+            if r.startswith("core/life/") and (mod == "core.chat" or mod.startswith("core.chat.")):
+                n["life->chat"] += 1
+    return [f"{DOC} §2 says {m.group(1)} imports {k} each way, the code has {v}"
+            for k, v in n.items() if v != int(m.group(1))]
+
+
+def claim_sizes(root: Path) -> list[str]:
+    item = _bullet(section2(root), "Files over the size limit")
+    listed = {}
+    for f, num in re.findall(r"`([a-z0-9_/]+\.py)` \((~?\d+)†?(?: lines)?\)", item):
+        listed[f] = num
+    msgs = []
+    over = {}
+    for p in py_files(root):
+        n = len(p.read_text(encoding="utf-8").splitlines())
+        if n > LIMIT:
+            over[rel(root, p)] = n
+    for f, num in listed.items():
+        path = root / f
+        if not path.exists():
+            msgs.append(f"{DOC} §2: {f} is in the size list, but the file is gone")
+            continue
+        real = len(path.read_text(encoding="utf-8").splitlines())
+        want = int(num.lstrip("~"))
+        if real <= LIMIT:
+            msgs.append(f"{DOC} §2: {f} has {real} lines, under the limit of {LIMIT} — remove it from the size list")
+        elif num.startswith("~") and abs(real - want) > want * TOLERANCE:
+            msgs.append(f"{DOC} §2: {f} is written as ~{want} lines, the code has {real} (more than 10% apart)")
+        elif not num.startswith("~") and real != want:
+            msgs.append(f"{DOC} §2: {f} is written as {want} lines, the code has {real}")
+    for f, n in over.items():
+        if f not in listed:
+            msgs.append(f"{DOC} §2: {f} has {n} lines, over the limit of {LIMIT}, and is not in the size list")
+    return msgs
+
+
+MUTABLE = (ast.Dict, ast.List, ast.Set, ast.ListComp, ast.DictComp, ast.SetComp)
+MAKERS = {"dict", "list", "set", "defaultdict", "OrderedDict", "deque", "Counter", "bytearray"}
+
+
+def stateful_modules(root: Path) -> set[str]:
+    """Modules that rebind a name with `global`, or hold a mutable container under a lowercase name at module level."""
+    out = set()
+    for p in py_files(root, ("app", "core", "plugins")):
+        tree = ast.parse(p.read_text(encoding="utf-8"))
+        if any(isinstance(n, ast.Global) for n in ast.walk(tree)):
+            out.add(rel(root, p))
+        for n in tree.body:
+            if isinstance(n, ast.Assign):
+                names, val = n.targets, n.value
+            elif isinstance(n, ast.AnnAssign) and n.value is not None:
+                names, val = [n.target], n.value
+            else:
+                continue
+            ids = [t.id for t in names if isinstance(t, ast.Name)]
+            call = isinstance(val, ast.Call) and getattr(val.func, "id", getattr(val.func, "attr", "")) in MAKERS
+            if ids and (isinstance(val, MUTABLE) or call) and not all(i.isupper() or i == "__all__" for i in ids):
+                out.add(rel(root, p))
+    return out
+
+
+def claim_mutable_state(root: Path) -> list[str]:
+    item = _bullet(section2(root), "Module-level mutable state")
+    listed = set(re.findall(r"`([a-z0-9_/]+\.py)`", item))
+    real = stateful_modules(root)
+    msgs = [f"{DOC} §2: {f} has mutable module-level state and is not in the list" for f in sorted(real - listed)]
+    msgs += [f"{DOC} §2: {f} is in the mutable-state list, the code has none there" for f in sorted(listed - real)]
+    return msgs
+
+
+def claim_version_marks(root: Path) -> list[str]:
+    ver = re.search(r'VERSION = "([\d.]+)"', (root / "app" / "__init__.py").read_text(encoding="utf-8")).group(1)
+
+    def key(v):
+        return tuple(int(x) for x in v.split("."))
+
+    msgs = []
+    docs = sorted((root / "docs").glob("*.md"))
+    if not docs:
+        return ["docs/ has no .md files"]
+    for d in docs:
+        head = "\n".join(d.read_text(encoding="utf-8").splitlines()[:12])
+        m = re.search(r"\*(?:Checked against version|Сверено с версией) ([\d.]+)\.\*", head)
+        if not m:
+            msgs.append(f"docs/{d.name}: no mark '*Checked against version X.*' (§17)")
+        elif key(m.group(1)) < key(ver):
+            msgs.append(f"docs/{d.name}: checked against {m.group(1)}, the project is {ver} (§17)")
+    return msgs
+
+
+def test_core_knows_six_plugins_by_name():
+    assert claim_six_by_name(ROOT) == []
+
+
+def test_chat_and_life_import_each_other_as_written():
+    assert claim_chat_life(ROOT) == []
+
+
+def test_size_list_matches_the_files():
+    assert claim_sizes(ROOT) == []
+
+
+def test_mutable_state_list_matches_the_modules():
+    assert claim_mutable_state(ROOT) == []
+
+
+def test_every_doc_has_a_current_version_mark():
+    assert claim_version_marks(ROOT) == []
+
+
+def test_daggers_stand_where_the_test_checks():
+    sec = section2(ROOT)
+    for needle in ("knows six†", "imports each way)", "Layer exceptions: "):
+        assert needle in sec, needle
+    assert "checked by `tests/test_docs.py`" in sec
+
+
+def _tree_with_doc(tmp_path: Path, edit) -> Path:
+    (tmp_path / "docs").mkdir()
+    for top in TOP:
+        for p in (ROOT / top).rglob("*.py"):
+            dst = tmp_path / p.relative_to(ROOT)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_text(p.read_text(encoding="utf-8"), encoding="utf-8")
+    text = (ROOT / DOC).read_text(encoding="utf-8")
+    new = edit(text)
+    assert new != text, "the plant did not change the document"
+    (tmp_path / DOC).write_text(new, encoding="utf-8")
+    return tmp_path
+
+
+def test_planted_number_mismatch_is_caught(tmp_path):
+    tree = _tree_with_doc(tmp_path, lambda t: re.sub(r"\(\s*12† imports each way\)", "(981† imports each way)", t))
+    msgs = claim_chat_life(tree)
+    assert len(msgs) == 2 and "981" in msgs[0] and "§2" in msgs[0], msgs
+
+
+def test_planted_size_mismatch_is_caught(tmp_path):
+    tree = _tree_with_doc(tmp_path, lambda t: re.sub(r"`app/engine.py` \(\d+†", "`app/engine.py` (981†", t))
+    msgs = claim_sizes(tree)
+    assert len(msgs) == 1 and "app/engine.py" in msgs[0] and "981" in msgs[0], msgs
+
+
+def test_planted_old_version_mark_is_caught(tmp_path):
+    tree = _tree_with_doc(tmp_path, lambda t: re.sub(r"(Checked against version )[\d.]+\.\*", r"\g<1>0.0.1.*", t, 1))
+    msgs = claim_version_marks(tree)
+    assert len(msgs) == 1 and "architecture.md" in msgs[0] and "0.0.1" in msgs[0], msgs
