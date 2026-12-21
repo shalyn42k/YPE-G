@@ -157,7 +157,7 @@ step, not rewriting the engine.
 
 **Hooks** (canonical list with signatures: the comment above `HOOK_POINTS` in `app/skills.py`): `incoming`, `joined`,
 `control`, `gate`, `flags`, `signals`, `outgoing`, `turn_done`, `status`, `menu`, `menu_persona`, `panel`,
-`reach_weight`; `notes` and `system` are v1 and go away with it.
+`reach_weight`, `initiate_block` (a plugin may veto a first message: return a reason); `notes` and `system` are v1 and go away with it.
 
 **Initiative** ("she starts on her own") is one mechanism: **sources of occasions → one decision**. Modules and plugins
 only supply occasions ("he has been silent 3 h", "morning", "recalled something old", "funny moment in the group to

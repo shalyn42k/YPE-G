@@ -77,6 +77,8 @@ async def nudge(ctx):
     due = steps[n0] if n0 < len(steps) else steps[-1] + 60 * (n0 - len(steps) + 1)
     if age < due:
         return save()
+    if not S.can_initiate(ctx, owner, "nudge")[0]:
+        return save()
     n = n0 + 1
     head = [f"You asked the owner a question and they have been silent for {max(1, round(age))} min.",
             f"Your question: «{' '.join(st['q'].split())}»"]
@@ -110,6 +112,8 @@ async def nudge(ctx):
     save()
     sent = await ctx.say("\n".join(prompt), label="👊 пинок")
     silent = not sent
+    if sent:
+        S.record_initiate(ctx, owner, "nudge")
     thoughts.decision(ctx, "nudge", "skip" if silent else "write", f"без пинка ({tier})" if silent else f"пинок ({tier}, №{n})")
     st = ctx.db.get("nudge", {}) or st
     if tier == "undecided":
@@ -143,6 +147,8 @@ async def lull(ctx, rows, last, last_his):
     wi = next((i for i, (a, b, _) in enumerate(WINDOWS) if a <= quiet < b), -1)
     if wi < 0 or L["tries"] > wi:
         return
+    if not S.can_initiate(ctx, ctx.cfg.owner_id, "lull")[0]:
+        return
     L["tries"] = wi + 1
     ctx.db.set("lull", L)
     p = WINDOWS[wi][2]
@@ -151,15 +157,15 @@ async def lull(ctx, rows, last, last_his):
     if roll >= p:
         return thoughts.decision(ctx, "lull", "skip", f"кубик не выпал (окно {wi + 1}: шанс {round(p * 100)}%)")
     thoughts.decision(ctx, "lull", "write", "продолжение")
-    await ctx.say("\n".join([
+    said = await ctx.say("\n".join([
         f"You were chatting, your last message was {round(quiet)} min ago, the owner has not answered yet. The talk went quiet.",
         "If you feel like it — continue **the current topic** or steer it a little aside, the way a living person adds "
         "something afterwards (brand-new topics — not now). Pick one thing that fits the moment (not always the same):",
         "  · add a thought to what you talked about; recall their message higher up and answer it (reply [[reply_to:<id>]]);",
         "  · if they did not answer some question of yours above — return to it (quote_myself: a reply to your own message "
         "or a forward, \"so?\");",
-        "  · tell what is going on with you now or during the day (within the facts about yourself; add anything invented as "
-        "a line to memory/life-log.md and do not contradict what is already written);",
+        "  · tell what is going on with you now or during the day (within the facts about yourself and your day plan, do not "
+        "contradict what you already said);",
         "  · send a photo of yourself from the gallery (media_send kind \"me\") — \"this is me now\", \"what do you think?\" — "
         "or something they sent (kind \"other\");",
         "  · a sticker (sticker_send) with a couple of words;",
@@ -169,6 +175,8 @@ async def lull(ctx, rows, last, last_his):
         "If by context the conversation ended naturally (said goodbye, they left, you argued and you are hurt, they are "
         "busy) — reply exactly NO_REPLY.",
     ]), label="💬 продолжает разговор")
+    if said:
+        S.record_initiate(ctx, ctx.cfg.owner_id, "lull")
 
 
 SCENE_WAIT_MIN = 4          # владелец молчит посреди сцены — через столько минут персона зовёт его (один раз)
@@ -196,13 +204,17 @@ async def left_mid_scene(ctx, last, last_his) -> bool:
     quiet = (now - last["ts"]) / 60
     if quiet < SCENE_WAIT_MIN:
         return True
+    if not S.can_initiate(ctx, ctx.cfg.owner_id, "scene")[0]:
+        return True                                  # сейчас нельзя — позовёт позже, ветка остаётся своей
     L["called"] = now
     ctx.db.set("scene:left", L)
     thoughts.decision(ctx, "lull", "write", "тишина посреди сцены — зов")
-    await ctx.say(
+    said = await ctx.say(
         f"You were in the middle of a hot scene and the owner vanished halfway — silent for {round(quiet)} min after "
         "your last message. This is not \"the conversation ended\": a living person writes here. Once, your own way, "
         "1–2 short messages: call them, tease, be hurt — as you are — or send a photo from «флирт» to bring them back. "
         "No questioning and no whining. If they said outright they are leaving (family, a delivery, later) — let them "
         "go briefly, your own way.", label="💬 бросил посреди сцены")
+    if said:
+        S.record_initiate(ctx, ctx.cfg.owner_id, "scene")
     return True

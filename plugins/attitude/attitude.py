@@ -47,16 +47,23 @@ not an event. If the persona already joked back (its next line is a joke or a ja
 In a company where everyone teases everyone, teasing the persona as a bot / character without a direct insult — насмешка
 no higher than 1.
 There may be other bots / AI personas in the chat (people have their own): third-person words and "bot" there are often
-about them — a person talking about their own bot. An event only if it is clearly about {name}: a reply to its message
-("→ you"), its name, or directly to it. Unclear who it is about — not an event.
+about them — a person talking about their own bot. Lines marked "(a bot)" are other bots: context only, never an event.
+Every event has "target": "you" — the words are clearly about {name} (a reply to its message "→ you", its name, or directly
+to it); "other" — about another bot, persona or person; "none" — about nobody in particular or unclear. Only "you" counts.
 hurt — how much it would hurt a living person: 0 — no, 1 — a little, 2 — hurtful, 3 — very (0 for compliment and apology).
-Return strictly JSON: {{"events": [{{"id": N, "kind": "насмешка|наезд|комплимент|извинение", "hurt": 0-3,
+Return strictly JSON: {{"events": [{{"id": N, "kind": "насмешка|наезд|комплимент|извинение", "target": "you|other|none", "hurt": 0-3,
 "what": "briefly, in your own words, no quotes: what they did"}}]}} — an empty list if nothing."""
 
 
+DEFAULT_HURT = {"hurtSay": 1.0, "hurtCap": 3.0}
+
+
 def cfg(ctx) -> dict:
-    c = {"complainAt": 2, "cooldownMin": 30, "decayDays": 2, "checkMin": 2, "confrontGapH": 12}
+    c = {"complainAt": 2, "cooldownMin": 30, "decayDays": 2, "checkMin": 2, "confrontGapH": 12, "hurtSay": 1, "hurtCap": 3}
     c.update(plugin_cfg(ctx, KEY) or {})
+    for k, lo, hi in (("hurtSay", 0.0, 3.0), ("hurtCap", 0.0, 3.0)):      # неверный тип или вне шкалы — умолчание
+        v = c[k]
+        c[k] = float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi else DEFAULT_HURT[k]
     return c
 
 
@@ -88,7 +95,7 @@ def about_her(ctx, msg) -> bool:
 @hook("incoming", order=70)
 def queue(ctx, msg):
     """Речь о персоне — проверить этот чат через checkMin минут (несколько сообщений — одной проверкой)."""
-    if msg.sender_id == ctx.cfg.owner_id or msg.is_channel or not about_her(ctx, msg):
+    if msg.sender_id == ctx.cfg.owner_id or msg.sender_id in S.bot_ids(ctx) or msg.is_channel or not about_her(ctx, msg):
         return None
     st = _st(ctx)
     q = st.setdefault("queue", {})
@@ -107,6 +114,8 @@ def _lines(ctx, chat: int, since: float) -> tuple[str, set[int]]:
         text = " ".join((r["text"] or "").split())[:300]
         if r["direction"] == "out":
             out.append(f"you: {text}")
+        elif r["sender_id"] in S.bot_ids(ctx):
+            out.append(f"{ctx.cfg.who(r['sender_id'])} (a bot){_to(ctx, chat, r)}: {text}")           # контекст, не оценка
         elif r["sender_id"] and r["sender_id"] != ctx.cfg.owner_id:
             ids.add(r["sender_id"])
             out.append(f"[id {r['sender_id']}] {ctx.cfg.who(r['sender_id'])}{_to(ctx, chat, r)}: {text}")
@@ -143,7 +152,9 @@ def parse(raw: str, allowed: set[int]) -> list[dict]:
             uid, kind, hurt = int(e.get("id")), str(e.get("kind", "")).strip(), max(0, min(3, int(e.get("hurt") or 0)))
         except (TypeError, ValueError):
             continue
-        if uid in allowed and kind in KINDS:
+        if str(e.get("target") or "none").strip().lower() != "you":      # слова про другого бота/человека — не про неё
+            continue
+        if uid in allowed and kind in KINDS and not (kind in BAD and hurt == 0):    # «насмешка» без боли — не событие
             out.append({"id": uid, "kind": kind, "hurt": hurt if kind in BAD else 0, "what": str(e.get("what", ""))[:160]})
     return out
 
@@ -161,7 +172,10 @@ def record(ctx, chat: int, events: list[dict]) -> None:
     st = _st(ctx)
     people = st.setdefault("people", {})
     c = cfg(ctx)
+    bots = S.bot_ids(ctx)
     for e in events:
+        if e["id"] in bots:
+            continue
         p = people.setdefault(str(e["id"]), {"events": []})
         p["name"] = ctx.cfg.who(e["id"])
         p["events"] = (p["events"] + [{"ts": time.time(), "chat": chat, "kind": e["kind"], "hurt": e["hurt"],
@@ -171,7 +185,7 @@ def record(ctx, chat: int, events: list[dict]) -> None:
             people_note(ctx, e["id"], f"{e['kind']} {where}: {e['what']}")
         if e["kind"] in BAD and e["hurt"] >= c["complainAt"]:
             item = {"id": e["id"], "chat": chat, "kind": e["kind"], "hurt": e["hurt"], "what": e["what"],
-                    "due": time.time() + random.uniform(60, 180)}
+                    "ts": time.time(), "due": time.time() + random.uniform(60, 180)}
             st.setdefault("act" if chat < 0 else "complain", []).append(item)   # в личке персона и так отвечает сама
         thoughts.post(ctx, f"{'💢' if e['kind'] in BAD else '💚'} {p['name']} {where}: {e['kind']}"
                            f"{' (задело ' + str(e['hurt']) + '/3)' if e['hurt'] else ''} — {e['what']}")
@@ -180,16 +194,20 @@ def record(ctx, chat: int, events: list[dict]) -> None:
 
 # --- сколько сейчас ---------------------------------------------------------------------------------------
 def hurt_now(ctx, uid: int, now: float | None = None) -> float:
-    """Обида сейчас: каждое событие остывает вдвое за decayDays дней; извинение после него снимает 1."""
+    """Обида сейчас: каждое событие остывает вдвое за decayDays дней, сумма не выше hurtCap (шкала 0–3); извинение
+    после событий вдвое снижает накопленное до него — один раз: повторное без нового события ничего не меняет."""
     now = now or time.time()
     half = float(cfg(ctx)["decayDays"]) * 86400
-    total = 0.0
+    cap = float(cfg(ctx)["hurtCap"])
+    total, apologised = 0.0, False
     for e in (_st(ctx).get("people", {}).get(str(uid)) or {}).get("events", []):
         w = 0.5 ** ((now - e["ts"]) / half)
         if e["kind"] in BAD:
-            total += e["hurt"] * w
-        elif e["kind"] == "извинение":
-            total = max(0.0, total - 1.0)
+            total = min(cap, total + e["hurt"] * w)
+            apologised = False
+        elif e["kind"] == "извинение" and not apologised:
+            total *= 0.5
+            apologised = True
     return round(total, 1)
 
 
@@ -203,10 +221,10 @@ def _ago(ctx, ts: float) -> str:
     return f"{int(d // 86400)} days ago"
 
 
-def facts_about(ctx, uid: int) -> str | None:
+def facts_about(ctx, uid: int, limit: int = 5) -> str | None:
     """Что было с этим человеком за неделю — строкой фактов (или None)."""
     p = _st(ctx).get("people", {}).get(str(uid))
-    evs = [e for e in (p or {}).get("events", []) if time.time() - e["ts"] < 7 * 86400][-5:]
+    evs = [e for e in (p or {}).get("events", []) if time.time() - e["ts"] < 7 * 86400][-limit:]
     if not evs:
         return None
     h = hurt_now(ctx, uid)
@@ -215,6 +233,29 @@ def facts_about(ctx, uid: int) -> str | None:
     lines = [f"- {_ago(ctx, e['ts'])}, {'in the group «' + ctx.cfg.who(e['chat']) + '»' if e['chat'] < 0 else 'in private'}: "
              f"{e['kind']} — {e['what']}" for e in evs]
     return f"{p.get('name') or ctx.cfg.who(uid)}: now {feel}.\n" + "\n".join(lines)
+
+
+def _names(ctx, uid: int) -> set[str]:
+    """Имя и псевдонимы человека (people.*.name / aliases, имя из записей): любое слово имени или псевдонима, ≥ 3
+    знаков, строчными («Big Bob» — «big», «bob»; пометка «(@ник)» после имени не берётся). Сверяется целым словом."""
+    out = {str(((_st(ctx).get("people") or {}).get(str(uid)) or {}).get("name") or ""), ctx.cfg.who(uid)}
+    for grp in ("trusted", "guests"):
+        info = (ctx.cfg.get(f"people.{grp}") or {}).get(str(uid)) or {}
+        out |= {str(info.get("name") or ""), *[str(x) for x in info.get("aliases") or []]}
+    return {w.lower() for x in out for w in re.findall(r"\w+", re.split(r"\s[(@·]|^[(@·]", x)[0]) if len(w) >= 3}
+
+
+def _mentions(ctx, uid: int, text: str) -> bool:
+    return any(re.search(r"(?<!\w)" + re.escape(n) + r"(?!\w)", text.lower()) for n in _names(ctx, uid))
+
+
+def _mentioned(ctx, text: str) -> list[int]:
+    """Известные люди с обидами/добром в базе, названные в тексте (имена — как в записной книжке)."""
+    return [int(u) for u in (_st(ctx).get("people") or {}) if int(u) != ctx.cfg.owner_id and _mentions(ctx, int(u), text)]
+
+
+def _owner_talk(ctx) -> str:
+    return " ".join(m.text or "" for m in ctx.batch) if ctx.is_owner and not ctx.is_group else ""
 
 
 def _people_here(ctx) -> list[int]:
@@ -226,8 +267,11 @@ def _people_here(ctx) -> list[int]:
 @hook("notes", order=4)
 def attitude_note(ctx, topic):
     """С этим человеком у персоны что-то было — она помнит (как реагировать — её реакции.md)."""
-    out = [f for u in _people_here(ctx) if (f := facts_about(ctx, u))]
-    owner = owner_pending(ctx) if ctx.is_owner and not ctx.is_group else []
+    here = _people_here(ctx)
+    out = [f for u in here if (f := facts_about(ctx, u))]
+    out += [f for u in _mentioned(ctx, _owner_talk(ctx).lower() or topic or "") if u not in here and (f := facts_about(ctx, u, 3))] \
+        if ctx.is_owner and not ctx.is_group else []        # владелец назвал того, с кем что-то было: последние ≤ 3
+    owner = owner_pending(ctx, ctx.report) if ctx.is_owner and not ctx.is_group else []
     if owner:
         out.append("You were hurt and have not told the owner yet (you may complain when it fits and ask them to stand "
                    "up for you; where it says \"handled it yourself\" — you already talked to that person yourself):\n"
@@ -239,29 +283,109 @@ def attitude_note(ctx, topic):
 
 @signal(order=4)
 def attitude_signal(ctx):
-    out = [("towards them: " + f.split("\n", 1)[0]) for u in _people_here(ctx) if (f := facts_about(ctx, u))]
-    pend = owner_pending(ctx) if ctx.is_owner and not ctx.is_group else []
+    here = _people_here(ctx)
+    out = [("towards them: " + f.split("\n", 1)[0]) for u in here if (f := facts_about(ctx, u))]
+    say = ctx.report.setdefault("say_facts", [])                # то, что уходит и в «сказать» (v2): без цитат, только вид и время
+    for u in here:
+        if hurt_now(ctx, u) >= float(cfg(ctx)["hurtSay"]) and (e := _last_bad(ctx, u, None if not ctx.is_group else ctx.chat_id)) \
+                and len(say) < 2:
+            say.append(f"{ctx.cfg.who(u)}: you are hurt by them — {KIND_EN[e['kind']]}, {_ago(ctx, e['ts'])}")
+    if ctx.is_owner and not ctx.is_group:                       # владелец назвал обидчика — коротко его последние события
+        for u in _mentioned(ctx, _owner_talk(ctx).lower()):
+            if u not in here and (f := facts_about(ctx, u, 3)):
+                out.append("they mention " + f.replace("\n", " "))
+                evs = (_st(ctx).get("people", {}).get(str(u)) or {}).get("events", [])[-3:]
+                say.append(f"{ctx.cfg.who(u)} (the owner mentions them), latest first: "
+                           + "; ".join(f"{KIND_EN[e['kind']]}, {_ago(ctx, e['ts'])}" for e in reversed(evs)))
+    pend = owner_pending(ctx, ctx.report) if ctx.is_owner and not ctx.is_group else []
     if pend:
         out.append("you were hurt: " + "; ".join(pend))
     return out or None
 
 
-def owner_pending(ctx) -> list[str]:
-    """Жалобы, которые персона ещё не рассказала владельцу (отдаются один раз)."""
+KIND_EN = {"насмешка": "mockery", "наезд": "attack", "комплимент": "compliment", "извинение": "apology"}
+
+
+def _last_bad(ctx, uid: int, chat: int | None = None) -> dict | None:
+    """Последняя обида; chat — только события из этого чата (обида из лички в группу не уходит)."""
+    evs = [e for e in (_st(ctx).get("people", {}).get(str(uid)) or {}).get("events", [])
+           if e["kind"] in BAD and (chat is None or e["chat"] == chat)]
+    return evs[-1] if evs else None
+
+
+def _settled(ctx, c: dict) -> bool:
+    """Жалоба снята: этот человек после события извинился, или владелец после него сам писал в личке о нём."""
+    t0 = c.get("ts") or c["due"] - 180
+    evs = (_st(ctx).get("people", {}).get(str(c["id"])) or {}).get("events", [])
+    if any(e["kind"] == "извинение" and e["ts"] > t0 for e in evs):
+        return True
+    rows = ctx.db.conn.execute("SELECT text FROM messages WHERE chat_id=? AND direction='in' AND ts>?",
+                               (ctx.cfg.owner_id, t0)).fetchall()
+    return any(_mentions(ctx, c["id"], r["text"] or "") for r in rows)
+
+
+def _history(ctx, c: dict) -> str:
+    """До 3 прежних событий этого человека (до жалобы) — чтобы владелец видел не один эпизод."""
+    t0 = c.get("ts") or c["due"] - 180
+    evs = [e for e in (_st(ctx).get("people", {}).get(str(c["id"])) or {}).get("events", []) if e["ts"] < t0 - 1][-3:]
+    if not evs:
+        return ""
+    return " (earlier with them: " + "; ".join(f"{_ago(ctx, e['ts'])}, {e['kind']} — {e['what']}" for e in evs) + ")"
+
+
+def owner_pending(ctx, report: dict | None = None) -> list[str]:
+    """Жалобы, которые персона ещё не рассказала владельцу. Пометка «рассказана» не ставится здесь: report["complain_told"]
+    получает их ключи, а ставит пометку turn_done (ход что-то отправил) или complain (ctx.say вернул текст)."""
     st = _st(ctx)
-    pend = [c for c in st.get("complain", []) if c.get("told") is None and time.time() >= c["due"]]
+    now = time.time()
+    st["complain"] = [c for c in st.get("complain", []) if now - c["due"] < 3 * 86400]   # старше 3 дней — ДО рассказа
+    waiting = [c for c in st["complain"] if c.get("told") is None and now >= c["due"]]
+    for c in waiting:
+        if _settled(ctx, c):
+            c["told"] = now                                  # извинился / владелец уже говорил об этом — не пересказываем
+    pend = [c for c in waiting if not c.get("told")]
+    _save(ctx, st)
     if not pend:
         return []
-    for c in pend:
-        c["told"] = time.time()
-    _save(ctx, st)
+    if report is not None:
+        report["complain_told"] = sorted({_key(c) for c in pend} | set(report.get("complain_told") or []))
     out = []
     for c in pend:
         mine = started_dm(ctx, c["id"]) if c["chat"] > 0 else []
         out.append(f"{ctx.cfg.who(c['id'])} — {c['kind']} "
                    f"{'in the group «' + ctx.cfg.who(c['chat']) + '»' if c['chat'] < 0 else 'in private'}: {c['what']}"
-                   + (f" (you started the private chat: «{' / '.join(mine)}»)" if mine else ""))
+                   + (f" (you started the private chat: «{' / '.join(mine)}»)" if mine else "") + _history(ctx, c))
     return out
+
+
+def _key(c: dict) -> str:
+    return f"{c['id']}:{c.get('ts') or c['due']}"
+
+
+def mark_told(ctx, keys) -> None:
+    st = _st(ctx)
+    now = time.time()
+    for c in st.get("complain", []):
+        if _key(c) in set(keys) and c.get("told") is None:
+            c["told"] = now
+    _save(ctx, st)
+
+
+@hook("turn_done", order=41)
+def complaint_told(ctx, report):
+    """Жалоба в разговоре с владельцем «рассказана», только если ход что-то отправил (NO_REPLY — расскажет позже)."""
+    keys = ctx.report.get("complain_told")
+    if keys and report.get("sent"):
+        mark_told(ctx, keys)
+
+
+@hook("initiate_block")
+def hurt_block(ctx, chat: int, reason: str = ""):
+    """Первой не пишет тому, на кого обижена (личный чат с ним; чат владельца и группы — нет). Жалоба и разборка
+    с обидчиком идут мимо (reason complain / attitude / act)."""
+    if reason in ("complain", "attitude", "act") or chat <= 0 or chat == ctx.cfg.owner_id:
+        return None
+    return "hurt by them" if hurt_now(ctx, chat) >= float(cfg(ctx)["hurtSay"]) else None
 
 
 @hook("reach_weight")
@@ -393,6 +517,9 @@ async def act(ctx) -> None:
         if do in ("dm", "group_dm") and (now - last < cfg(ctx)["confrontGapH"] * 3600
                                          or not await _can_dm(ctx, it["id"], it["chat"])):
             do = "owner"
+        where = it["id"] if do == "dm" else it["chat"]
+        if do in ("dm", "group_dm") and not S.can_initiate(ctx, where, "attitude")[0]:
+            do = "owner"                             # сейчас писать туда нельзя — пожалуется владельцу (у жалобы своя проверка)
         thoughts.decision(ctx, "attitude", do, f"{ctx.cfg.who(it['id'])}: {it['what']}"[:120])
         st = _st(ctx)
         tell = {**it, "due": now}
@@ -403,7 +530,8 @@ async def act(ctx) -> None:
             st.setdefault("complain", []).append({**tell, "quiet": True, "what": it["what"] + " (handled it yourself)"})
         _save(ctx, st)
         if do == "dm":
-            await ctx.say(_dm_prompt(ctx, it, []), chat_id=it["id"], label=f"💢 в личку: {ctx.cfg.who(it['id'])}")
+            if await ctx.say(_dm_prompt(ctx, it, []), chat_id=it["id"], label=f"💢 в личку: {ctx.cfg.who(it['id'])}"):
+                S.record_initiate(ctx, it["id"], "attitude")
         elif do == "group_dm":
             said = await ctx.say("\n".join([
                 f"{ctx.cfg.who(it['id'])} hurt you here: {it['kind']} — {it['what']}.",
@@ -411,6 +539,7 @@ async def act(ctx) -> None:
                 "(a jab is fine), so it is clear it is meant for them. Changed your mind — answer exactly NO_REPLY.",
             ]), chat_id=it["chat"], label=f"💢 зовёт в личку: {ctx.cfg.who(it['id'])}")
             if said:
+                S.record_initiate(ctx, it["chat"], "attitude")
                 st = _st(ctx)
                 st.setdefault("dm_after", []).append({**it, "said": said, "due": time.time() + random.uniform(45, 120)})
                 _save(ctx, st)
@@ -426,8 +555,11 @@ async def follow_dm(ctx) -> None:
     st["dm_after"] = [a for a in st.get("dm_after", []) if now < a["due"]]
     _save(ctx, st)
     for it in due:
-        await ctx.say(_dm_prompt(ctx, it, it.get("said") or []), chat_id=it["id"],
-                      label=f"💢 продолжает в личке: {ctx.cfg.who(it['id'])}")
+        if not S.can_initiate(ctx, it["id"], "attitude")[0]:
+            continue
+        if await ctx.say(_dm_prompt(ctx, it, it.get("said") or []), chat_id=it["id"],
+                         label=f"💢 продолжает в личке: {ctx.cfg.who(it['id'])}"):
+            S.record_initiate(ctx, it["id"], "attitude")
 
 
 async def complain(ctx) -> None:
@@ -439,21 +571,52 @@ async def complain(ctx) -> None:
     his = [r for r in S.owner_view(ctx, 20) if r["direction"] == "in"]
     if his and now - his[-1]["ts"] < 10 * 60:
         return                                       # вы и так болтаете — расскажет в разговоре (attitude_note)
-    lines = owner_pending(ctx)
+    rep_: dict = {}
+    lines = owner_pending(ctx, rep_)
+    if not lines:
+        return                                       # жалобы сняты (извинился, владелец уже в курсе) или протухли
+    if not S.can_initiate(ctx, ctx.cfg.owner_id, "complain")[0]:
+        return
     st = _st(ctx)
     st["last_complain"] = now
-    st["complain"] = [c for c in st.get("complain", []) if now - c["due"] < 3 * 86400]
     _save(ctx, st)
     thoughts.decision(ctx, "attitude", "write", "может пожаловаться: " + "; ".join(lines)[:100])
-    await ctx.say("\n".join([
-        "You were hurt (this really happened — a retelling, without other people's words):",
-        *[f"- {x}" for x in lines],
-        "If it really hurt — write to the owner yourself: complain in your own words, briefly, and ask them to protect "
-        "you — stand up for you, write to that person. Do not invent what did not happen and do not quote. If you started "
-        "it (wrote first, made a claim) — say so, not \"for nothing\". The owner knows these people — do not ask "
-        "whether they remember them.",
-        "Did not hurt or no longer matters — answer exactly NO_REPLY.",
-    ]), label="💢 пожаловаться")
+    t0 = time.time()
+    keys = rep_.get("complain_told") or []
+    try:
+        said = await ctx.say("\n".join([
+            "You were hurt (this really happened — a retelling, without other people's words):",
+            *[f"- {x}" for x in lines],
+            "If it really hurt — write to the owner yourself: complain in your own words, briefly, and ask them to protect "
+            "you — stand up for you, write to that person. Do not invent what did not happen and do not quote. If you started "
+            "it (wrote first, made a claim) — say so, not \"for nothing\". The owner knows these people — do not ask "
+            "whether they remember them.",
+            "Did not hurt or no longer matters — answer exactly NO_REPLY.",
+        ]), label="💢 пожаловаться")
+        failed = False
+    except Exception:
+        said, failed = [], True                                  # ошибка хода — как срез фильтром
+    if said:
+        mark_told(ctx, keys)                                     # рассказана, только если сообщение ушло
+        S.record_initiate(ctx, ctx.cfg.owner_id, "complain")
+    elif failed or ctx.db.events("suppressed", since=t0, limit=1):
+        _attempt(ctx, keys)                                      # срезано фильтром / ошибка: не закрываем, но считаем
+    else:
+        mark_told(ctx, keys)                                     # осознанный NO_REPLY («уже не задело») — жалоба закрыта
+
+
+MAX_TRIES = 3
+
+
+def _attempt(ctx, keys) -> None:
+    """Попытка пожаловаться не дошла; после MAX_TRIES жалоба закрывается, чтобы не пробовать вечно."""
+    st = _st(ctx)
+    for c in st.get("complain", []):
+        if _key(c) in set(keys) and c.get("told") is None:
+            c["tries"] = c.get("tries", 0) + 1
+            if c["tries"] >= MAX_TRIES:
+                c["told"] = time.time()
+    _save(ctx, st)
 
 
 @hook("status", order=50)

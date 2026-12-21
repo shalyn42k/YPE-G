@@ -35,7 +35,7 @@ def cfg(ctx) -> dict:
 def ignoring(ctx, uid: int) -> dict | None:
     """uid не отвечает персоне в личке (её сообщение без ответа ≥ minH), а в группе после этого писал → эпизод, иначе None."""
     c = cfg(ctx)
-    if not c["enabled"] or not uid or uid <= 0:
+    if not c["enabled"] or not uid or uid <= 0 or uid in S.bot_ids(ctx):
         return None
     rows = ctx.db.recent_messages(uid, 60)
     if not rows or rows[-1]["direction"] != "out":
@@ -81,7 +81,7 @@ def _log_owner(ctx, ig: dict) -> None:
         return
     _mark(ctx, ig["uid"], st, "logged")
     log = ctx.db.get("grudge:log", []) or []
-    log.append({"ts": time.time(), "group": ctx.cfg.who(ig["group"]), "hours": round(ig["hours"], 1)})
+    log.append({"ts": time.time(), "ep": ig["ep"], "group": ctx.cfg.who(ig["group"]), "hours": round(ig["hours"], 1)})
     ctx.db.set("grudge:log", log[-20:])
     thoughts.decision(ctx, "grudge", "write", f"обида: не отвечает {ig['hours']:.0f} ч, а в «{ctx.cfg.who(ig['group'])}» пишет")
     from core.life import mood
@@ -111,7 +111,8 @@ async def grudge_in_group(ctx, batch):
         st = _state(ctx, uid, ig["ep"])
         if _cool(ctx, st, "group"):
             continue
-        _mark(ctx, uid, st, "group")                  # бросок — один на эпизод: не выпало — значит, решила не поднимать
+        prev = {"group": st.get("group"), "t_group": st.get("t_group")}
+        _mark(ctx, uid, st, "group")                  # бросок — один на эпизод; если ход ничего не отправит — вернём (grudge_done)
         ok = random.random() < float(cfg(ctx)["groupChance"])
         thoughts.decision(ctx, "grudge", "write" if ok else "skip",
                           f"{ctx.cfg.who(uid)} не отвечает в личке {ig['hours']:.0f} ч, а в группе пишет"
@@ -124,14 +125,60 @@ async def grudge_in_group(ctx, batch):
         if ok:
             ctx.report["group_direct"] = True
             ctx.report["grudge"] = ig
+            pend = ctx.db.get("grudge:pending", {}) or {}
+            pend[str(ctx.chat_id)] = {"ig": ig, "ts": time.time(), "prev": prev}    # новый Ctx после rethink не теряет эпизод
+            ctx.db.set("grudge:pending", pend)
             ctx.report["gate_note"] = f"👥 Группа: говорит — {ctx.cfg.who(uid)} игнорит личку, а тут пишет"
         return None
     return None
 
 
+PENDING_SEC = 600
+
+
+def episode(ctx) -> dict | None:
+    """Эпизод этого хода. После передумывания (rethink) движок строит новый Ctx без report — берём из pending (≤ 10 мин,
+    тот же чат, тот же человек среди пишущих)."""
+    if ctx.report.get("grudge"):
+        return ctx.report["grudge"]
+    if not ctx.is_group:
+        return None
+    pend = ctx.db.get("grudge:pending", {}) or {}
+    p = pend.get(str(ctx.chat_id))
+    if p and time.time() - p["ts"] > PENDING_SEC:
+        pend.pop(str(ctx.chat_id))                    # протухла — из базы долой
+        ctx.db.set("grudge:pending", pend)
+        return None
+    if not p or p["ig"]["uid"] not in {m.sender_id for m in ctx.batch}:
+        return None
+    ctx.report["grudge"] = p["ig"]
+    ctx.report["group_direct"] = True
+    return p["ig"]
+
+
+@hook("turn_done", order=40)
+def grudge_done(ctx, report):
+    """Упрёк в группе «расходует» эпизод, только если ход правда что-то отправил; промолчала — флаг и время возвращаются."""
+    ig = episode(ctx)
+    pend = ctx.db.get("grudge:pending", {}) or {}
+    p = pend.pop(str(ctx.chat_id), None) if ig else None
+    if not p:
+        return
+    ctx.db.set("grudge:pending", pend)
+    if report.get("sent"):
+        return
+    st = _state(ctx, ig["uid"], ig["ep"])
+    for k, v in p["prev"].items():
+        if v:
+            st[k] = v
+        else:
+            st.pop(k, None)
+    _save(ctx, ig["uid"], st)
+
+
 @hook("notes", order=8)
 def grudge_note(ctx, topic):
-    ig = ctx.report.get("grudge")
+    ig = episode(ctx)
     if not ig:
         return None
     who = ctx.cfg.who(ig["uid"])
@@ -155,8 +202,9 @@ def owner_dm_reason(ctx) -> str | None:
             "times or hours; if they already apologised for it — do not bring it up again")
 
 
-def owner_dm_done(ctx) -> None:
-    ig = ignoring(ctx, ctx.cfg.owner_id)
+def owner_dm_done(ctx, ig: dict | None = None) -> None:
+    """Повод написать израсходован. ig — эпизод, снятый ДО отправки (после неё последнее в личке — её же сообщение)."""
+    ig = ig or ignoring(ctx, ctx.cfg.owner_id)
     if ig:
         _mark(ctx, ig["uid"], _state(ctx, ig["uid"], ig["ep"]), "dm")
 
@@ -172,7 +220,10 @@ async def grudge_watch(ctx):
 @hook("signals", order=8)
 def grudge_signal(ctx):
     """v2: владелец игнорит персону в личке, а в группе пишет — факт."""
-    ig = ctx.report.get("grudge")
+    ig = episode(ctx)
     if not ig:
         return None
-    return f"{ctx.cfg.who(ig['uid'])} has not answered you in private for {ig['hours']:.0f} h (you wrote: «{ig['her']}»), but writes here"
+    # в «сказать» — только правило (структурно, через report), дословного текста лички нет нигде
+    ctx.report.setdefault("say_facts", []).append("Do not retell the private chat to the others in the group.")
+    return (f"{ctx.cfg.who(ig['uid'])} has not answered you in private since {S.hm(S.his_tz(ctx), ig['ep'])}, "
+            "but writes here")

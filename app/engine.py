@@ -23,7 +23,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .channels.base import Channel, Incoming
+from .channels.base import Channel, Incoming, Media
 from .config import Config
 from .db import DB
 from .llm.base import ChatRequest, LLMError, ToolCall
@@ -246,6 +246,8 @@ class Engine:
         self.db.add_message(msg.chat_id, "in", msg.text, tg_id=msg.msg_id, sender_id=msg.sender_id,
                             media=[m.__dict__ for m in msg.media] or None, reply_to=msg.reply_to, ts=msg.ts)
         if msg.is_channel:
+            if self.db.get(f"chat_kind:{msg.chat_id}") != "channel":
+                self.db.set(f"chat_kind:{msg.chat_id}", "channel")   # не «своя группа»: ни group_send, ни список мем-чатов
             return   # канал-рассылка: только читает (и навыки, например мемы, уже забрали своё)
         self.last_inbound[msg.chat_id] = msg
         self._recent_in[msg.chat_id] = [m for m in self._recent_in.get(msg.chat_id, []) if time.time() - m.ts < 120][-19:] + [msg]
@@ -254,6 +256,90 @@ class Engine:
         if t and not t.done():
             t.cancel()
         self._timers[msg.chat_id] = asyncio.create_task(self._flush_later(msg.chat_id))
+
+    _recover_task: "asyncio.Task | None" = None
+
+    def _unanswered(self, cid: int, minutes: float) -> list[Incoming]:
+        """Пачка входящих личного чата, на которую не было ответа и по которой ход не состоялся; иначе []."""
+        now = time.time()
+        sleep = self.db.get("sleep", {}) or {}
+        if (sleep.get("asleep") and now < (sleep.get("wakeAt") or 0)) or str(cid) in (self.db.get("sleep:missed", {}) or {}):
+            return []                                       # сон ведёт sleep:missed / wake_inbox
+        me = getattr(getattr(self.channel, "me", None), "id", None)
+        bots = {int(x) for x in (self.cfg.get("people.bots") or []) if str(x).lstrip("-").isdigit()}
+        if cid == me or cid in bots or self.db.get(f"chat_kind:{cid}") == "channel":
+            return []                                       # «Избранное», боты, каналы
+        r = self.db.conn.execute(
+            "SELECT MAX(CASE WHEN direction='in' THEN ts END) AS li, MAX(CASE WHEN direction='out' THEN ts END) AS lo "
+            "FROM messages WHERE chat_id=?", (cid,)).fetchone()
+        li, lo = r["li"], r["lo"] or 0
+        handled = float(self.db.get(f"turn:last_in:{cid}") or 0)
+        if li is None or li < now - minutes * 60 or lo >= li or li <= handled or self.busy(cid):
+            return []
+        busy = self.db.get("busy", {}) or {}
+        if cid == self.cfg.owner_id and (busy.get("pending") or busy.get("until", 0) > now):
+            return []                                       # занята: ответ на накопившееся придёт сам («минутка»)
+        batch, seen = [], set()
+        for m in self.db.conn.execute("SELECT * FROM messages WHERE chat_id=? AND direction='in' AND ts>? AND ts>? ORDER BY ts, id",
+                                      (cid, lo, handled)).fetchall()[-20:]:
+            if m["tg_id"] is not None and m["tg_id"] in seen:
+                continue
+            seen.add(m["tg_id"])
+            media = [Media(**{k: d.get(k) for k in ("kind", "path", "mime", "caption")}, meta=d.get("meta") or {})
+                     for d in (json.loads(m["media"]) if m["media"] else [])]
+            batch.append(Incoming(chat_id=cid, sender_id=m["sender_id"] or cid, text=m["text"] or "", msg_id=m["tg_id"],
+                                  ts=m["ts"], media=media, reply_to=m["reply_to"]))
+        if not batch or self.cfg.tier(batch[-1].sender_id) is None:
+            return []
+        key = f"{batch[-1].msg_id if batch[-1].msg_id is not None else int(batch[-1].ts)}"
+        if self.db.get(f"recover:tries:{cid}") == key:
+            return []                                       # на это сообщение уже пробовали: ход, роняющий процесс, не повторяем
+        return batch
+
+    def recover_unanswered(self, minutes: float | None = None, max_chats: int = 5) -> int:
+        """После старта: личный чат, где последнее входящее моложе chat.recoverMin (30; 0 — выключено), исходящего после
+        него нет, а ход по нему не состоялся (процесс перезапустили или ход упал), — отвечаем обычным ходом. Чаты строго
+        по одному (следующий — после хода предыдущего и паузы), не больше max_chats, владелец первым; на одно сообщение —
+        одна попытка. Группы, «Избранное», боты, каналы не трогаем. Возвращает число чатов в очереди; идёт фоновой
+        задачей self._recover_task."""
+        minutes = float(self.cfg.get("chat.recoverMin", 30) if minutes is None else minutes)
+        if minutes <= 0:
+            return 0
+        rows = self.db.conn.execute("SELECT chat_id, MAX(ts) AS li FROM messages WHERE chat_id>0 AND direction='in' "
+                                    "GROUP BY chat_id HAVING li>=?", (time.time() - minutes * 60,)).fetchall()
+        todo = [(r["chat_id"], r["li"]) for r in sorted(rows, key=lambda r: (r["chat_id"] != self.cfg.owner_id, r["li"]))
+                if self._unanswered(r["chat_id"], minutes)][:max_chats]
+        if todo:
+            self._recover_task = asyncio.create_task(self._recover_run(todo, minutes))
+        return len(todo)
+
+    async def _recover_run(self, todo: list[tuple[int, float]], minutes: float) -> None:
+        for cid, li in todo:
+            try:
+                limit = time.time() + float(self.cfg.get("chat.recoverWaitSec", 120))
+                while self.lock(cid).locked() and time.time() < limit:      # a turn is going on there — wait, but not forever
+                    await asyncio.sleep(0.3)
+                if self.lock(cid).locked():
+                    self.db.event("recover_skip", chat=cid, why="lock")
+                    continue
+                newer = self.db.conn.execute("SELECT 1 FROM messages WHERE chat_id=? AND direction='in' AND ts>? LIMIT 1", (cid, li)).fetchone()
+                if newer:                                                   # something newer came (the usual path / catch-up leads)
+                    self.db.event("recover_skip", chat=cid, why="newer")
+                    continue
+                batch = self._unanswered(cid, minutes)      # за время ожидания пришло новое или ответили — пропуск
+                if not batch:
+                    continue
+                self.db.set(f"recover:tries:{cid}", f"{batch[-1].msg_id if batch[-1].msg_id is not None else int(batch[-1].ts)}")
+                self.last_inbound[cid] = batch[-1]
+                self._pending.setdefault(cid, []).extend(batch)
+                t = self._timers.pop(cid, None)
+                if t and not t.done():
+                    t.cancel()
+                self.db.event("recovered", chat=cid, n=len(batch))
+                await self._flush_later(cid)
+            except Exception:
+                log.exception("recover %s", cid)
+            await asyncio.sleep(float(self.cfg.get("chat.recoverPauseSec", 3)))
 
     async def on_joined(self, chat_id: int, title: str, kind: str, history: list[Incoming], old: bool = False,
                         added_by: int | None = None) -> None:
@@ -335,6 +421,16 @@ class Engine:
                 log.exception("ход упал")
 
     async def reply(self, batch: list[Incoming]) -> list[str]:
+        t0 = time.time()
+        out = await self._reply(batch)
+        cid = batch[-1].chat_id if batch else 0
+        deferred = cid and self.db.conn.execute(
+            "SELECT 1 FROM events WHERE ts>=? AND kind IN ('unsaid','carry') AND json_extract(data,'$.chat')=? LIMIT 1", (t0, cid)).fetchone()
+        if cid > 0 and not deferred:            # any finished outcome (answer, NO_REPLY, reaction, held back) — recover does not repeat it;
+            self.db.set(f"turn:last_in:{cid}", max(m.ts for m in batch))      # a stashed / carried reply stays unmarked: it is recovered
+        return out
+
+    async def _reply(self, batch: list[Incoming]) -> list[str]:
         last = batch[-1]
         tier = self.cfg.tier(last.sender_id, last.chat_id if last.is_group else None)
         ctx = Ctx(self, last.chat_id, tier, last.sender_id, batch)
@@ -759,11 +855,15 @@ class Engine:
         chat_id = ctx.chat_id
         if self.db.history_chars(chat_id) < self.history_limit:
             return
-        hist = self.db.history(chat_id)
+        rows = self.db.conn.execute("SELECT msg, ts FROM history WHERE chat_id=? AND session=? ORDER BY id",
+                                    (chat_id, self.db.session(chat_id))).fetchall()
+        hist = [json.loads(r["msg"]) for r in rows]
+        stamps = [r["ts"] for r in rows]
         cut = len(hist) // 2
         while cut < len(hist) and hist[cut]["role"] != "user":   # не рвём пару вызов/результат инструмента
             cut += 1
         old, keep = hist[:cut], hist[cut:]
+        said = [t for m, t in zip(old, stamps) if m["role"] in ("user", "assistant") and isinstance(m.get("content"), str)]   # rows that went into the summary
         transcript = "\n".join(f"{m['role']}: {m['content']}" for m in old
                                if m["role"] in ("user", "assistant") and isinstance(m.get("content"), str))
         try:
@@ -774,7 +874,11 @@ class Engine:
         except LLMError as e:
             log.error("сжатие не удалось: %s", e)
             return
-        self.db.add_summary("compaction", res.text, chat_id=chat_id)
+        from .timeutil import day_key
+        tz = self.cfg.get("owner.tz") or "UTC"                  # the same setting /forget reads (state.his_tz)
+        t = said
+        a, b = (day_key(tz, t[0]), day_key(tz, t[-1])) if t else (None, None)
+        self.db.add_summary("compaction", res.text, chat_id=chat_id, period=(a if a == b else f"{a}..{b}") if a else None)   # период — для /forget
         self.db.new_session(chat_id)
         self.db.append_history(chat_id, [{"role": "user", "content": f"[Earlier in this conversation (compressed):\n{res.text}]"},
                                          {"role": "assistant", "content": "NO_REPLY"}, *keep])

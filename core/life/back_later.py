@@ -91,19 +91,25 @@ async def check(ctx) -> bool:
         return True                                 # ещё не время — ждём, не дёргаем
     if st.get("reminded"):
         return now - st["reminded"] < c["holdMin"] * 60
-    st["reminded"] = now
-    ctx.db.set("backLater", st)
     if S.quiet_now(ctx) or S.asleep(ctx.db):
+        st["reminded"] = now
+        ctx.db.set("backLater", st)
         thoughts.decision(ctx, "backLater", "skip", "срок вышел, но тихие часы")
         return True
+    if not S.can_initiate(ctx, ctx.cfg.owner_id, "back_later")[0]:
+        return True                                 # общая пауза / лимит — повторим на следующей минуте, нечего дёргать пинками
+    st["reminded"] = now
+    ctx.db.set("backLater", st)
     tz = S.his_tz(ctx)
     late = round((now - p["due"]) / 60)
     thoughts.decision(ctx, "backLater", "write", f"обещано к {S.hm(tz, p['due'])}, нет уже {late} мин — напоминание")
-    await ctx.say("\n".join([
+    said = await ctx.say("\n".join([
         f"At {S.hm(tz, p['ts'])} the owner wrote: «{' '.join(p['text'].split())[:160]}» — that is, promised to be back "
         f"around {S.hm(tz, p['due'])}. It is {S.hm(tz)} now, {late} min later than that, and they still have not written.",
         "Remind them of yourself once — the way you do it, in your own words, 1–2 short messages. If you were in the "
         "middle of something (a scene, a conversation), you may call them back to it. Do not take offence seriously: "
         "they may have been held up.",
     ]), label="⏰ обещал вернуться")
+    if said:
+        S.record_initiate(ctx, ctx.cfg.owner_id, "back_later")
     return True

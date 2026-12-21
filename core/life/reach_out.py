@@ -202,7 +202,11 @@ async def reach_out_tick(ctx):
             "SELECT text FROM messages WHERE chat_id=? AND sender_id=? AND text!='' ORDER BY ts DESC LIMIT 5", (g, uid))]
         why = (f"you are both in the group «{ctx.cfg.who(g)}» but have not talked in private; the last things they wrote there: "
                + " / ".join(f"«{t}»" for t in reversed(said)))
+    if not S.can_initiate(ctx, uid, "reach_out")[0]:
+        return
     sent = await _write(ctx, uid, name, why)
+    if sent:
+        S.record_initiate(ctx, uid, "reach_out")
     thoughts.decision(ctx, "reach_out", "write" if sent else "skip", f"{name}: " + (" / ".join(sent)[:120] if sent else "без сообщения"))
 
 

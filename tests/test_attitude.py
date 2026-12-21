@@ -19,7 +19,7 @@ def _judge(monkeypatch, at, events):
 
     async def ask(ctx, system, user, **kw):
         seen.append(user)
-        return json.dumps({"events": events}, ensure_ascii=False)
+        return json.dumps({"events": [{"target": "you", **e} for e in events]}, ensure_ascii=False)
     monkeypatch.setattr(at, "ask", ask)
     return seen
 
@@ -59,7 +59,7 @@ async def test_mocked_in_group_then_compliment_in_dm(tmp_path, monkeypatch):
     assert "hurt by them badly" in note and "ржал над ней при всех" in note and "in the group «чат»" in note
     # задели в группе → решение персоны (модель не ответила — по умолчанию жалоба) → жалоба владельцу, вы не болтаете
     st = eng.db.get("attitude")
-    st["act"][0]["due"] = 0
+    st["act"][0]["due"] = time.time() - 1
     eng.db.set("attitude", st)
     await at.attitude_tick(Ctx(eng, OWNER, "owner", OWNER, []))
     assert said and said[0][0] == OWNER and "ржал над ней при всех" in said[0][1] and "NO_REPLY" in said[0][1]
@@ -74,13 +74,16 @@ async def test_owner_chatting_hears_it_in_conversation(tmp_path):
     c = Ctx(eng, OWNER, "owner", OWNER, [])
     at.record(c, GUEST, [{"id": GUEST, "kind": "наезд", "hurt": 3, "what": "назвал её дурой"}])
     st = eng.db.get("attitude")
-    st["complain"][0]["due"] = 0
+    st["complain"][0]["due"] = time.time() - 1
     eng.db.set("attitude", st)
     eng.db.add_message(OWNER, "in", "привет", tg_id=1, sender_id=OWNER)        # вы сейчас болтаете
     await at.complain(c)
     assert said == []
     note = at.attitude_note(Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "как ты")]), "")
     assert "назвал её дурой" in note and "have not told the owner yet" in note
+    ctx_note = Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "как ты")])
+    at.attitude_note(ctx_note, "")
+    at.complaint_told(ctx_note, {"sent": ["ок"]})                 # ход отправил — жалоба рассказана
     assert at.owner_pending(c) == []                              # рассказывается один раз
 
 
@@ -93,7 +96,7 @@ def test_hurt_cools_down_and_apology(tmp_path):
     assert at.hurt_now(c, GUEST, now=time.time() + 2 * 86400) == 1.0          # за decayDays — вдвое
     at.record(c, GUEST, [{"id": GUEST, "kind": "извинение", "hurt": 3, "what": "извинился"}])
     assert at.hurt_now(c, GUEST) == 1.0
-    assert at.parse('{"events": [{"id": 1, "kind": "похвала", "hurt": 1}, {"id": 1, "kind": "комплимент", "hurt": 3}]}',
+    assert at.parse('{"events": [{"id": 1, "kind": "похвала", "hurt": 1}, {"id": 1, "kind": "комплимент", "hurt": 3, "target": "you"}]}',
                     {1}) == [{"id": 1, "kind": "комплимент", "hurt": 0, "what": ""}]
 
 
@@ -143,13 +146,13 @@ async def test_group_hurt_she_moves_it_to_dm(tmp_path, monkeypatch):
     eng.db.add_message(GROUP, "in", "она тупая", tg_id=2, sender_id=GUEST)
     at.record(c, GROUP, [{"id": GUEST, "kind": "насмешка", "hurt": 3, "what": "назвал тупой при всех"}])
     st = eng.db.get("attitude")
-    st["act"][0]["due"] = 0
+    st["act"][0]["due"] = time.time() - 1
     eng.db.set("attitude", st)
     await _decide(monkeypatch, at, "group_dm")
     await at.attitude_tick(c)
     assert said[0][0] == GROUP and "in private" in said[0][1]                   # «давай в лс» — в той же группе
     st = eng.db.get("attitude")
-    st["dm_after"][0]["due"] = 0
+    st["dm_after"][0]["due"] = time.time() - 1
     eng.db.set("attitude", st)
     await at.attitude_tick(c)
     assert said[1][0] == GUEST and "do not repeat" in said[1][1] and "«ок»" in said[1][1]
@@ -159,7 +162,7 @@ async def test_group_hurt_she_moves_it_to_dm(tmp_path, monkeypatch):
     # второй раз тому же за confrontGapH — уже не напрямую, а жалобой владельцу
     at.record(c, GROUP, [{"id": GUEST, "kind": "наезд", "hurt": 3, "what": "опять"}])
     st = eng.db.get("attitude")
-    st["act"][0]["due"] = 0
+    st["act"][0]["due"] = time.time() - 1
     eng.db.set("attitude", st)
     await at.attitude_tick(c)
     assert said[-1][0] == OWNER
@@ -186,7 +189,7 @@ async def test_no_complaint_while_his_chat_paused_and_judge_sees_replies(tmp_pat
     c = Ctx(eng, OWNER, "owner", OWNER, [])
     at.record(c, GUEST, [{"id": GUEST, "kind": "наезд", "hurt": 3, "what": "x"}])
     st = eng.db.get("attitude")
-    st["complain"][0]["due"] = 0
+    st["complain"][0]["due"] = time.time() - 1
     eng.db.set("attitude", st)
     eng.db.set(f"pause:{OWNER}", True)                                       # тренажёр держит личку владельца
     await at.complain(c)
@@ -232,7 +235,7 @@ async def test_one_joke_no_dm_showdown_and_honest_complaint(tmp_path, monkeypatc
     eng.db.add_message(GUEST, "in", "молчи", tg_id=2, sender_id=GUEST, ts=time.time() - 30)
     at.record(c, GROUP, [{"id": GUEST, "kind": "наезд", "hurt": 2, "what": "пошутил про плеть"}])
     st = eng.db.get("attitude")
-    st["act"][0]["due"] = 0
+    st["act"][0]["due"] = time.time() - 1
     eng.db.set("attitude", st)
     await _decide(monkeypatch, at, "dm")
     await at.attitude_tick(c)
@@ -241,7 +244,7 @@ async def test_one_joke_no_dm_showdown_and_honest_complaint(tmp_path, monkeypatc
     at.record(c, GUEST, [{"id": GUEST, "kind": "наезд", "hurt": 3, "what": "оскорбил в личке"}])
     st = eng.db.get("attitude")
     for x in st.get("complain", []):
-        x["due"] = 0
+        x["due"] = time.time() - 1
     eng.db.set("attitude", st)
     lines = at.owner_pending(c)
     assert any("you started the private chat" in x and "было лишнее" in x for x in lines), lines

@@ -5,10 +5,13 @@
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import random
 import re
 import time
 from zoneinfo import ZoneInfo
+
+from core.life.memlock import lock as memory_lock  # noqa: F401  # реэкспорт для плагинов (они видят только app.sdk): замок «память пишется»
 
 DEFAULT_IMPORTANT = (
     r"срочн|проснись|просыпайся|вставай|разбуж|важн|сервер|упал|лежит|не работает|сломал|ошибк|баг|работ[аеуы]|на работе|"
@@ -16,6 +19,38 @@ DEFAULT_IMPORTANT = (
     r"больниц|напомни|запиши|запомни|поставь|сделай|скинь|пришли|ответь|отвечай|игнор|заметк|пароль|найди|найти|посмотри|"
     r"проверь|глянь|открой|добавь|удали|исправь|почини|данные|файл|ссылк|сколько стоит|расписани|обсидиан|obsidian"
 )
+
+# What never goes into a diary, the long-term memory or a day summary (shared by the journal and the night memory prompts).
+NO_RECORD = """Never write down (the line is simply not written — only a neutral "it happened" is allowed, see the first item):
+- sexual or intimate details: at most one neutral line that it happened and that it is private, never who started it or what exactly;
+- work and technical details: code, repositories, pull requests, servers, providers, keys, bugs of bots;
+- other people's contact data (phone numbers, addresses), screenshots of their chats, their schedules;
+- claims about the owner made by a third party;
+- memes and stickers with no event behind them."""
+
+
+def bot_ids(ctx) -> set[int]:
+    """people.bots — ids of bot accounts the channel cannot tell from people (userbots): their lines are context, never an offender."""
+    out = set()
+    for x in ctx.cfg.get("people.bots") or []:
+        try:
+            out.add(int(x))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def is_channel(db, chat_id: int) -> bool:
+    """The engine marks a broadcast channel chat_kind:<id> = channel when a post arrives from it."""
+    return db.get(f"chat_kind:{chat_id}") == "channel"
+
+
+def known_groups(ctx) -> list[int]:
+    """Groups she can write to or collect from: configured (people.groups) and seen in the log. A broadcast channel
+    (the engine marks it chat_kind:<id> = channel when a post arrives) is not a group of hers."""
+    ids = [int(g) for g in ctx.cfg.get("people.groups", {})] + [r[0] for r in ctx.db.conn.execute(
+        "SELECT DISTINCT chat_id FROM messages WHERE chat_id<0").fetchall()]
+    return [g for g in dict.fromkeys(ids) if not is_channel(ctx.db, g)]
 
 
 def her_tz(ctx) -> str:
@@ -37,6 +72,9 @@ def hour_in(tz: str, ts: float | None = None) -> int:
 
 def hm(tz: str, ts: float | None = None) -> str:
     return _at(tz, ts).strftime("%H:%M")
+
+
+_log = logging.getLogger("state")
 
 
 def day(tz: str, ts: float | None = None) -> str:
@@ -189,6 +227,126 @@ def her_unanswered(rows) -> int:
     считается (ответила, потом дописала «всё, я спать» — без ответа одна, а не две)."""
     n = her_since_his(rows)
     return max(0, n - 1) if any(r["direction"] == "in" for r in rows) else n
+
+
+# --- одно решение «писать ли первой» ------------------------------------------------------------------
+# Что не проверяется для повода: quiet — тихие часы; busy — занятость S.busy; engine — идёт ход / пауза в чате;
+# pause — пауза чата; ladder — лестница «без ответа»; gap, day — общий лог; mood — множитель настроения дня на лимит;
+# hurt — чат человека, на которого есть обида (проверяют плагины хуком initiate_block). wake_up и обещание с часом пишут и в
+# тихие часы; busy — ответ на накопившееся его сообщение (не инициатива, но тоже учитывается в логе); trainer сам
+# ставит паузу, ведёт свои часы и паузы и в общий лог не пишется (не съедает лимит других).
+ALL = {"quiet", "busy", "engine", "ladder", "gap", "day", "mood", "hurt"}
+INITIATE_SKIP = {
+    "wake_up": {"quiet", "gap", "day", "ladder", "mood"},          # будильник и обещание с часом не теряются
+    "promise_timed": {"quiet", "gap", "day", "ladder", "mood"},
+    "busy": {"quiet", "busy", "ladder", "gap", "day", "mood"},
+    "trainer": {"quiet", "pause", "engine", "ladder", "gap", "day", "mood", "hurt"},   # свои часы и паузы; в общий лог не пишет
+    "complain": {"hurt"},                                          # жалоба и разборка с обидчиком — единственное, что идёт к нему
+    "attitude": {"hurt"},
+}
+INITIATE_GAP_MIN = 20
+INITIATE_PER_DAY = 8
+
+
+def can_initiate(ctx, chat: int, reason: str = "") -> tuple[bool, str]:
+    """Единое «можно ли писать первой» для всех, кто пишет сам (проактив, пинки, обещания, жалобы, группы…).
+    Свои частные условия инициатор проверяет сам; здесь — общее: сон, пауза, занятость, тихие часы, лестница «без ответа»
+    в чате владельца (обида её не снимает), пауза между любыми инициативами в этом чате и дневной лимит на чат.
+    Отказ — событие decision initiate=skip с причиной. Запись в лог — record_initiate после отправки."""
+    skip = INITIATE_SKIP.get(reason, set())
+    why = _initiate_block(ctx, chat, skip, reason)
+    if why:
+        _note_skip(ctx, chat, reason, why)
+    return (not why, why)
+
+
+ASKED = re.compile(r"напомни|напоминай|разбуди|remind me|wake me", re.I)    # владелец просит сам
+ASKED_TTL = 3 * 86400
+SYSTEM_TTL = 3600
+
+
+def core_initiate_ok(ctx, chat: int, kind: str) -> tuple[bool, str]:
+    """Вход только для ЯДРА (не для плагинов по строке причины: can_initiate("asked") из плагина — обычная причина).
+    asked — владелец сам попросил: ядро при его сообщении пишет state owner_asked:<чат> (хук owner_asked в presence);
+    system — срочный факт, который ядро пометило state system_urgent:<чат>. Без свежей метки — отказ. С меткой не режут
+    gap, лимит, занятость, лестница, тихие часы, настроение и обида; сон и пауза чата — режут."""
+    key, ttl = {"asked": ("owner_asked", ASKED_TTL), "system": ("system_urgent", SYSTEM_TTL)}.get(kind, (None, 0))
+    if not key:
+        return False, f"unknown kind {kind!r}"
+    ts = ctx.db.get(f"{key}:{chat}")
+    if not isinstance(ts, (int, float)) or time.time() - ts > ttl:
+        return False, "no fresh mark from the core"
+    why = "asleep" if asleep(ctx.db) else "chat paused" if ctx.db.get(f"pause:{chat}") else ""
+    if why:
+        _note_skip(ctx, chat, kind, why)
+    return (not why, why)
+
+
+def _initiate_block(ctx, chat: int, skip: set, reason: str = "") -> str:
+    db = ctx.db
+    if asleep(db):
+        return "asleep"
+    if "pause" not in skip and db.get(f"pause:{chat}"):
+        return "chat paused"
+    if "busy" not in skip and busy(db):
+        return "busy"
+    if "engine" not in skip and ctx.engine.busy(chat):
+        return "a turn is going on in the chat"
+    if "quiet" not in skip and quiet_now(ctx):
+        return "quiet hours"
+    if "ladder" not in skip and chat == ctx.cfg.owner_id:
+        from core.chat import flood
+        cap = int(ctx.cfg.get("behavior.maxUnanswered", flood.DEFAULT) or 0)
+        n = her_unanswered(owner_view(ctx, 60))
+        if cap and n >= cap:
+            return f"{n} messages in a row without an answer"
+    log = [float(t) for t in ((db.get("initiate:log", {}) or {}).get(str(chat)) or [])]
+    now = time.time()
+    gap = float(ctx.cfg.get("behavior.initiateGapMin", INITIATE_GAP_MIN))
+    if "gap" not in skip and log and now - max(log) < gap * 60:
+        return f"wrote first {round((now - max(log)) / 60)} min ago (gap {gap:.0f} min)"
+    per_day = int(ctx.cfg.get("behavior.initiatePerDay", INITIATE_PER_DAY))
+    today = day(her_tz(ctx))
+    k = 1.0
+    if "mood" not in skip:                       # настроение дня (proactive.k): «тихий день» — 0, болтливый — больше
+        m = db.get("proactive", {}) or {}
+        if m.get("day") == day(his_tz(ctx)) and isinstance(m.get("k"), (int, float)):
+            k = float(m["k"])
+    limit = int(per_day * k + 1e-9)
+    if "day" not in skip and per_day and (limit < 1 or sum(1 for t in log if day(her_tz(ctx), t) == today) >= limit):
+        return "a quiet day by mood — only exceptions" if limit < 1 else f"daily limit of {limit} reached"
+    if "hurt" not in skip:                       # плагины (отношения) могут закрыть чат обидчика
+        for h in ctx.engine.reg.hooks_for("initiate_block"):
+            try:
+                why = h.func(ctx, chat, reason)
+            except Exception as e:
+                _log.warning("initiate_block of %s failed (%s) — skipped, the chat is not closed", h.module, e)
+                continue
+            if why:
+                return str(why)
+    return ""
+
+
+def _note_skip(ctx, chat: int, reason: str, why: str) -> None:
+    """In the brain: initiate=skip — once per cause per 10 minutes (a task that ticks every minute would flood it)."""
+    seen = ctx.db.get("initiate:noted", {}) or {}
+    key = f"{chat}:{reason}"
+    if seen.get(key, {}).get("why") == why and time.time() - seen[key].get("ts", 0) < 600:
+        return
+    seen[key] = {"why": why, "ts": time.time()}
+    ctx.db.set("initiate:noted", seen)
+    from core.debug import thoughts
+    thoughts.decision(ctx, "initiate", "skip", f"{reason or 'initiative'}: {why}")
+
+
+def record_initiate(ctx, chat: int, reason: str = "") -> None:
+    """Initiative really left (after the send): into the shared log that can_initiate reads."""
+    now = time.time()
+    all_ = ctx.db.get("initiate:log", {}) or {}
+    mine = [float(t) for t in (all_.get(str(chat)) or []) if now - float(t) < 2 * 86400]
+    all_[str(chat)] = (mine + [now])[-50:]
+    ctx.db.set("initiate:log", all_)
+    ctx.db.event("initiate", chat=chat, reason=reason)
 
 
 def chance(ctx, label: str, p: float, extra: str = "") -> bool:

@@ -413,6 +413,7 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
         await engine._turn_done(ctx)
         return []
     notes = [render(t), *ctxn]
+    notes += [str(x) for x in (ctx.report.get("say_facts") or [])][:3]   # факты плагинов для «сказать» (обида, не пересказывать личку)
     notes += engine.persona.situational(topic, flags)
     if lore := engine.persona.lore(topic):
         notes.append("## What you know about yourself on this topic (факты/)\n" + lore)

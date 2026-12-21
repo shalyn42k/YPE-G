@@ -73,8 +73,13 @@ async def group_share(ctx):
         thoughts.decision(ctx, "group_share", "skip", f"кубик не выпал (шанс {p * 100:.0f}%)")
         return
     g = random.choice(pool)
+    if not S.can_initiate(ctx, g, "group_share")[0]:
+        ctx.db.set("group_share", st)
+        return
     st["n"][str(g)] = st["n"].get(str(g), 0) + 1
     ctx.db.set("group_share", st)
     sent = await ctx.engine.service_turn(g, prompt(ctx, g), label=f"👥 пишет в группу сама: {ctx.cfg.who(g)}")
+    if sent:
+        S.record_initiate(ctx, g, "group_share")
     thoughts.decision(ctx, "group_share", "write" if sent else "skip",
                       f"{ctx.cfg.who(g)}: " + (" / ".join(sent)[:120] if sent else "без сообщения"))

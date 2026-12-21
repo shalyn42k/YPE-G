@@ -112,8 +112,8 @@ async def meme_source(ctx, chat: Annotated[str, "group name (as in Telegram) or 
                       on: Annotated[bool, "true — collect memes from there, false — stop"] = True) -> str:
     """Start or stop collecting memes and pictures from a group (the owner asked to collect memes from …)."""
     q = chat.strip().lower()
-    groups = {int(k): v for k, v in ctx.cfg.names.items() if int(k) < 0}
-    groups.update({int(k): (v.get("name") if isinstance(v, dict) else str(v)) for k, v in (ctx.cfg.get("people.groups") or {}).items()})
+    groups = {int(k): v for k, v in ctx.cfg.names.items() if int(k) < 0 and not S.is_channel(ctx.db, int(k))}
+    groups.update({int(k): (v.get("name") if isinstance(v, dict) else str(v)) for k, v in (ctx.cfg.get("people.groups") or {}).items() if not S.is_channel(ctx.db, int(k))})
     hit = [i for i, n in groups.items() if q == str(i) or q in (n or "").lower()]
     if len(hit) != 1:
         return ("No such group found — something has to be written there at least once while you are in it." if not hit else
@@ -274,6 +274,8 @@ def humor(ctx):
 
 @daily("04:50", name="humor_nightly")
 async def humor_nightly(ctx):
+    from core.life import memlock
+    e0 = memlock.epoch()                           # стёрли период, пока ждали модель, — результат выбросим
     rows = ctx.db.conn.execute("SELECT description, text, joke FROM pics WHERE status='ok' AND is_meme=1 AND added>? ORDER BY id DESC LIMIT 120",
                                (time.time() - 26 * 3600,)).fetchall()
     if len(rows) < 3:
@@ -291,11 +293,16 @@ async def humor_nightly(ctx):
         return
     text = (res.text or "").strip()
     if text.startswith("#") and len(text) > 100:
-        if src:
-            bk = runtime_dir(ctx.cfg) / "backups" / f"{dt.datetime.now():%Y-%m-%d-%H%M%S}-юмор.md"
-            bk.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, bk)
-        persona_file(ctx, "memory/юмор.md").write_text(text + "\n", encoding="utf-8")
+        async with memlock.lock():                 # замок — только на запись
+            now_src = ctx.persona.find("memory/юмор.md")
+            if memlock.epoch() != e0 or (now_src.read_text(encoding="utf-8") if now_src else "# Мой юмор\n") != cur:
+                ctx.db.event("suppressed", what="humor_changed_meanwhile")      # стёрли период или файл поменяли — не затираем
+                return
+            if src:
+                bk = runtime_dir(ctx.cfg) / "backups" / f"{dt.datetime.now():%Y-%m-%d-%H%M%S}-юмор.md"
+                bk.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, bk)
+            persona_file(ctx, "memory/юмор.md").write_text(text + "\n", encoding="utf-8")
         thoughts.post(ctx, f"😂 Юмор: просмотрено {len(rows)} мемов за сутки, memory/юмор.md обновлён")
 
 
@@ -332,7 +339,7 @@ def memes_truth(ctx, topic):
     pics = q("SELECT COUNT(*) FROM pics WHERE status='ok' AND is_meme=0")
     new = q("SELECT COUNT(*) FROM pics WHERE status='new'")
     src = [ctx.cfg.who(c) for c in sorted(source_chats(ctx))]
-    groups = sorted({ctx.cfg.who(r[0]) for r in ctx.db.conn.execute("SELECT DISTINCT chat_id FROM messages WHERE chat_id<0")})
+    groups = sorted({ctx.cfg.who(g) for g in S.known_groups(ctx)})
     recent = ctx.db.conn.execute("SELECT id, description, joke FROM pics WHERE status='ok' AND is_meme=1 "
                                  "ORDER BY id DESC LIMIT 5").fetchall()
     return (f"[How it really is (invent nothing beyond this): your collection has {ok} memes and {pics} pictures"

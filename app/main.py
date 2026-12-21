@@ -89,6 +89,11 @@ async def run(cfg: Config, console: bool) -> None:
     log.info("инструменты: %s", ", ".join(sorted(engine.reg.tools)) or "—")
     log.info("модели: chat=%s", engine.llm.refs("chat"))
     await engine.channel.start(engine.on_message)
+    try:
+        if not console:
+            engine.recover_unanswered()
+    except Exception:
+        log.exception("recover_unanswered")
     sched = Scheduler(engine, engine.reg.jobs, set(cfg.get("core.disabledJobs", [])))
     if not console or cfg.get("debug.jobsInConsole"):
         sched.start()

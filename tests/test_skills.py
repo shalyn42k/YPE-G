@@ -2270,6 +2270,11 @@ async def test_grudge_ignored_in_dm_but_writes_in_group(tmp_path, monkeypatch):
     monkeypatch.setattr("core.life.state.quiet_now", lambda ctx: False)
     eng.db.set("proactive", {"day": __import__("core.life.state", fromlist=["x"]).day("Europe/Warsaw"), "mood": "обычный",
                              "k": 1, "sent": 0, "last": 0, "slot": 0})
+    fresh = {"day": __import__("core.life.state", fromlist=["x"]).day("Europe/Warsaw"), "mood": "обычный", "k": 1, "sent": 0, "last": 0, "slot": 0}
+    await proactive.proactive(octx(eng))
+    assert ch.sent[-1][0] == GROUP                                          # обида лестницу «без ответа» не снимает: 4 ч — ещё рано
+    eng.db.conn.execute("UPDATE messages SET ts=ts-4*3600 WHERE chat_id=?", (OWNER,))   # теперь пауза прошла — шанс поднят обидой
+    eng.db.set("proactive", fresh)
     await proactive.proactive(octx(eng))
     assert ch.sent[-1] == (OWNER, "ну понятно всё с тобой")
     assert "the group «чат»" in str(eng.llm.reqs[-1].messages[-1]) and "подкалываю" in str(eng.llm.reqs[-1].messages[-1])
@@ -2579,7 +2584,8 @@ async def test_dayplan_made_once_noted_and_sets_busy(tmp_path, monkeypatch):
     assert D.today(c)["items"][1]["what"] == "пары, три штуки"
     assert "через час пары" in eng.llm.reqs[0].messages[0]["content"]        # сказанное сегодня — в основе плана
     from app.persona import state_dir
-    assert "пары, три штуки" in (state_dir(eng.cfg) / "memory" / "life-log.md").read_text()   # и строкой в life-log
+    assert not (state_dir(eng.cfg) / "memory" / "life-log.md").exists()        # life-log больше не растёт: план — только в state
+    assert "пары, три штуки" in eng.db.get("dayplan:history")[-1]["plan"]
     await D.dayplan_tick(c)                                                    # второй раз модель не зовём
     assert len(eng.llm.reqs) == 1
     noon = D.current(c, ts=_her_ts(eng, 13))[0]
@@ -3618,7 +3624,7 @@ async def test_scene_card_wants_and_manner_from_persona(tmp_path, monkeypatch):
     eng.db.set("scene:log", [{"ts": time.time(), "mode": "ролевая", "happened": "она вела, потом сдалась", "phase": "после"}])
 
     async def liked(ctx, system, user, **k):
-        return '{"liked": ["вести и в конце сдаться"], "try": []}'
+        return '{"liked": [{"text": "вести и в конце сдаться", "evidence": "said"}], "try": []}'
     monkeypatch.setattr("app.sdk.ask", liked)
     monkeypatch.setattr("core.chat.scene.persona_file", lambda ctx, rel: per / rel)
     await scene.closeness_nightly(c)
@@ -3942,6 +3948,7 @@ async def test_manner_comes_from_persona_not_code(tmp_path, monkeypatch):
     (tmp_path / "persona" / "реакции.md").write_text("## не отвечает на мой вопрос\nпинаю капсом\n\n"
                                                      "## рассказываю ему про других\nябедничаю\n")
     eng.db.set("nudge", {})
+    eng.db.delete("initiate:log")                                        # общая пауза между инициативами — не предмет этого теста
     said.clear()
     await nudge.nudge(c)
     assert "пинаю капсом" in said[0] and guests._how(c).startswith("ябедничаю")

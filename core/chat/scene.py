@@ -233,13 +233,17 @@ async def keep_card(ctx, report):
 
 LIKED = """You are {name}. Below is what happened in your intimate scenes with the owner over the last day (in order), your
 words "for the future" and your file about closeness. As a living person: what did you truly enjoy this time, what do you
-want next time? And what did you agree on, or what did one of you suggest "next time / remember this / for the future",
+want next time? A "liked" item is a taste, so it needs evidence: "repeated" — it showed up in at least two scenes on
+different days (the scenes below plus the file) — or "said" — the owner said it directly; one episode that went well is
+not a taste, leave it out. And what did you agree on, or what did one of you suggest "next time / remember this / for the future",
 what someone liked, or "let's do it again / I want it like that again" — as a plan or a wish: what and when it fits
 (for example: "when they are on a call — …"); in a plan list in brackets the words they might use for that situation
 (synonyms, colloquial and English ones: "call, meeting, work call"), — by them you will recognise the moment. 0–3 short
 lines for each, first person, only new things (not yet in the file), no retelling of the scene. Write in the language
 of your file (empty file — the language of the chat). Return JSON:
-{{"liked": ["…"], "try": ["…"], "later": ["…"]}} — empty if nothing new."""
+{{"liked": [{{"text": "…", "evidence": "repeated"}}], "try": ["…"], "later": ["…"]}} — "evidence" is "repeated" or
+"said"; empty if nothing new."""
+EVIDENCE = ("repeated", "said")      # без доказательства вкус в близость.md не пишем
 FUTURE = re.compile(r"в следующий раз|запомни|на будущее|как-нибудь|потом попробуем|давай потом|в другой раз|"
                     r"next time|remember this|some ?day|"
                     # «мне зашло», «давай повторим», «хочу ещё так» — тоже на будущее (владелец 2026-12-19)
@@ -263,7 +267,10 @@ def future_lines(ctx, since: float) -> list[str]:
 
 @daily("04:40", name="closeness_nightly")
 async def closeness_nightly(ctx):
-    """Ночью — что персоне понравилось в сценах за сутки → memory/близость.md (её вкус копится, а не только владельца)."""
+    """Ночью — что персоне понравилось в сценах за сутки → memory/близость.md (её вкус копится, а не только владельца).
+    Модель — вне замка памяти; под замком только чтение свежего файла и запись (стёрли период за это время — не пишем)."""
+    from core.life import memlock
+    e0 = memlock.epoch()
     log = [e for e in (ctx.db.get("scene:log") or []) if time.time() - e["ts"] < 26 * 3600]
     fut = future_lines(ctx, time.time() - 26 * 3600)
     if not (log or fut) or S.minor(ctx):
@@ -280,25 +287,32 @@ async def closeness_nightly(ctx):
     except ValueError:
         out = {}
     day = S.day(S.his_tz(ctx))
-    add = {"нравится": [str(x) for x in out.get("liked") or [] if str(x).strip()][:3],
+    liked = [x for x in out.get("liked") or [] if isinstance(x, dict) and str(x.get("text") or "").strip()]
+    if len(liked) != len(out.get("liked") or []) or any(x.get("evidence") not in EVIDENCE for x in liked):
+        ctx.db.event("suppressed", what="liked_no_evidence", n=len(out.get("liked") or []))
+    add = {"нравится": [str(x["text"]) for x in liked if x.get("evidence") in EVIDENCE][:3],
            "хочу попробовать": [str(x) for x in out.get("try") or [] if str(x).strip()][:2],
            "на потом": [str(x) for x in out.get("later") or [] if str(x).strip()][:3]}
     if not any(add.values()):
         return
-    txt = cur or TEMPLATE
+    base = cur or TEMPLATE
     for head, items in add.items():
-        old = _section_lines(txt, head)
-        items = [x for x in items if not await _same(ctx, x, old)]   # тот же план другими словами — второй раз не пишем
-        add[head] = items
-        if not items:
-            continue
-        lines = "".join(f"- {x.strip()} ({day})\n" for x in items)
-        if re.search(rf"^##\s*{head}\s*$", txt, re.M | re.I):
-            txt = re.sub(rf"(^##[ \t]*{head}[ \t]*\n)", lambda mm: mm.group(1) + lines, txt, count=1, flags=re.M | re.I)
-        else:
-            txt = txt.rstrip() + f"\n\n## {head}\n{lines}"
-    persona_file(ctx, FILE).write_text(txt, encoding="utf-8")
-    ctx.db.set("scene:log", [])
+        add[head] = [x for x in items if not await _same(ctx, x, _section_lines(base, head))]   # тот же план другими словами — второй раз не пишем
+    async with memlock.lock():
+        if memlock.epoch() != e0:
+            ctx.db.event("suppressed", what="closeness_forgotten")
+            return
+        txt = ctx.persona.text(FILE) or TEMPLATE                 # файл мог измениться, пока думала модель
+        for head, items in add.items():
+            if not items:
+                continue
+            lines = "".join(f"- {x.strip()} ({day})\n" for x in items)
+            if re.search(rf"^##\s*{head}\s*$", txt, re.M | re.I):
+                txt = re.sub(rf"(^##[ \t]*{head}[ \t]*\n)", lambda mm: mm.group(1) + lines, txt, count=1, flags=re.M | re.I)
+            else:
+                txt = txt.rstrip() + f"\n\n## {head}\n{lines}"
+        persona_file(ctx, FILE).write_text(txt, encoding="utf-8")
+        ctx.db.set("scene:log", [])
     thoughts.post(ctx, "🌙 Близость: записано — " + "; ".join(add["нравится"] + add["хочу попробовать"] + add["на потом"]))
 
 

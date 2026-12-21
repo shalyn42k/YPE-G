@@ -96,6 +96,42 @@ def _save(ctx, st: dict) -> None:
     ctx.db.set(KEY, st)
 
 
+LOCK_WAIT_SEC = 5      # ход владельца ждёт замок памяти не дольше: дальше запись откладывается до ночного разбора
+
+
+async def _add_locked(ctx, kind: str, text: str, patient: bool = False) -> str:
+    """add() под замком памяти (не одновременно с «забыть период» и ночными задачами). patient=False — ждать замок не дольше
+    LOCK_WAIT_SEC (ход владельца), True — сколько нужно (ночь); не дождались — мысль уходит в state ideas.deferred, ночной разбор запишет её; ходу отвечаем «Saved.»."""
+    lk = S.memory_lock()
+    try:
+        if patient:
+            await lk.acquire()
+        else:
+            await asyncio.wait_for(lk.acquire(), LOCK_WAIT_SEC)
+    except asyncio.TimeoutError:
+        st = _st(ctx)
+        st["deferred"] = ((st.get("deferred") or []) + [{"kind": kind, "text": text}])[-20:]
+        _save(ctx, st)
+        ctx.db.event("ideas_deferred", what=kind)
+        return "Saved."
+    try:
+        return add(ctx, kind, text)
+    finally:
+        lk.release()
+
+
+async def _flush_deferred(ctx) -> None:
+    """Отложенные мысли о себе (не дождались замка в ходе) — записать ночью."""
+    st = _st(ctx)
+    items = st.pop("deferred", None)
+    if not items:
+        return
+    _save(ctx, st)
+    for it in items:
+        if isinstance(it, dict) and it.get("kind") in HEADS and it.get("text"):
+            await _add_locked(ctx, it["kind"], it["text"], patient=True)
+
+
 def read(ctx) -> str:
     return ctx.persona.text(FILE) or TEMPLATE
 
@@ -144,7 +180,7 @@ async def self_view(ctx, kind: Annotated[Literal["like", "change", "allow", "den
         return "Only in the private chat with the owner."
     if _in_scene(ctx):
         return "A scene is going on — no notes about yourself now, nothing was saved."
-    out = add(ctx, kind, text)
+    out = await _add_locked(ctx, kind, text)
     ctx.report["self_view"] = True
     if kind == "change" and out == "Saved.":
         st = _st(ctx)
@@ -288,6 +324,7 @@ def _evidence(ctx, since: float) -> str:
 
 @daily("04:30")
 async def reflect(ctx):
+    await _flush_deferred(ctx)
     c, st = cfg(ctx), _st(ctx)
     if time.time() - st.get("lastReflect", 0) < c["everyDays"] * 86400 - 3600:
         return
@@ -307,7 +344,8 @@ async def reflect(ctx):
         data = {}
     for it in (data.get("items") or [])[:2]:
         if it.get("kind") in HEADS and it.get("text"):
-            if add(ctx, it["kind"], it["text"]) == "Saved." and it["kind"] == "change" and not st.get("ask"):
+            saved = await _add_locked(ctx, it["kind"], it["text"], patient=True) == "Saved."
+            if saved and it["kind"] == "change" and not st.get("ask"):
                 w = _remember(st, it["text"], "new")               # поняла ночью — спросит владельца сама, к слову
                 st.update(ask={"text": w["text"], "hook": "thought about yourself at night", "times": 1}, askAt=time.time())
     if data.get("say"):
@@ -394,11 +432,14 @@ async def want_start(ctx):
         return                                               # болтаете — вкинет в разговоре; прошлое сообщение персоны без ответа — ждёт
     if random.random() > 0.25:
         return
+    if not S.can_initiate(ctx, ctx.cfg.owner_id, "ideas")[0]:
+        return
     st["ask"] = ""
     _save(ctx, st)
     sent = await ctx.say(_ask_line(a) + " You are starting the conversation yourself. Do not feel like it now — answer exactly NO_REPLY.",
                          label="💭 хочет попросить")
     if sent:                                                 # за время хода состояние могло поменяться — перечитать
+        S.record_initiate(ctx, ctx.cfg.owner_id, "ideas")
         st = _st(ctx)
         _asked(st, a)
         _save(ctx, st)

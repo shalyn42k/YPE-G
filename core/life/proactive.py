@@ -53,7 +53,7 @@ def pick_format(ctx) -> tuple[str, str]:
 DAY_MOODS = [(20, 0.0, "тихий день"), (25, 0.6, "так себе"), (40, 1.0, "обычный"), (15, 1.8, "болтливый")]
 DEFAULT_REASONS = [
     "you are bored", "just ask how their day is going", "tell a small thing from your day (within the facts about yourself, "
-    "check the life-log)", "just ask where they are", "a friendly joke at them, no flirting",
+    "check your day plan)", "just ask where they are", "a friendly joke at them, no flirting",
     "you saw something funny and want to tell",
     "send a photo of yourself from the gallery (media_send kind \"me\") and a couple of words",
     "send something they sent you before (media_send kind \"other\") — to recall it",
@@ -177,7 +177,7 @@ async def proactive(ctx):
     if cap and flood.unanswered(ctx) >= cap:          # тот же лимит, что срежет отправку, — до модели, а не после
         thoughts.decision(ctx, "proactive", "skip", f"уже {cap} сообщений подряд без ответа — ждёт ответа")
         return save()
-    if unans and not (wake_up and unans == 1) and not sore:
+    if unans and not (wake_up and unans == 1):        # обида только поднимает шанс, лестницу «без ответа» не снимает
         wait = ignored_wait(cfg, unans, her_last)
         if wait is None:
             thoughts.decision(ctx, "proactive", "skip", f"уже {unans} сообщений без ответа — хватит, ждёт ответа")
@@ -187,6 +187,8 @@ async def proactive(ctx):
                                                         f"чем через {wait:.0f} ч после последнего")
             return save()
     if ctx.engine.busy(owner):
+        return save()
+    if not S.can_initiate(ctx, owner, "wake_up" if wake_up else "proactive")[0]:
         return save()
     if not wake_up:
         quiet = S.quiet_now(ctx)
@@ -204,7 +206,7 @@ async def proactive(ctx):
     else:
         roll = 1.0
 
-    st["sent"] += 1
+    st["sent"] += 1                                   # дневной счёт — попытки (в том числе NO_REPLY), как было
     st["last"] = time.time()
     if after_talk:
         st["afterTalkFor"] = a.get("last")
@@ -216,7 +218,7 @@ async def proactive(ctx):
     idea = ""
     if sore:
         reason = sore
-        grudge.owner_dm_done(ctx)
+        sore_ig = grudge.ignoring(ctx, owner)             # эпизод — до отправки: после неё последнее в личке её же сообщение
     elif unans:
         reason = ("the owner has not answered your last message yet. Do not start with their silence and do not count "
                   "hours: write about your own things — what is going on with you, something funny or from what you talked "
@@ -249,10 +251,14 @@ async def proactive(ctx):
     thoughts.decision(ctx, "proactive", "write", ("после сна — сообщение" if wake_up else f"первое сообщение (повод: {reason[:60]})")
                       + (f" · {fmt}" if fmt != "текст" else ""))
     tz = S.his_tz(ctx)
-    await ctx.say("\n".join([
+    said = await ctx.say("\n".join([
         f"It is {S.hm(tz)}, {S.weekday(tz)}. You felt like writing to the owner first. Rough occasion: {reason}.",
         how or "Write like a living person, in your own style: 1–3 short bubbles (a blank line between them). No template \"hi, how are you\".",
         "Do not repeat how you started the previous times.",
         "If writing now is odd — you just chatted, they asked not to be pinged, or you already wrote first and they did not "
         "answer (then at most a short \"hello?\" or stay silent) — reply exactly NO_REPLY.",
     ]), label="✍️ пишет первой")
+    if said:                                          # st после долгой отправки не пишем: mood.py пишет тот же ключ
+        S.record_initiate(ctx, owner, "wake_up" if wake_up else "proactive")
+    if sore and said:                                 # повод сгорает только если сообщение ушло (NO_REPLY / срезано — остаётся)
+        grudge.owner_dm_done(ctx, sore_ig)

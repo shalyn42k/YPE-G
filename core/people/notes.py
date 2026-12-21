@@ -7,7 +7,6 @@
 """
 from __future__ import annotations
 
-import datetime as dt
 import json
 import re
 import time
@@ -26,6 +25,7 @@ FILES = {"person": ("memory/друзья.md", "# Друзья и знакомы�
          "group": ("memory/группы.md", "# Группы\n\nЧаты, где я есть: кто там, о чём говорят, какие там шутки и правила. "
                                        "Коротко, по пунктам, с датой.\n")}
 MAX_SECTION = 2500
+DATE_HEAD = re.compile(r"^\d{4}-\d{2}-\d{2}\s*[:—–-]?\s*")
 
 
 def _read(ctx, kind: str) -> str:
@@ -46,18 +46,42 @@ def section(ctx, chat_or_user: int) -> str:
     return sec[1][-MAX_SECTION:] if sec else ""
 
 
+def fit(line: str, n: int) -> str | None:
+    """Строка не длиннее n: слишком длинную режем по концу предложения; нет такого места — None (обрывок не пишем)."""
+    if len(line) <= n:
+        return line
+    cut = max(line.rfind(c, 0, n) for c in ".!?…")
+    return line[:cut + 1] if cut >= n // 2 else None
+
+
 def append_note(ctx, about: int, text: str, name: str = "") -> str:
     if about == ctx.cfg.owner_id:
         return "Not about the owner — that goes to MEMORY.md (done automatically at night)."
     kind = "group" if about < 0 else "person"
     name = (name or ctx.cfg.who(about)).replace("\n", " ")[:80]
-    lines = [l.strip().lstrip("-• ").strip() for l in str(text).strip().split("\n") if l.strip()]
+    # модель часто начинает строку со своей даты — дата ставится кодом (по поясу персоны), своя срезается
+    lines = [DATE_HEAD.sub("", l.strip().lstrip("-• ").strip()).strip() for l in str(text).strip().split("\n") if l.strip()]
+    lines = [l for l in lines if l]
     if not lines:
         return "Empty — nothing to write."
-    today = dt.date.today().isoformat()
-    add = "\n".join(f"- {today}: {l[:400]}" for l in lines[:10])
+    today = S.day(S.her_tz(ctx))
     cur = _read(ctx, kind)
     m = re.search(rf"^## .+? · id {about}\b[^\n]*\n(.*?)(?=^## |\Z)", cur, re.M | re.S)
+    have = {DATE_HEAD.sub("", x.strip().lstrip("-• ").strip()).strip().casefold() for x in (m.group(1).splitlines() if m else [])}
+    fresh, seen = [], set()
+    for l in lines[:10]:
+        l = fit(l, 400)
+        if l is None:
+            ctx.db.event("suppressed", what="note_long", about=about)
+            continue
+        k = l.casefold()
+        if k not in have and k not in seen:
+            fresh.append(l)
+            seen.add(k)
+    if not fresh:
+        return "Saved."                                # такая строка в разделе уже есть
+    lines = fresh
+    add = "\n".join(f"- {today}: {l}" for l in lines)
     if m:
         body = m.group(1).rstrip("\n")
         new = cur[:m.start(1)] + (body + "\n" if body else "") + add + "\n\n" + cur[m.end(1):].lstrip("\n")
@@ -143,7 +167,8 @@ async def people_recall(ctx, query: Annotated[str, "name, username, id or topic"
 NIGHT_PROMPT = """You are {name}. Below is one chat over the last day ({where}) and what you have already written.
 Write out ONLY what is new and worth remembering, briefly, as points: who is who (names, usernames, how they are related),
 what they live by, what was agreed, recurring jokes and topics, how they treat you. Do not repeat what is already written.
-Invent nothing. Do not write about {owner} (the owner has a separate memory). Write in the language of what is already
+Invent nothing. Do not write about {owner} (the owner has a separate memory). {no_record}
+Write in the language of what is already
 written (if nothing is — in the language of the chat).
 Return STRICTLY JSON: {{"group": "points about the chat itself or an empty string", "people": {{"<id>": "points about the person"}}}}
 (for a private chat — only "people" with the other person's id).
@@ -152,6 +177,7 @@ Return STRICTLY JSON: {{"group": "points about the chat itself or an empty strin
 
 @daily("04:45", name="people_nightly")
 async def people_nightly(ctx):
+    from core.life import memlock
     since = time.time() - 26 * 3600
     owner = ctx.cfg.owner_id
     chats = [r[0] for r in ctx.db.conn.execute(
@@ -159,6 +185,7 @@ async def people_nightly(ctx):
         (since, owner, int(ctx.cfg.get("behavior.peopleNightlyChats", 10)))).fetchall()]
     done = []
     for chat in chats:
+        e0 = memlock.epoch()                       # стёрли период, пока ждали модель, — результат выбросим
         rows = ctx.db.conn.execute("SELECT * FROM messages WHERE chat_id=? AND ts>? ORDER BY ts",
                                    (chat, since)).fetchall()[-400:]
         name = ctx.cfg.get("persona.name", "the persona")
@@ -175,7 +202,7 @@ async def people_nightly(ctx):
         where = f"group «{ctx.cfg.who(chat)}»" if chat < 0 else f"private chat with {ctx.cfg.who(chat)}"
         try:
             r = await ctx.engine.llm.chat(ChatRequest(
-                system=NIGHT_PROMPT.format(name=name, where=where, owner=S.owner_name(ctx), not_me=NOT_ME),
+                system=NIGHT_PROMPT.format(name=name, where=where, owner=S.owner_name(ctx), not_me=NOT_ME, no_record=S.NO_RECORD),
                 messages=[{"role": "user", "content": f"=== Already written ===\n{known}\n\n=== The chat ===\n{convo}"}],
                 max_tokens=5000), role="service")
             m = re.search(r"\{.*\}", r.text or "", re.S)
@@ -184,18 +211,22 @@ async def people_nightly(ctx):
             ctx.db.event("job_error", job="people_nightly", chat=chat, error=str(e))
             continue
         n = 0
-        if chat < 0 and isinstance(data.get("group"), str) and data["group"].strip():
-            append_note(ctx, chat, data["group"])
-            n += 1
-        for pid, text in (data.get("people") or {}).items():
-            try:
-                pid = int(pid)
-            except ValueError:
+        async with memlock.lock():                 # замок — только на запись
+            if memlock.epoch() != e0:
+                ctx.db.event("suppressed", what="people_forgotten", chat=chat)
                 continue
-            if pid in ids or pid == chat:
-                if isinstance(text, str) and text.strip():
-                    append_note(ctx, pid, text)
-                    n += 1
+            if chat < 0 and isinstance(data.get("group"), str) and data["group"].strip():
+                append_note(ctx, chat, data["group"])
+                n += 1
+            for pid, text in (data.get("people") or {}).items():
+                try:
+                    pid = int(pid)
+                except ValueError:
+                    continue
+                if pid in ids or pid == chat:
+                    if isinstance(text, str) and text.strip():
+                        append_note(ctx, pid, text)
+                        n += 1
         if n:
             done.append(f"{where}: {n}")
     if done:

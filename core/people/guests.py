@@ -15,10 +15,10 @@ import re
 import time
 from typing import Annotated
 
-from app.engine import Gate
+from app.channels.base import Incoming
+from app.engine import Ctx, Gate
 from app.llm.base import ChatRequest, LLMError
 from app.render import media_text, row_line
-from app.text import split_bubbles
 from app.skills import every, hook, tool
 from core.chat.scene import section
 from core.debug import thoughts
@@ -174,11 +174,13 @@ async def snitch(ctx):
         fresh = [r for r in ctx.db.recent_messages(int(gid), 30) if r["direction"] == "in" and r["ts"] > seen]
         if not fresh or now - fresh[-1]["ts"] > 60 * 60:
             continue   # старое (догнала после перезапуска и т.п.) — «только что» уже неправда; расскажет в разговоре, если к месту
+        if not S.can_initiate(ctx, ctx.cfg.owner_id, "snitch")[0]:
+            continue
         st.setdefault("seen", {})[gid] = now
         st["last"] = now
         ctx.db.set("snitch", st)
         thoughts.decision(ctx, "snitch", "write", f"может рассказать про {name}")
-        await ctx.say("\n".join([
+        said = await ctx.say("\n".join([
             f"{name} wrote to you ({ago(ctx, fresh[-1]['ts'])}) — the chat is in your notes, under other chats, with "
             "the time on each line.",
             "Tell only what is really there (and what you really answered) — invent nothing.",
@@ -193,6 +195,8 @@ async def snitch(ctx):
             "Optional: if there is nothing interesting or you already told the owner (see your conversation above) — "
             "answer exactly NO_REPLY.",
         ]), label=f"🗣 про {name}", foreign=True, extra_tools=("forward_from", "media_send"))   # their words are in the notes
+        if said:
+            S.record_initiate(ctx, ctx.cfg.owner_id, "snitch")
 
 
 # --- группы ---------------------------------------------------------------------------
@@ -372,7 +376,7 @@ def _drafts(ctx):
 async def group_outgoing(ctx, text: str) -> str:
     if not ctx.is_group:
         return text
-    draft = re.sub(r"\[\[[^\]]*\]\]\s*", "", text)
+    draft = re.sub(r"\[\[(?!\s*reply_to)[^\]]*\]\]\s*" if ctx.report.get("keep_reply_tag") else r"\[\[[^\]]*\]\]\s*", "", text)
     draft = re.sub(r"[ \t]+/[ \t]+", "\n", draft)
     draft = re.sub(r"\n{2,}", "\n", draft).strip()
     if not draft or ctx.report.get("group_direct") or not ctx.cfg.get("behavior.group.approval", False):
@@ -406,22 +410,33 @@ async def group_send(ctx, text: Annotated[str, "what to send"],
     as separate messages."""
     if ctx.is_group or not ctx.is_owner:
         return "This is only possible as agreed with the owner in the private chat."
-    groups = [int(g) for g in ctx.cfg.get("people.groups", {})] + [r[0] for r in ctx.db.conn.execute(
-        "SELECT DISTINCT chat_id FROM messages WHERE chat_id<0").fetchall()]
+    groups = S.known_groups(ctx)
     target = chat
     if target not in groups:                  # без chat или чужой id — не угадываем группу
         names = ", ".join(dict.fromkeys(f"{ctx.cfg.who(g)} ({g})" for g in groups)) or "none known"
         return f"Name the group explicitly: one of {names}. Nothing was sent."
-    lines = [b.text for b in split_bubbles(re.sub(r"\[\[[^\]]*\]\]\s*", "", text), max_parts=6)]
-    if not lines:
+    text = re.sub(r"\[\[[^\]]*\]\]\s*", "", text).strip()
+    if not text:
         return "Empty text — nothing to send."
-    import asyncio
-    for i, l in enumerate(lines):
-        await ctx.channel.typing(target, True)
-        await asyncio.sleep(min(4.0, 0.8 + len(l) * 0.04))
-        rt = reply_to if (reply_to and i == 0) else None
-        mid = await ctx.channel.send_text(target, l, reply_to=rt)
-        ctx.db.add_message(target, "out", l, tg_id=mid, reply_to=rt)
+    from core.core import filters
+    tier = ctx.engine.tier_of(target)
+    rows = ctx.db.conn.execute("SELECT * FROM messages WHERE chat_id=? AND direction='in' ORDER BY ts DESC, id DESC LIMIT 10",
+                               (target,)).fetchall()[::-1]
+    seen = Ctx(ctx.engine, target, tier, None, [Incoming(chat_id=target, sender_id=r["sender_id"] or 0, text=r["text"] or "",
+                                                          msg_id=r["tg_id"], ts=r["ts"], is_group=True) for r in rows])
+    text = filters.no_parrot(seen, text)       # the echo filters look at the last lines of the group (not as a batch of the send)
+    if not text:
+        return "Nothing was sent (it repeats what someone just wrote in the group)."
+    if reply_to:
+        text = f"[[reply_to:{int(reply_to)}]] {text}"
+    # the same outgoing filters as any reply (no_leak, tool markup, …); the owner's own words, so no draft to approve
+    gc = Ctx(ctx.engine, target, tier, None, [])
+    gc.report["hidden"] = ctx.report.get("hidden")
+    gc.report["group_direct"] = True
+    gc.report["keep_reply_tag"] = True                      # group_outgoing keeps [[reply_to:N]] for this one
+    sent = await ctx.engine.deliver(gc, text)
+    if not sent:
+        return "Nothing was sent (the text was held back by the filters)."
     ctx.db.set("group_drafts", [x for x in (ctx.db.get("group_drafts", []) or []) if x["chat"] != target])   # только этой группы
     return "Sent to the group."
 
@@ -459,13 +474,15 @@ async def tell_owner_about_join(ctx, info):
         ctx.db.delete("join:via_link")
         ctx.db.set("join:note", {"text": text, "at": time.time()})   # ответит в ходе на сообщение владельца со ссылкой
         return
-    if S.asleep(ctx.db):
-        ctx.db.set("join:note", {"text": text, "at": time.time()})
+    if S.asleep(ctx.db) or not S.can_initiate(ctx, ctx.cfg.owner_id, "join")[0]:
+        ctx.db.set("join:note", {"text": text, "at": time.time()})        # скажет в разговоре
         return
     thoughts.decision(ctx, "join", "write", f"осмотр «{info['title']}»")
-    await ctx.say(text + "\nIf you want — tell the owner briefly in your own words (what chat it is, first impression). "
+    said = await ctx.say(text + "\nIf you want — tell the owner briefly in your own words (what chat it is, first impression). "
                   "Only what is visible above, no inventions. Not interesting — answer exactly NO_REPLY.",
                   label=f"🚪 вход в «{info['title']}»", foreign=True)   # title and messages are written by others
+    if said:
+        S.record_initiate(ctx, ctx.cfg.owner_id, "join")
 
 
 @hook("notes", order=37)

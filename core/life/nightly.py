@@ -28,6 +28,9 @@ Return STRICTLY a JSON object with these fields (strings; a field that does not 
 "summary": 3–5 points «- …» — summary of the day {day} (no heading).{rel}{budget}
 Write in the language your memory files are already written in. Invent nothing about {owner} — only what was in the
 conversations.
+A preference or a rule about {owner} ("likes", "dislikes", "wants it like this") goes in only if it happened at least
+twice or {owner} said it directly; one episode is not a rule.
+{no_record}
 In groups "Name → Whom" is whom the message is addressed to. {not_me}"""
 
 # плагин relationship: журнал и очки отношений ведутся только когда он включён
@@ -92,20 +95,37 @@ def absence(ctx, tz: str) -> str | None:
 
 
 def grudges(ctx, tz: str) -> str | None:
-    """Эпизоды «не отвечал мне в личке, а в группе писал» (core/life/grudge.py) — строкой в журнал отношений, −points."""
+    """Эпизоды «не отвечал мне в личке, а в группе писал» (core/life/grudge.py) — строкой в журнал отношений, −points.
+    Не чаще одной записи в сутки (самый долгий эпизод дня) и только если эпизод на деле кончился без ответа дольше minH:
+    длина считается по базе (до его первого ответа в личке или до сейчас). points = 0 — ни строки, ни очков."""
     log = ctx.db.get("grudge:log", []) or []
     text = _read(ctx, "memory/relationship.md")
     if not log or not text.startswith("---") or not re.search(r"^points:", text, re.M):
         return None
     from core.life.grudge import cfg
-    pen = int(cfg(ctx)["points"]) * len(log)
+    c = cfg(ctx)
+    ctx.db.set("grudge:log", [])                       # разобрано в любом случае: не копится до следующей ночи
+    if int(c["points"]) <= 0:
+        return None
+    best: dict[str, dict] = {}
+    for e in log:
+        hours = float(e["hours"])
+        if e.get("ep"):
+            ans = ctx.db.conn.execute("SELECT MIN(ts) FROM messages WHERE chat_id=? AND direction='in' AND ts>?",
+                                      (ctx.cfg.owner_id, e["ep"])).fetchone()[0]
+            hours = ((ans or time.time()) - e["ep"]) / 3600
+        d = S.day(tz, e["ts"])
+        if hours >= float(c["minH"]) and hours > best.get(d, {}).get("hours", 0):
+            best[d] = {**e, "hours": hours}
+    if not best:
+        return None
+    pen = int(c["points"]) * len(best)
     text = re.sub(r"^points:\s*(-?\d+)", lambda m: f"points: {int(m.group(1)) - pen}", text, count=1, flags=re.M)
-    lines = [f"- {S.day(tz, e['ts'])} — владелец не отвечал мне в личке ~{e['hours']:.0f} ч, а в «{e['group']}» писал — обидно "
-             f"(−{int(cfg(ctx)['points'])})" for e in log]
+    lines = [f"- {d} — владелец не отвечал мне в личке ~{e['hours']:.0f} ч, а в «{e['group']}» писал — обидно "
+             f"(−{int(c['points'])})" for d, e in sorted(best.items())]
     _bak(ctx, "memory/relationship.md")
     persona_file(ctx, "memory/relationship.md").write_text(text.rstrip() + "\n" + "\n".join(lines) + "\n", encoding="utf-8")
-    ctx.db.set("grudge:log", [])
-    return f"отношения: обиды за игнор ×{len(log)}, −{pen}"
+    return f"отношения: обиды за игнор ×{len(best)}, −{pen}"
 
 
 MEM_KEEP = 0.6   # новый MEMORY.md короче 60% старого — не принимаем (модель пересказала вместо правки)
@@ -120,6 +140,8 @@ MEMORY.md (shrinking by more than a third is allowed, but only by moving):
 
 @daily("04:30", name="nightly_memory")
 async def nightly_memory(ctx):
+    from core.life import memlock
+    e0 = memlock.epoch()                           # стёрли период, пока ждали модель, — результат выбросим
     tz = S.his_tz(ctx)
     since = time.time() - 26 * 3600
     # чат владельца и личные чаты целиком; группы — только те, где персона сама говорила (остальное разбирает записная книжка)
@@ -129,6 +151,8 @@ async def nightly_memory(ctx):
     owner = ctx.cfg.owner_id
     from app.plugins import active
     gone = ", ".join(x for x in (absence(ctx, tz), grudges(ctx, tz)) if x) if active(ctx, "relationship") else None
+    if not active(ctx, "relationship") and ctx.db.get("grudge:log"):
+        ctx.db.set("grudge:log", [])                  # «отношений» нет — журнал обид не копится до их включения
     if not any(r["chat_id"] == owner for r in rows):
         thoughts.post(ctx, "🌙 Ночная память: за сутки разговоров с ним не было" + (f" — {gone}." if gone else " — ничего не меняю."))
         if gone:
@@ -161,7 +185,7 @@ async def nightly_memory(ctx):
     lim = int(ctx.cfg.get("memory.budget") or 0)      # лимит MEMORY.md в символах; 0 — без лимита, как раньше
     try:
         r = await ctx.engine.llm.chat(ChatRequest(
-            system=(PROMPT.format(name=name, owner=oname, day=yday, rel=REL.format(today=today) if rel_on else "", not_me=NOT_ME,
+            system=(PROMPT.format(name=name, owner=oname, day=yday, rel=REL.format(today=today) if rel_on else "", not_me=NOT_ME, no_record=S.NO_RECORD,
                                                   budget=BUDGET.format(n=lim, cur=len(files["MEMORY.md"])) if lim else "")),
             messages=[{"role": "user", "content": body}], max_tokens=8000, reasoning="none"), role="service")
         out = _parse(r.text)
@@ -169,6 +193,20 @@ async def nightly_memory(ctx):
         thoughts.post(ctx, f"🌙 Ночная память: не вышло ({e}) — файлы не тронуты.")
         ctx.db.event("job_error", job="nightly_memory", error=str(e))
         return
+    async with memlock.lock():                     # замок — только на запись; модель — выше, снаружи
+        if memlock.epoch() != e0:
+            thoughts.post(ctx, "🌙 Ночная память: пока модель думала, стёрли период — результат выброшен, файлы не тронуты.")
+            ctx.db.event("nightly", done=["discarded: a period was forgotten meanwhile"])
+            return
+        _write(ctx, out, files, gone, lim, rel_on, yday, today)
+
+
+def _write(ctx, out: dict, files: dict, gone, lim: int, rel_on: bool, yday: str, today: str) -> None:
+    """Запись результата ночной модели в файлы (под замком памяти). Файл, который поменяли, пока модель думала, не затираем."""
+    for key, rel in (("memory", "MEMORY.md"), ("relationship", "memory/relationship.md")):
+        if (key == "memory" or rel_on) and _read(ctx, rel) != files[rel] and out.get(key) is not None:
+            out[key] = None
+            thoughts.post(ctx, f"🌙 Ночная память: {rel} поменяли во время разбора — не перезаписан.")
     done = [gone] if gone else []
     mem = out.get("memory")
     arch = out.get("archive") if lim else None

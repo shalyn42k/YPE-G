@@ -2,8 +2,8 @@
   "name": "attitude",
   "title": "💢 Grudges",
   "summary": "Remembers who was rude or kind to the persona in any chat — mockery, rudeness, compliments, apologies. Gets hurt if you ignore the persona's DMs and write elsewhere; can complain to you about others.",
-  "description": "Обиды и хорошее — в одном месте. На других: кто задел персону или был к ней хорош в любом чате (насмешки, наезды, комплименты, извинения) — помнит надолго, в разговоре с этим человеком знает, что было; подкол, на который персона отшутилась, — не обида; сильно или не впервые — разбирается сама или жалуется тебе. На тебя за игнор (plugins.attitude.ignore): ты не отвечаешь персоне в личке, а в группе пишешь — она это видит: может поддеть при всех или упрекнуть в личке; со «Стадиями отношений» — минус очки. Как реагировать — реакции.md персоны. Настройки plugins.attitude: complainAt, cooldownMin, decayDays, checkMin; ignore: {enabled, minH, groupChance, dmChance, points, cooldownH, settleSec}.",
-  "version": "1.4.2",
+  "description": "Обиды и хорошее — в одном месте. На других: кто задел персону или был к ней хорош в любом чате (насмешки, наезды, комплименты, извинения) — помнит надолго, в разговоре с этим человеком знает, что было; подкол, на который персона отшутилась, — не обида; сильно или не впервые — разбирается сама или жалуется тебе. На тебя за игнор (plugins.attitude.ignore): ты не отвечаешь персоне в личке, а в группе пишешь — она это видит: может поддеть при всех или упрекнуть в личке; со «Стадиями отношений» — минус очки. Как реагировать — реакции.md персоны. Настройки plugins.attitude: complainAt, cooldownMin, decayDays, checkMin, hurtSay (1: с какой накопленной обиды v2 говорит «сказать», что она обижена), hurtCap (3: потолок накопленной обиды, шкала 0–3); ignore: {enabled, minH, groupChance, dmChance, points, cooldownH, settleSec}.",
+  "version": "1.5.0",
   "engine": ">=0.4",
   "defaults": {
     "plugins": {
@@ -12,6 +12,8 @@
         "cooldownMin": 30,
         "decayDays": 2,
         "checkMin": 2,
+        "hurtSay": 1,
+        "hurtCap": 3,
         "ignore": {
           "enabled": true,
           "minH": 3.0,

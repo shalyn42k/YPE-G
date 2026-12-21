@@ -80,15 +80,19 @@ async def busy_pending(ctx):
         return
     if ctx.engine.busy(ctx.cfg.owner_id):
         return
+    if not S.can_initiate(ctx, ctx.cfg.owner_id, "busy")[0]:
+        return
     ctx.db.set("busy", {**b, "pending": False, "nextReplyAt": 0})
     thoughts.decision(ctx, "busy", "write", "ответ на накопившееся")
-    await ctx.say("\n".join([
+    said = await ctx.say("\n".join([
         f"You are busy ({b.get('why')}), but you have a minute." if busy_now else "You are free now.",
         "While you were busy, the owner wrote to you (see their latest messages above that you have not answered yet). "
         "Answer them now — briefly, like someone glancing at the phone between things: one or two messages for all of "
         "it, replies to specific ones. You may mention in passing that you are busy. If there is nothing left to answer — "
         "reply exactly NO_REPLY.",
     ]), label="⏸ ответ после занятости")
+    if said:
+        S.record_initiate(ctx, ctx.cfg.owner_id, "busy")
 
 
 @hook("signals", order=25)

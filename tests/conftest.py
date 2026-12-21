@@ -21,3 +21,11 @@ def instant_status(monkeypatch):
             d = 0
         return await real(d, *a, **k)
     monkeypatch.setattr(E.asyncio, "sleep", sleep)
+
+
+@pytest.fixture(autouse=True)
+def day_time(monkeypatch):
+    """Quiet hours do not depend on the clock the tests run at (the persona's tz can be at 5 a.m. right now): a test that
+    needs them sets core.life.state.quiet_now itself."""
+    from core.life import state as S
+    monkeypatch.setattr(S, "quiet_now", lambda ctx: False)

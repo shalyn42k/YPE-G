@@ -79,7 +79,8 @@ async def catch(ctx, report):
     items = [p for p in st.get("items", []) if p["status"] == "open"]
     if any(p["what"].lower() == what.lower() for p in items):
         return
-    items.append({"what": what, "said": text[:200], "at": time.time(), "due": time.time() + mins * 60, "status": "open"})
+    items.append({"what": what, "said": text[:200], "at": time.time(), "due": time.time() + mins * 60, "status": "open",
+                  "asked": time.time() - (ctx.db.get(f"owner_asked:{ctx.chat_id}") or 0) < 600})   # просили в последние минуты (метку ставит ядро)
     st["items"] = items[-10:]
     _save(ctx, st)
     thoughts.decision(ctx, "promises", "remember", f"{what} — через {mins} мин")
@@ -118,6 +119,7 @@ def promise_signal(ctx):
             + "; ".join(f"{p['what']} — by {S.hm(tz, p['due'])}" for p in items)) if items else None
 
 
+TIMED = re.compile(r"\b(?:в|к|at|by)\s*\d{1,2}(?::\d\d)?\b|\b\d{1,2}:\d\d\b", re.I)   # час назван: «в 7», «at 18:30»
 PHOTO = re.compile(r"фот|селфи|сним|photo|pic", re.I)   # откровенные просьбы — words.md «## nude_ask»
 
 
@@ -129,6 +131,11 @@ async def keep(ctx):
     if not due or S.asleep(ctx.db) or ctx.db.get(f"pause:{ctx.cfg.owner_id}"):
         return
     p = due[0]
+    timed = bool(TIMED.search(f"{p['said']} {p['what']}"))      # назвала час — пишет и в тихие часы; «потом/завтра» — нет
+    reason = "promise_timed" if timed else "promise"
+    if not ((p.get("asked") and S.core_initiate_ok(ctx, ctx.cfg.owner_id, "asked")[0])      # просил сам — ядро пускает мимо лимитов
+            or S.can_initiate(ctx, ctx.cfg.owner_id, reason)[0]):
+        return                                      # повторим через 5 минут
     st = _st(ctx)
     for q in st.get("items", []):
         if q["at"] == p["at"]:
@@ -140,12 +147,14 @@ async def keep(ctx):
     photo = bool(PHOTO.search(p["what"]) or (nude and nude.search(p["what"])))
     if photo:                                   # обещала фото — на этот ход открыть персоне и «флирт» (галерея сама решит)
         ctx.db.set("flirt:allow", {"until": now + 600, "why": "обещание"})
-    await ctx.say("\n".join([
+    said = await ctx.say("\n".join([
         f"You promised the owner: {p['what']} (you wrote then: «{p['said']}»)." + (" The deadline has passed." if late else " Now is the time."),
         "Decide yourself, like a living person: do it now (promised a photo — send it), or bring it up your own way, "
         "or honestly say it is not working out and when it will be. No long excuses, 1–3 short messages.",
         "Already did it earlier (visible in the chat) — answer exactly NO_REPLY.",
     ]), label="🤝 обещание")
+    if said:
+        S.record_initiate(ctx, ctx.cfg.owner_id, reason)
     if photo and not ctx.db.conn.execute(
             "SELECT 1 FROM messages WHERE chat_id=? AND direction='out' AND ts>=? AND text LIKE '[фото%'",
             (ctx.cfg.owner_id, now)).fetchone():

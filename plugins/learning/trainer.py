@@ -527,7 +527,7 @@ async def trainer_tick(ctx):
     idle = (time.time() - st.get("last", 0)) / 60
     over = st.get("ended") or idle >= c["idleMin"] or not st.get("topic")
     gap = min(c["gapMin"] * 2 ** st.get("ignored", 0), 180)
-    if over and idle >= gap:
+    if over and idle >= gap and S.can_initiate(ctx, ctx.cfg.owner_id, "trainer")[0]:
         await start_topic(ctx)
 
 

@@ -9,9 +9,11 @@
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
 import time
+from zoneinfo import ZoneInfo
 
 from app.llm.base import ChatRequest, LLMError
 from app.persona import persona_file
@@ -23,7 +25,7 @@ from core.life import state as S
 PROMPT = """You are {name}. You keep a short diary of your day. Below are fresh messages from your chats (each chat
 separately; "you" is you). For each chat write 0–2 lines in the first person, short and human: what happened, who
 said/asked what, what you answered, what is worth remembering (news, plans, agreements, jokes, who went at whom). Empty
-small talk with no point — 0 lines. Write each line in the language of that chat.
+small talk with no point — 0 lines. Each line is ONE sentence, at most 200 characters. Write each line in the language of that chat.
 In every sentence say who did it: "I wrote to <name> first and asked…", "<name> wrote to me and asked…", "{owner} asked
 me…". Never without a subject ("Wrote to <name>", "Asked…") — later nobody can tell who wrote to whom. Who started the
 conversation — only as the chat's "started:" line says; if it says the conversation began earlier, do not write who
@@ -37,6 +39,7 @@ secrets, what they confided in you) or something a person told you in secret. Ev
 your mood, what you did) — false.
 "Name → Whom" — whom the message is addressed to (by reply, @username); "→ probably Whom" — a guess.
 {not_me}
+{no_record}
 Return STRICTLY JSON: {{"entries": [{{"chat": <chat id>, "text": "...", "private": false, "mine": false}}]}}
 "mine": true if the entry describes something you did yourself (answered, wrote, joked…); false if it only reports what others said or did."""
 
@@ -54,6 +57,52 @@ def own_lines(ctx, chat: int, before: float, n: int = 3) -> list[str]:
         if len(out) >= n:
             break
     return out[::-1]
+
+
+MAX_LEN = 300     # длиннее — запись не пишем целиком (обрывок хуже отсутствия)
+DEDUP_SEC = 6 * 3600
+
+
+def _norm(text: str) -> str:
+    return " ".join(re.sub(r"[^\w\s]", " ", text.casefold()).split())
+
+
+def strip_author(text: str, names) -> str:
+    """Срезает ведущее «<имя>:» — модель иногда начинает запись с имени автора строки. Имена — участников куска
+    (структурно: сравнение с известными именами, а не разбор слов)."""
+    head, sep, rest = text.partition(":")
+    h = head.strip().casefold()
+    if sep and rest.strip() and h and any(h == n or h == n.split()[0] for n in names if n):
+        return rest.strip()
+    return text
+
+
+def seen_recently(ctx, chat: int, text: str, label_: str, tz: str, now: float) -> bool:
+    """Та же запись (по нормализованному тексту) в этом чате за последние 6 ч — в state или в файле дня."""
+    key = _norm(text)
+    if any(e["chat"] == chat and now - e["ts"] < DEDUP_SEC and _norm(e["text"]) == key for e in (ctx.db.get("journal", []) or [])):
+        return True
+    cur = ctx.persona.text(f"memory/день-{S.day(tz, now)}.md") or ""
+    mins = int(S.hm(tz, now)[:2]) * 60 + int(S.hm(tz, now)[3:5])
+    for ln in cur.splitlines():
+        m = re.match(rf"- (?:(\d{{4}}-\d{{2}}-\d{{2}}) )?(\d\d):(\d\d) {re.escape(label_)}: (.*?)(?: \[private\])?$", ln)
+        if not m or _norm(m[4]) != key:
+            continue
+        if m[1]:                                   # полное время события — сравниваем точно
+            at = _line_dt(tz, m[1], m[2], m[3])
+            if at is not None and 0 <= now - at < DEDUP_SEC:
+                return True
+        elif 0 <= mins - (int(m[2]) * 60 + int(m[3])) < DEDUP_SEC // 60:
+            return True
+    return False
+
+
+def _line_dt(tz: str, day: str, hh: str, mm: str) -> float | None:
+    try:
+        d = dt.date.fromisoformat(day)
+        return dt.datetime(d.year, d.month, d.day, int(hh), int(mm), tzinfo=ZoneInfo(tz)).timestamp()
+    except ValueError:
+        return None
 
 
 def _cfg(ctx) -> dict:
@@ -76,7 +125,8 @@ def _write_file(ctx, new: list[dict]) -> None:
     tz = S.his_tz(ctx)
     rel = f"memory/день-{S.day(tz)}.md"
     cur = ctx.persona.text(rel) or f"# Day {S.day(tz)}\n\nShared memory of all chats ([private] — the owner's personal matters, not told to others).\n\n"
-    persona_file(ctx, rel).write_text(cur + "".join(f"- {S.hm(tz, e['ts'])} {e['label']}: {e['text']}{' [private]' if e['private'] else ''}\n" for e in new),
+    # файл назван по дню записи, а событие могло быть вчера вечером (запись после полуночи): время в строке — полное
+    persona_file(ctx, rel).write_text(cur + "".join(f"- {S.day(tz, e['ts'])} {S.hm(tz, e['ts'])} {e['label']}: {e['text']}{' [private]' if e['private'] else ''}\n" for e in new),
                                      encoding="utf-8")
 
 
@@ -98,10 +148,12 @@ def started(ctx, chat: int, rows, oname: str) -> str:
 
 @every("2m")
 async def journal_tick(ctx):
+    from core.life import memlock
     c = _cfg(ctx)
     if not c.get("enabled", True):
         return
     now = time.time()
+    e0 = memlock.epoch()                           # стёрли период, пока ждали модель, — результат выбросим
     cur = ctx.db.get("journal:cursor", {}) or {}
     from core.chat.memes import source_chats
     skip = source_chats(ctx)
@@ -126,11 +178,14 @@ async def journal_tick(ctx):
     tz = S.his_tz(ctx)
     oname = S.owner_name(ctx)
     parts = []
+    names: dict[int, set[str]] = {}
     for chat, rows in todo:
         lines = []
+        nm = names.setdefault(chat, {oname.casefold(), str(ctx.cfg.get("persona.name") or "").casefold(), "you", "i"})
         for r in rows:
             who = "you" if r["direction"] == "out" else (oname if r["sender_id"] == ctx.cfg.owner_id or (chat == ctx.cfg.owner_id)
                                                          else short(ctx.cfg.who(r["sender_id"] or chat)))
+            nm.add(who.casefold())
             if chat < 0 and (to := addressee(ctx.db, ctx.cfg, r, getattr(getattr(ctx.channel, "me", None), "id", None))):
                 who += f" → {to}"
             body = " ".join(((r["text"] or "") + " " + media_text(r["media"])).split())[:220]
@@ -140,20 +195,33 @@ async def journal_tick(ctx):
             own = own_lines(ctx, chat, rows[0]["ts"])
             here = ("\n  your earlier lines here (form only, not news): " + " / ".join(f"«{t}»" for t in own)) if own else ""
             parts.append(f"=== chat {chat} ({label(ctx, chat)}) ===\n{started(ctx, chat, rows, oname)}{here}\n" + "\n".join(lines))
-    for chat, rows in todo:
-        cur[str(chat)] = rows[-1]["ts"]
-    ctx.db.set("journal:cursor", cur)
+    async with memlock.lock():                     # замок — только на запись; модель (ниже) — снаружи
+        if memlock.epoch() != e0:
+            return
+        cur = ctx.db.get("journal:cursor", {}) or {}
+        for chat, rows in todo:
+            cur[str(chat)] = rows[-1]["ts"]
+        ctx.db.set("journal:cursor", cur)
     if not parts:
         return
     try:
         r = await ctx.engine.llm.chat(ChatRequest(
-            system=PROMPT.format(name=ctx.cfg.get("persona.name", "the persona"), owner=oname, not_me=NOT_ME),
+            system=PROMPT.format(name=ctx.cfg.get("persona.name", "the persona"), owner=oname, not_me=NOT_ME, no_record=S.NO_RECORD),
             messages=[{"role": "user", "content": "\n\n".join(parts)}], max_tokens=4000), role="service")
         m = re.search(r"\{.*\}", r.text or "", re.S)
         data = json.loads(m.group(0)) if m else {}
     except (LLMError, ValueError) as e:
         ctx.db.event("job_error", job="journal", error=str(e)[:200])
         return
+    async with memlock.lock():
+        if memlock.epoch() != e0:
+            ctx.db.event("suppressed", what="journal_forgotten", n=len(todo))
+            return
+        _apply(ctx, data, todo, names, tz, now)
+
+
+def _apply(ctx, data: dict, todo: list, names: dict, tz: str, now: float) -> None:
+    """Записи модели → state и файл дня (под замком памяти)."""
     ids = {chat for chat, _ in todo}
     wrote = {chat for chat, rows in todo if any(r["direction"] == "out" for r in rows)}
     last = {chat: rows[-1]["ts"] for chat, rows in todo}
@@ -163,7 +231,16 @@ async def journal_tick(ctx):
             chat = int(e.get("chat"))
         except (TypeError, ValueError):
             continue
-        text = " ".join(str(e.get("text") or "").split())[:300]
+        text = " ".join(str(e.get("text") or "").split())
+        if chat in ids and len(text) > MAX_LEN:            # обрубок хуже, чем ничего
+            ctx.db.event("suppressed", what="journal_long", chat=chat, n=len(text))
+            continue
+        if chat in ids:
+            text = strip_author(text, names.get(chat, ()))
+        if chat in ids and text and (seen_recently(ctx, chat, text, label(ctx, chat), tz, now)
+                                     or any(n["chat"] == chat and _norm(n["text"]) == _norm(text) for n in new)):
+            ctx.db.event("suppressed", what="journal_dup", chat=chat, text=text[:120])
+            continue
         if chat in ids and text and chat not in wrote and e.get("mine") is True:
             # её строк в куске нет, а модель пометила запись как её действие — чужое действие, приписанное себе
             ctx.db.event("suppressed", what="journal_self", chat=chat, text=text[:120])

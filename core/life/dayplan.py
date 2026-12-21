@@ -4,12 +4,12 @@
 «влетела в аудиторию» → «пар было три». Теперь:
 
 - Утром, когда персона проснулась (или днём — при первом случае, если плана ещё нет), фоновая задача одним вызовом модели
-  составляет план на сегодня по её фактам (`факты/`), дню недели, `memory/life-log.md` и тому, что она УЖЕ сказала
+  составляет план на сегодня по её фактам (`факты/`), дню недели, трём последним планам (state «dayplan:history») и тому, что она УЖЕ сказала
   владельцу сегодня. План — 3–8 блоков «HH:MM–HH:MM что»; блок с пометкой busy — когда занята (пары, смена, работа).
 - В каждый ход с владельцем — пометка: весь план + «сейчас по плану: …». Поменялось по ходу — инструмент `day_plan` (переписать план).
 - Занятость из плана: в busy-блок ставится `busy` до его конца (если персона не спит и не занята уже) — болтовня копится,
   отвечает урывками. Записи `busy_set` персона тоже может делать сама, план это не ломает.
-- План лежит в state «dayplan» и строкой в `memory/life-log.md`, чтобы ночная память и другие чаты его видели.
+- План лежит только в state «dayplan» (+ «dayplan:history» — последние планы): в файлы он не пишется, memory/life-log.md не растёт.
 
 Конфиг behavior.dayPlan: {"enabled": true, "autoBusy": true}.
 """
@@ -23,12 +23,14 @@ from typing import Annotated
 from zoneinfo import ZoneInfo
 
 from app.llm.base import ChatRequest, LLMError
-from app.persona import persona_file
 from app.skills import every, hook, tool
 from core.debug import thoughts
 from core.life import state as S
 
 KEY = "dayplan"
+HISTORY = "dayplan:history"
+HISTORY_KEEP = 10      # хранится; в запрос плана идут последние PLANS_SHOWN
+PLANS_SHOWN = 3
 LANG = {"ru": "in Russian", "en": "in English (e.g. \"class at uni\", \"shift at the shop\")"}
 LINE = re.compile(r"^\s*[-•*]?\s*(\d{1,2})[:.](\d{2})\s*[-–—]\s*(\d{1,2})[:.](\d{2})\s+(.+?)\s*$")
 BUSY_MARK = re.compile(r"\s*[\[(](занята|busy)[\])]\s*$", re.I)
@@ -105,14 +107,8 @@ def save(ctx, items: list[dict], by: str) -> dict:
     p = {"date": S.day(tz), "items": items, "made": time.time(), "by": by}
     ctx.db.set(KEY, p)
     ctx.db.event("dayplan", by=by, n=len(items))
-    try:
-        line = "; ".join(f"{i['from']}–{i['to']} {i['what']}" for i in items)
-        f = persona_file(ctx, "memory/life-log.md")
-        cur = f.read_text(encoding="utf-8") if f.exists() else ""
-        f.write_text(cur.rstrip("\n") + ("\n" if cur else "") + f"- {p['date']} — план дня{' (изменён)' if by != 'утро' else ''}: {line}\n",
-                     encoding="utf-8")
-    except OSError:
-        pass
+    hist = [h for h in (ctx.db.get(HISTORY) or []) if h.get("date") != p["date"]]      # на день — последняя редакция
+    ctx.db.set(HISTORY, (hist + [{"date": p["date"], "by": by, "plan": render(p), "made": p["made"]}])[-HISTORY_KEEP:])
     return p
 
 
@@ -209,11 +205,11 @@ def _said_today(ctx, tz: str, limit: int = 6000) -> str:
 async def make_plan(ctx) -> dict | None:
     tz = S.her_tz(ctx)
     name = ctx.cfg.get("persona.name", "the persona")
-    log = (ctx.persona.text("memory/life-log.md") or "").splitlines()[-12:]
+    log = [f"{h['date']}: {h['plan']}" for h in (ctx.db.get(HISTORY) or [])[-PLANS_SHOWN:]]
     said = _said_today(ctx, tz)
     body = "\n\n".join(x for x in (
         f"=== Facts about yourself ===\n{_facts(ctx)}",
-        "=== Latest life-log lines ===\n" + "\n".join(log) if log else "",
+        "=== Your latest plans (state) ===\n" + "\n".join(log) if log else "",
         f"=== What you already told the owner today (your time; this happened — the plan must match it) ===\n{said}" if said else "",
     ) if x)
     try:

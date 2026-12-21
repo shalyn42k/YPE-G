@@ -76,7 +76,7 @@ class Job:
 #   status(ctx)                 — строка в блоке «как персона сейчас» главного экрана: ("что", "значение") или None
 #   panel(ctx, data)            — нажатие в пульте, которое не узнало ядро: вернуть ((текст, кнопки), всплывашка) или None
 HOOK_POINTS = {"status", "menu_persona", "incoming", "gate", "flags", "notes", "signals", "system", "outgoing", "turn_done", "joined", "control",
-               "menu", "panel", "reach_weight"}
+               "menu", "panel", "reach_weight", "initiate_block"}
 
 
 @dataclass

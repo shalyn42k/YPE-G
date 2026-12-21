@@ -26,6 +26,15 @@ def read_later(ctx, msg):
     return None
 
 
+@hook("incoming", order=11)
+def owner_asked(ctx, msg):
+    """Владелец сам попросил (напомнить, разбудить) — метка для шлюза «писать первой»: такое напоминание идёт мимо пауз и лимитов
+    (S.core_initiate_ok). Метку ставит ядро, плагин передаёт только факт «просили»."""
+    if ctx.is_owner and not msg.is_group and S.ASKED.search(msg.text or ""):
+        ctx.db.set(f"owner_asked:{ctx.chat_id}", time.time())
+    return None
+
+
 @hook("incoming", order=10)
 def activity(ctx, msg):
     """Сколько владелец пишет в каждый час своего дня (старое забывается ×0.93 в день)."""
@@ -59,5 +68,8 @@ async def tease(ctx):
         pool = canned(ctx, "поторопить", "behavior.tease", [])          # слова — только персоны; нет — не торопит
         if pool and random.random() < float(ctx.cfg.get("behavior.teaseChance", 0.6)):
             line = random.choice(pool)
+            if not S.can_initiate(ctx, uid, "tease")[0]:
+                continue
             ctx.db.event("tease", chat=uid, text=line)
-            await ctx.send(line, chat_id=uid)
+            if await ctx.send(line, chat_id=uid):
+                S.record_initiate(ctx, uid, "tease")

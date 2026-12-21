@@ -61,6 +61,7 @@ async def test_promise_remembered_and_kept_on_time(tmp_path, monkeypatch):
         eng.db.add_message(OWNER, "out", "[фото: голая в зеркале]")
         return ["ок"]
     eng.service_turn = say_pic
+    eng.db.delete("initiate:log")                                           # общая пауза между инициативами — не предмет этого теста
     await P.keep(me)
     await P.keep(me)
     assert len(said) == 2 and P.open_items(me) == []                        # выполнено — одно обещание один раз
