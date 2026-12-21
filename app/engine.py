@@ -607,7 +607,7 @@ class Engine:
         except LLMError as e:
             log.warning("повтор ответа не удался: %s", e)
             llm_chain(self, ctx, role, steps, e)
-            self._redo_silent(ctx)
+            self._redo_silent(ctx, failed=True)
             return result, added, []
         llm_chain(self, ctx, role, steps)
         sent = await self.deliver(ctx, prep(res2.text) if prep else res2.text)     # prep: v2 готовит текст, как обычный ответ
@@ -618,8 +618,9 @@ class Engine:
         self._redo_silent(ctx)
         return result, added, []
 
-    def _redo_silent(self, ctx: Ctx) -> None:
-        journal(self, "silent", chat=ctx.chat_id, why="filtered", redo=True)
+    def _redo_silent(self, ctx: Ctx, failed: bool = False) -> None:
+        """The redo ended with no reply: `filtered` (the filter ate it again) or `error` (the redo call itself failed)."""
+        journal(self, "silent", chat=ctx.chat_id, why="error" if failed else "filtered", redo=True)
         ctx.report["silent_logged"] = True
 
     def _tools(self, ctx: Ctx) -> list[dict]:

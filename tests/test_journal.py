@@ -671,3 +671,34 @@ async def test_redo_writes_the_failed_link_too(tmp_path):
     assert [t for _, t in ch.sent] == ["ну привет"] and calls["n"] == 2
     say = [e for e in evs(eng, "llm_fallback") if e["role"] == "say"]
     assert len(say) == 2                                                       # the turn's own call and the redo
+
+
+async def test_redo_whose_models_all_fail_writes_the_links_and_is_dropped(tmp_path):
+    """A filter eats the reply and asks for a redo; on the redo every model of the chain is down. No exception leaves the
+    turn, the failed links of the redo are written, and a turn with no reply is dropped by the rule of the measure."""
+    class Once(_Up):
+        n = 0
+
+        async def chat(self, model, req):
+            if "inner voice" not in req.system:
+                Once.n += 1
+                if Once.n > 1:                                       # the redo call
+                    from app.llm.base import raise_llm
+                    raise raise_llm("b:m2: SECRET-PROVIDER-TEXT", TimeoutError())
+            return await super().chat(model, req)
+    calls = {"n": 0}
+
+    def eat_once(ctx, text):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            ctx.report["redo"] = "wrong language"
+        return ""
+    eng, ch = make(tmp_path, [], extra=V2)
+    eng.reg.hooks["outgoing"] = [Hook("outgoing", eat_once, 1, "tests.eat")]
+    _chain(eng, Once())
+    j = await _judged(eng, [msg(OWNER, "привет")])
+    assert ch.sent == []
+    say = [e for e in evs(eng, "llm_fallback") if e["role"] == "say"]
+    assert [e["model"] for e in say] == ["a:m1", "a:m1", "b:m2"]          # the turn's own call: a; the redo: a and b
+    assert "SECRET-PROVIDER-TEXT" not in json.dumps(say)
+    assert j["dropped"] is True

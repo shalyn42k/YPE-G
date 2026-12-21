@@ -620,7 +620,8 @@ AI" are requirements for the persona; their place is in the persona files, not i
   - `llm_fallback`: a link of the model chain failed (`chat`, `role`, `model`, `error` — the class name of the provider's
     exception, `timeout`); one line per failed link, with no text of the error or of the request. The router (adapter
     layer) neither writes events nor imports the engine: it hands the failed links up (`ChatResult.failed`,
-    `LLMError.failed`) and the engine writes them through the same safe `journal()` as `llm_error`. Limit: only calls
+    `LLMError.failed`) and the engine writes them through the same safe `journal()` as `llm_error`. The redo after a filter (`_redo`) is a call inside the turn too: its failed links are written; if the redo
+    fails whole, the turn ends with `silent why=error` (not `filtered`), so it counts as dropped. Limit: only calls
     inside a turn are written; model calls outside a turn (night jobs, plugins) are not, and the numbers of a turn do
     not include them. Rule for the numbers: a failed link with no reply (also `empty`) is a dropped turn; a failed link
     and a later one answered is not dropped and is counted as `fallback_answered`, **by turns** (a turn makes several
