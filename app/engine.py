@@ -161,6 +161,19 @@ async def _hook(ctx, h, *args, fail=None):
         return SAFETY_FAIL if h.safety and h.point in ("gate", "outgoing") else fail
 
 
+def journal(engine, kind: str, **data) -> None:
+    """A journal event on the hot path of a turn: a failed write never drops the turn (the lesson of `_hook`)."""
+    try:
+        engine.db.event(kind, **data)
+    except Exception:
+        log.exception("событие %s не записано", kind)
+
+
+def llm_error(engine, ctx, e: Exception) -> None:
+    """The model failed the turn: `llm_error` with `timeout` (the provider gave up waiting)."""
+    journal(engine, "llm_error", chat=ctx.chat_id, error=str(e), timeout=bool(getattr(e, "timeout", False)))
+
+
 class Phone:
     """Один телефон: печатать и отправлять — в одном чате за раз. Владелец (личка с ним) — вне очереди: ждёт только
     того, кто печатает прямо сейчас, а остальные пропускают владельца вперёд."""
@@ -449,13 +462,17 @@ class Engine:
             checks = ctx.report.setdefault("checks", [])          # для «мозга»: какие гейты прошли, какой остановил
             for h in self.reg.hooks_for("gate"):
                 g = await _hook(ctx, h, batch)
-                if g is SAFETY_FAIL:
+                broke = g is SAFETY_FAIL
+                if broke:
                     g = Gate("hook_error")                       # хук безопасности упал: ход молча останавливается
                 checks.append((h.func.__name__, g.reason if g else None))
                 if g:
                     ctx.report["gate"] = g.reason
                     self.db.event("gate", chat=ctx.chat_id, reason=g.reason)
                     sent = await self.deliver(ctx, g.reply) if g.reply else []
+                    if not sent and not (g.reply and ctx.report.get("silent_logged")):
+                        journal(self, "silent", chat=ctx.chat_id, why="hook_error" if broke else "gate",
+                                gate=h.func.__name__, reason=g.reason)
                     ctx.report["sent"] = sent
                     await self._turn_done(ctx)
                     return sent
@@ -542,7 +559,7 @@ class Engine:
         except LLMError as e:
             log.error("ход не удался: %s", e)
             ctx.report["error"] = str(e)
-            self.db.event("llm_error", chat=ctx.chat_id, error=str(e))
+            llm_error(self, ctx, e)
             await self._turn_done(ctx)
             return []
         ctx.report["usage"] = _sum_usage(steps)
@@ -575,13 +592,19 @@ class Engine:
             res2, _ = await self.llm.run(retry, lambda c: self.run_tool(ctx, c), role=role, max_rounds=1)
         except LLMError as e:
             log.warning("повтор ответа не удался: %s", e)
+            self._redo_silent(ctx)
             return result, added, []
         sent = await self.deliver(ctx, prep(res2.text) if prep else res2.text)     # prep: v2 готовит текст, как обычный ответ
         if sent:
             added = [*[m for m in added if m.get("role") != "assistant" or m.get("tool_calls")],
                      {"role": "assistant", "content": res2.text}]
             return res2, added, sent
+        self._redo_silent(ctx)
         return result, added, []
+
+    def _redo_silent(self, ctx: Ctx) -> None:
+        journal(self, "silent", chat=ctx.chat_id, why="filtered", redo=True)
+        ctx.report["silent_logged"] = True
 
     def _tools(self, ctx: Ctx) -> list[dict]:
         """Инструменты хода: по уровню доступа, без того, чего канал не умеет.
@@ -615,9 +638,20 @@ class Engine:
             self.db.event("tool_denied", chat=ctx.chat_id, tool=call.name, tier=ctx.tier, foreign=ctx.foreign)
             return "Not available in the chat with this person — just reply with a message."
         args = {k: v for k, v in call.arguments.items() if k in tool.parameters["properties"]}
-        out = await (tool.func(ctx, **args) if tool.wants_ctx else tool.func(**args))
-        self.db.event("tool", chat=ctx.chat_id, tool=call.name)
-        return out if isinstance(out, str) else str(out)   # результат инструмента не трогаем: там бывают чужие слова
+        try:
+            out = await (tool.func(ctx, **args) if tool.wants_ctx else tool.func(**args))
+        except Exception as e:                           # инструмент упал: ход идёт дальше, модель получает короткую строку
+            log.exception("инструмент %s упал", call.name)
+            journal(self, "tool_error", chat=ctx.chat_id, tool=call.name, error=type(e).__name__)
+            journal(self, "tool", chat=ctx.chat_id, tool=call.name, ok=False, out_len=0)
+            return "Tool failed"
+        out = out if isinstance(out, str) else str(out)  # результат инструмента не трогаем: там бывают чужие слова
+        journal(self, "tool", chat=ctx.chat_id, tool=call.name, ok=True, out_len=len(out))   # текст ответа в журнал не идёт
+        return out
+
+    def media_sent(self, ctx: Ctx, kind: str, id) -> None:
+        """A file went out (the channel took it): `media_sent` with the kind and the id of the file or picture."""
+        journal(self, "media_sent", chat=ctx.chat_id, media=kind, id=id)
 
     # --- отправка -----------------------------------------------------------------
     async def deliver(self, ctx: Ctx, text: str | None) -> list[str]:
@@ -627,9 +661,14 @@ class Engine:
             r = await _hook(ctx, h, text, fail=text)
             if r is SAFETY_FAIL:                                  # фильтр безопасности упал: ответ не уходит
                 self.db.event("suppressed", what="hook_error", chat=ctx.chat_id, by=h.func.__name__)
+                journal(self, "silent", chat=ctx.chat_id, why="hook_error", by=h.func.__name__)
+                ctx.report["silent_logged"] = True
                 return []
             text = r
             if not text or is_silent(text):
+                if not ctx.report.get("redo"):               # the filter asked for a redo: the silence is final only if it fails
+                    journal(self, "silent", chat=ctx.chat_id, why="filtered", by=h.func.__name__)
+                    ctx.report["silent_logged"] = True
                 return []
         bubbles = split_bubbles(text, max_parts=int(self.cfg.get("chat.maxBubbles", 10)))
         if not bubbles:

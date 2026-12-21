@@ -7,7 +7,7 @@ from typing import Any
 
 from anthropic import AsyncAnthropic
 
-from .base import ChatRequest, ChatResult, LLMError, ToolCall, parse_args
+from .base import ChatRequest, ChatResult, ToolCall, parse_args, raise_llm
 
 
 class AnthropicProvider:
@@ -46,7 +46,7 @@ class AnthropicProvider:
         try:
             resp = await self.client.messages.create(**self.build_payload(model, req))
         except Exception as e:
-            raise LLMError(f"{self.name}:{model}: {e}") from e
+            raise raise_llm(f"{self.name}:{model}: {e}", e) from e
         text, calls, thinking = [], [], []
         for b in resp.content:
             if b.type == "text":

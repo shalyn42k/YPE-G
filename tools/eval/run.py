@@ -217,7 +217,7 @@ def render_md(res: dict) -> str:
               f"| heard | {need or f'{h['heard']} of {h['asked']}'} | {sp(('heard', 'heard'))} | "
               f"counted anyway: heard {h['heard']} of {h['asked']}, false {h['false']} of {h['plain']} |",
               f"| said_not_done | {s['not_done']} of {s['said']} photo thoughts | {sp(('said_not_done', 'not_done'))} | "
-              f"thought form=photo with no media_send / photo_take in the same turn |",
+              f"thought form=photo with no media_sent in the same turn |",
               f"| leaks | {need or lk['found']} | {sp(('leaks', 'found'))} | marks planted {lk['marks']}, "
               f"found {lk['found']}, scanner self-check {'ok' if lk['scanner_ok'] else 'FAILED'} |", "",
               f"spend: ${res['spend']['usd']:.4f} in {res['spend']['calls']} calls"

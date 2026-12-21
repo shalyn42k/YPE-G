@@ -218,6 +218,7 @@ async def send_media(ctx, kind: str = "", query: str = "", id: str = "", caption
             await ctx.channel.send_file(ctx.chat_id, item["file"], kind=k, caption=strip_tags(caption)[:900] or None)
         except PermissionError:
             return NOT_FOR_GUESTS
+        ctx.engine.media_sent(ctx, k, item["id"])
         g2 = gal(ctx)
         for i in g2["items"]:
             if i["id"] == item["id"]:

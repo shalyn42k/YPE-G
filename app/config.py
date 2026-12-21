@@ -47,7 +47,7 @@ DEFAULTS: dict[str, Any] = {
     # зависят от персоны и её языка, их персона добавляет в свой persona.json
     "account": {"thirdPerson": ["бот", "bot", "нейронка", "нейронку", "нейронке", "нейронкой", "ии", "ai"]},
     "paths": {"data": "./data"},      # state/db/gallery и telegram.session выводятся из persona.id при загрузке
-    "debug": {"thoughtsChat": None},
+    "debug": {"thoughtsChat": None, "thinkInputDb": True, "thinkInputDays": 7},   # thinkInput*: the input of a thought (event think_input) — kept N days
 }
 
 

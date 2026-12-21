@@ -62,7 +62,14 @@ class ChatResult:
 
 
 class LLMError(Exception):
-    pass
+    timeout = False         # the provider gave up waiting (journal: llm_error timeout)
+
+
+def raise_llm(msg: str, cause: Exception) -> "LLMError":
+    """LLMError over a provider exception; `timeout` is set when that exception is a timeout (by its class family)."""
+    err = LLMError(msg)
+    err.timeout = isinstance(cause, TimeoutError) or any("Timeout" in c.__name__ for c in type(cause).__mro__)
+    return err
 
 
 class Provider(Protocol):

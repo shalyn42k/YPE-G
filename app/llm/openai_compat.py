@@ -8,7 +8,7 @@ from typing import Any
 
 from openai import AsyncOpenAI
 
-from .base import ChatRequest, ChatResult, LLMError, ToolCall, parse_args
+from .base import ChatRequest, ChatResult, LLMError, ToolCall, parse_args, raise_llm
 
 
 class OpenAICompatProvider:
@@ -68,7 +68,7 @@ class OpenAICompatProvider:
         try:
             resp = await self.client.chat.completions.create(**payload, extra_body=extra_body)
         except Exception as e:  # сеть, 4xx/5xx — наверх, там решат про запасную модель
-            raise LLMError(f"{self.name}:{model}: {e}") from e
+            raise raise_llm(f"{self.name}:{model}: {e}", e) from e
         if not resp.choices:
             raise LLMError(f"{self.name}:{model}: пустой ответ")
         msg = resp.choices[0].message

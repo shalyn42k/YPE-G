@@ -96,7 +96,7 @@ class LLM:
         return [r for i, r in enumerate(chain) if r and r not in chain[:i]]
 
     async def chat(self, req: ChatRequest, role: str = "chat", prefer: str | None = None) -> ChatResult:
-        errors = []
+        errors, timeouts = [], []
         if req.reasoning is None:   # llm.reasoning: {"chat": "medium", "service": "low", "vision": "low"}
             r = (self.defaults.get("reasoning") or {}).get(role)
             if r:
@@ -121,7 +121,10 @@ class LLM:
             except LLMError as e:
                 log.warning("модель %s не ответила: %s", ref, e)
                 errors.append(str(e))
-        raise LLMError("; ".join(errors) or "нет моделей в конфиге")
+                timeouts.append(e.timeout)
+        err = LLMError("; ".join(errors) or "нет моделей в конфиге")
+        err.timeout = bool(timeouts) and all(timeouts)      # every model in the chain timed out
+        raise err
 
     async def run(self, req: ChatRequest, run_tool: ToolRunner, role: str = "chat",
                   max_rounds: int = 8, on_step: Callable[[dict], None] | None = None) -> tuple[ChatResult, list[dict]]:

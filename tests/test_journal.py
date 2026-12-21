@@ -1,0 +1,287 @@
+"""§15 journal fields: think_input, tool ok/out_len, tool_error, media_sent, silent why, usage think, llm_error timeout.
+Texts are invented. Step 1 of 0.5.4."""
+import json
+import time
+
+
+from app.engine import Ctx
+from app.llm.base import ChatResult, LLMError, ToolCall
+from app.skills import Hook, build_tool
+from tests import test_engine as te
+from tests.test_skills import OWNER, make, msg
+from tests.test_turn2 import V2, thought
+
+
+def evs(eng, kind):
+    return [json.loads(r["data"]) for r in eng.db.conn.execute("SELECT data FROM events WHERE kind=? ORDER BY id", (kind,))]
+
+
+def _boom(ctx, *a):
+    raise RuntimeError("broken")
+
+
+# --- think_input ------------------------------------------------------------------------------------
+async def test_think_input_is_written_without_soul_text(tmp_path):
+    eng, ch = make(tmp_path, [thought(), ChatResult("ну привет", [], "x:y")], extra=V2)
+    await eng.reply([msg(OWNER, "привет", mid=5)])
+    (e,) = evs(eng, "think_input")
+    assert e["chat"] == OWNER and e["batch"] == [5] and isinstance(e["signals"], list)
+    assert len(e["system_hash"]) == 40 and isinstance(e["history"], int) and "context" in e and e["occasion"] == ""
+    raw = eng.db.conn.execute("SELECT data FROM events WHERE kind='think_input'").fetchone()[0]
+    assert "Ты Аня." not in raw and "inner voice" not in raw             # SOUL and the template are not copied
+    assert "привет" not in raw                                           # chat text is restored from messages, not stored
+
+
+async def test_think_input_context_is_cut_by_setting_and_occasion_for_service_turn(tmp_path):
+    eng, _ = make(tmp_path, [thought(), ChatResult("ну", [], "x:y")], extra={**V2, "chat": {"turn": "v2", "v2": {"thinkContextChars": 10}}})
+    ctx = Ctx(eng, OWNER, "owner", OWNER, [])
+    ctx.service = "повод " * 100
+    from app import turn2
+    await turn2.think(eng, ctx, ["s1"], ["x" * 50])
+    (e,) = evs(eng, "think_input")
+    assert e["context"] == "x" * 10 and e["occasion"] == ("повод " * 100)[:300] and e["batch"] == [] and e["signals"] == ["s1"]
+
+
+async def test_think_input_off_by_setting(tmp_path):
+    eng, _ = make(tmp_path, [thought(), ChatResult("ну", [], "x:y")], extra={**V2, "debug": {"thinkInputDb": False}})
+    await eng.reply([msg(OWNER, "привет")])
+    assert evs(eng, "think_input") == [] and evs(eng, "thought")
+
+
+def test_think_input_defaults():
+    from app.config import DEFAULTS
+    assert DEFAULTS["debug"]["thinkInputDb"] is True and DEFAULTS["debug"]["thinkInputDays"] == 7
+
+
+async def test_think_input_old_events_are_cleaned_like_brain(tmp_path):
+    from core.debug import thoughts
+    eng, _ = make(tmp_path, extra={"debug": {"thinkInputDays": 2}})
+    now = time.time()
+    for ts in (now - 3 * 86400, now - 3600):
+        eng.db.conn.execute("INSERT INTO events(ts, kind, data) VALUES (?, 'think_input', '{}')", (ts,))
+    eng.db.conn.execute("INSERT INTO events(ts, kind, data) VALUES (?, 'tool', '{}')", (now - 30 * 86400,))   # other kinds stay
+    await thoughts.hourly_digest(Ctx(eng, OWNER, "owner", OWNER, []))
+    assert eng.db.conn.execute("SELECT COUNT(*) FROM events WHERE kind='think_input'").fetchone()[0] == 1
+    assert eng.db.conn.execute("SELECT COUNT(*) FROM events WHERE kind='tool'").fetchone()[0] == 1
+
+
+async def test_think_input_not_written_on_v1_turn(tmp_path):
+    eng, _ = te.make(tmp_path, [ChatResult("привет", [], "x:y")])
+    await eng.reply([te.msg(te.OWNER, "хай")])
+    assert evs(eng, "think_input") == [] and evs(eng, "usage") == []
+
+
+async def test_think_input_write_failure_does_not_drop_the_turn(tmp_path):
+    eng, ch = make(tmp_path, [thought(), ChatResult("ну привет", [], "x:y")], extra=V2)
+    real = eng.db.event
+
+    def event(kind, **kw):
+        if kind in ("think_input", "usage", "silent", "media_sent"):
+            raise RuntimeError("db busy")
+        return real(kind, **kw)
+    eng.db.event = event
+    await eng.reply([msg(OWNER, "привет")])
+    assert [t for _, t in ch.sent] == ["ну привет"]
+
+
+# --- tool: ok, out_len, tool_error ----------------------------------------------------------------------
+async def _plug(ctx) -> str:
+    """plugin tool"""
+    return "чужие слова и память"
+
+
+async def _crash(ctx) -> str:
+    """crashing tool"""
+    raise RuntimeError("секрет в тексте ошибки")
+
+
+def _tools(eng):
+    eng.reg.tools["plug"] = build_tool(_plug, {"access": "owner", "name": "plug", "description": None}, module="ypeg_plugins.demo")
+    eng.reg.tools["crash"] = build_tool(_crash, {"access": "owner", "name": "crash", "description": None})
+
+
+async def test_tool_event_has_ok_and_out_len_but_no_text(tmp_path):
+    eng, ch = te.make(tmp_path, [ChatResult("", [ToolCall("a", "secret", {}), ToolCall("b", "plug", {})], "x:y"),
+                                 ChatResult("готово", [], "x:y")])
+    _tools(eng)
+    await eng.reply([te.msg(te.OWNER, "дай")])
+    got = {e["tool"]: e for e in evs(eng, "tool")}
+    assert got["secret"]["ok"] is True and got["secret"]["out_len"] == len("секрет")
+    assert got["plug"]["ok"] is True and got["plug"]["out_len"] == len("чужие слова и память")
+    raw = " ".join(r[0] for r in eng.db.conn.execute("SELECT data FROM events"))
+    assert "секрет" not in raw.replace("secret", "") and "чужие слова" not in raw
+
+
+async def test_tool_exception_is_tool_error_and_turn_goes_on(tmp_path):
+    eng, ch = te.make(tmp_path, [ChatResult("", [ToolCall("a", "crash", {})], "x:y"), ChatResult("не вышло", [], "x:y")])
+    _tools(eng)
+    await eng.reply([te.msg(te.OWNER, "сделай")])
+    assert [t for _, t in ch.sent] == ["не вышло"]
+    (e,) = evs(eng, "tool_error")
+    assert e["tool"] == "crash" and e["error"] == "RuntimeError" and e["chat"] == te.OWNER
+    tool_msg = [m for m in eng.db.history(te.OWNER) if m["role"] == "tool"][0]
+    assert tool_msg["content"].startswith("Tool failed") and "секрет" not in tool_msg["content"]
+    assert [x for x in evs(eng, "tool") if x["tool"] == "crash"][0]["ok"] is False
+
+
+# --- forget ------------------------------------------------------------------------------------------
+def test_forget_erases_the_new_events(tmp_path):
+    from core.core import forget
+    from tests.test_forget import OPEN, _window
+    from tests.test_skills import octx
+    eng, _ = make(tmp_path, extra={**OPEN, "paths": {"state": str(tmp_path / "st")}})
+    s, u = _window(eng)
+    kinds = ("think_input", "tool_error", "media_sent", "silent", "usage")
+    for k in kinds:
+        eng.db.conn.execute("INSERT INTO events(ts, kind, data) VALUES (?, ?, ?)", (s + 600, k, json.dumps({"chat": OWNER})))
+        eng.db.conn.execute("INSERT INTO events(ts, kind, data) VALUES (?, ?, ?)", (u + 7200, k, json.dumps({"chat": OWNER})))
+    forget.forget(octx(eng), s, u)
+    left = [r[0] for r in eng.db.conn.execute("SELECT ts FROM events WHERE kind IN (%s)" % ",".join("?" * len(kinds)), kinds)]
+    assert len(left) == len(kinds) and all(ts > u for ts in left)
+
+
+# --- silent why ----------------------------------------------------------------------------------------
+async def test_silent_hook_error_in_output_filter(tmp_path):
+    eng, ch = te.make(tmp_path, [ChatResult("привет", [], "x:y")], hooks=[Hook("outgoing", _boom, 1, "tests.boom", safety=True)])
+    await eng.reply([te.msg(te.OWNER, "хай")])
+    assert [e["why"] for e in evs(eng, "silent")] == ["hook_error"]
+
+
+async def test_silent_hook_error_in_gate_is_not_gate(tmp_path):
+    eng, ch = te.make(tmp_path, [], hooks=[Hook("gate", _boom, 1, "tests.boom", safety=True)])
+    await eng.reply([te.msg(te.OWNER, "хай")])
+    assert [e["why"] for e in evs(eng, "silent")] == ["hook_error"]
+
+
+async def test_silent_gate_names_the_gate(tmp_path):
+    def sleepy(ctx, batch):
+        return te.Gate("спит")
+    eng, ch = te.make(tmp_path, [], hooks=[Hook("gate", sleepy, 1, "tests.g")])
+    await eng.reply([te.msg(te.OWNER, "хай")])
+    (e,) = evs(eng, "silent")
+    assert e["why"] == "gate" and e["gate"] == "sleepy" and e["reason"] == "спит"
+
+
+async def test_silent_filtered_when_filter_eats_the_reply(tmp_path):
+    def eat(ctx, text):
+        return ""
+    eng, ch = te.make(tmp_path, [ChatResult("привет", [], "x:y")], hooks=[Hook("outgoing", eat, 1, "tests.eat")])
+    await eng.reply([te.msg(te.OWNER, "хай")])
+    assert [e["why"] for e in evs(eng, "silent")] == ["filtered"]
+
+
+async def test_silent_thought_silence(tmp_path):
+    eng, ch = make(tmp_path, [thought(form="silence")], extra=V2)
+    await eng.reply([msg(OWNER, "ок")])
+    assert [e["why"] for e in evs(eng, "silent")] == ["thought_silence"]
+
+
+async def test_silent_empty_when_model_returns_nothing(tmp_path):
+    eng, ch = make(tmp_path, [thought(), ChatResult("", [], "x:y")], extra=V2)
+    await eng.reply([msg(OWNER, "ок")])
+    assert [e["why"] for e in evs(eng, "silent")] == ["empty"]
+
+
+async def test_silent_error_and_llm_error_timeout(tmp_path):
+    eng, ch = make(tmp_path, [thought()], extra=V2)
+    real = eng.llm.chat
+
+    async def chat(req, role="chat", prefer=None):
+        if role == "say":
+            err = LLMError("x:y: Request timed out.")
+            err.timeout = True
+            raise err
+        return await real(req, role, prefer)
+    eng.llm.chat = chat
+    await eng.reply([msg(OWNER, "ок")])
+    assert [e["why"] for e in evs(eng, "silent")] == ["error"]
+    assert evs(eng, "llm_error")[0]["timeout"] is True
+
+
+async def test_llm_error_without_timeout_says_false_and_is_also_in_v1(tmp_path):
+    eng, ch = te.make(tmp_path, [])
+    eng.llm.chat = None                                     # any failure is not a timeout
+
+    async def chat(req, role="chat", prefer=None):
+        raise LLMError("x:y: 500")
+    eng.llm.chat = chat
+    await eng.reply([te.msg(te.OWNER, "хай")])
+    assert evs(eng, "llm_error")[0]["timeout"] is False
+
+
+async def test_no_silent_event_when_she_answered(tmp_path):
+    eng, ch = make(tmp_path, [thought(), ChatResult("ну привет", [], "x:y")], extra=V2)
+    await eng.reply([msg(OWNER, "привет")])
+    assert evs(eng, "silent") == []
+
+
+async def test_usage_event_marked_think(tmp_path):
+    r = thought()
+    r.usage = {"prompt": 10, "completion": 3}
+    eng, ch = make(tmp_path, [r, ChatResult("ну привет", [], "x:y")], extra=V2)
+    await eng.reply([msg(OWNER, "привет")])
+    (e,) = evs(eng, "usage")
+    assert e["think"] is True and e["prompt"] == 10 and e["chat"] == OWNER
+
+
+# --- media_sent ----------------------------------------------------------------------------------------
+async def test_media_sent_after_photo_goes_out(tmp_path, monkeypatch):
+    from core.chat import gallery as G
+    eng, ch = make(tmp_path)
+    f = tmp_path / "a.jpg"
+    f.write_bytes(b"x")
+    eng.db.set("gallery", {"items": [{"id": "c1", "file": str(f), "ext": ".jpg", "kind": "me", "description": "my ginger cat on laptop"}]})
+    monkeypatch.setattr(G.S, "stage", lambda ctx: 1)
+    ctx = Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "покажи кота")])
+    await G.media_send(ctx, "me", "ginger cat")
+    assert evs(eng, "media_sent") == [{"chat": OWNER, "media": "photo", "id": "c1"}]
+    assert ch.files and ch.files[0][2] == "photo"
+
+
+async def test_media_not_recorded_when_send_failed(tmp_path, monkeypatch):
+    from core.chat import gallery as G
+    eng, ch = make(tmp_path)
+    f = tmp_path / "a.jpg"
+    f.write_bytes(b"x")
+    eng.db.set("gallery", {"items": [{"id": "c1", "file": str(f), "ext": ".jpg", "kind": "me", "description": "my ginger cat on laptop"}]})
+    monkeypatch.setattr(G.S, "stage", lambda ctx: 1)
+
+    async def fail(*a, **k):
+        raise PermissionError
+    ch.send_file = fail
+    ctx = Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "покажи кота")])
+    await G.media_send(ctx, "me", "ginger cat")
+    assert evs(eng, "media_sent") == []
+
+
+# --- tools/eval -------------------------------------------------------------------------------------------
+def ev(_kind, **data):
+    return {"kind": _kind, "data": data}
+
+
+def test_eval_silent_without_reason_is_counted_by_silent_event():
+    from tools.eval.measures import judge_turn
+    assert judge_turn([], [ev("status")])["silent_no_reason"] is True
+    assert judge_turn([], [ev("silent", why="empty")])["silent_no_reason"] is False
+    assert judge_turn([], [ev("gate", reason="x")])["silent_no_reason"] is True        # gate alone is no longer a sign
+    assert judge_turn([], [ev("thought", form="silence")])["silent_no_reason"] is True
+    assert judge_turn([], [ev("llm_error"), ev("silent", why="error")])["dropped"] is False
+    assert judge_turn([], [ev("llm_error")])["dropped"] is True
+
+
+def test_eval_said_not_done_is_counted_by_media_sent():
+    from tools.eval.measures import said_not_done
+    turns = [[ev("thought", form="photo"), ev("media_sent", media="photo", id="c1")],
+             [ev("thought", form="photo"), ev("tool", tool="media_send", ok=True)],        # a tool call is not a sent photo
+             [ev("thought", form="photo"), ev("tool", tool="photo_take")],
+             [ev("thought", form="text")]]
+    assert said_not_done(turns) == {"said": 3, "not_done": 2}
+
+
+def test_eval_has_no_list_of_indirect_signs():
+    import inspect
+
+    from tools.eval import measures
+    src = inspect.getsource(measures)
+    for old in ("worth_skip", "unsaid", "suppressed", "PHOTO_DONE", "chose"):
+        assert old not in src

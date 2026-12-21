@@ -537,7 +537,7 @@ acting on behalf of the persona outside the owner's chat.
 
 ## 15. Quality and the decision log
 
-Status: *partial*.
+Status: *partial* — the log fields are written (below); the numbers still run on a stub model and on fixed scenes, not yet on the bench with a live model.
 
 **Numbers that code counts** are taken before and after every change to how a turn works. A change is accepted only if
 no number gets worse beyond its noise; a result under the threshold is reported as "under the threshold", not
@@ -590,9 +590,26 @@ AI" are requirements for the persona; their place is in the persona files, not i
   errors, plugin errors.
 - **What she saw, what she decided, what she did**: the log keeps the input of the thought — what went into its
   context — next to the thought and the actions, so whoever checks a turn sees the thought and what it was formed
-  from. Today only the seven thought fields are written (`turn2.py:338`); the input of the thought is written nowhere.
-  *(partial: thought, tools set, suppressed filters and usage are logged; tool results, sent media, the reason for
-  silence, think usage and timeouts are not.)*
+  from. Written now (v2 turn: `app/turn2.py`; shared code: `app/engine.py`):
+  - `think_input`: `chat`, `signals`, `context` (the "Context" block, cut by `chat.v2.thinkContextChars`), `history`
+    (how many chat messages went in), `batch` (ids of the incoming), `occasion` (a turn with no incoming, first 300
+    characters), `system_hash` (sha1 of the system part: the make-up of the prompt without a copy of SOUL / IDENTITY).
+    The chat text is not stored: it is in `messages`, restored by `batch` and `history`. Kept like `brain`:
+    `debug.thinkInputDb` (default on) and `debug.thinkInputDays` (7), cleaned in `core/debug/thoughts.py`; "forget a
+    period" erases it with every other event.
+  - `tool`: `ok` and `out_len` only; the text of a tool's answer is written for no tool (it holds memory and other
+    people's words). A tool that raises writes `tool_error` (name, error class) and the model gets "Tool failed".
+  - `media_sent`: `media` (photo, video, animation…) and `id`, only where the channel took the file.
+  - `silent`: the turn ended with no reply; `why` is `thought_silence`, `gate` (with `gate` and `reason`), `filtered`
+    (the output filter ate it, also when the redo failed), `hook_error` (a safety hook failed: a gate or an output
+    filter with `safety=True`), `empty` (the model returned nothing or NO_REPLY and no tool answered) or `error`.
+    A turn put off (`unsaid`, `carry`, `rethink`) is not silence and writes no `silent`.
+  - `usage` with `think=true` (the think step's tokens); `llm_error` with `timeout` (true when every model of the
+    chain gave up waiting).
+
+  `tools/eval` counts "silent without a reason" by `silent` and "said, not done" by `media_sent`.
+  *(partial: `think_input`, `usage` with `think` and `silent` from the model step are v2 only; the v1 turn writes only
+  the shared events: `tool`, `tool_error`, `media_sent`, `silent` from a gate or a filter, `llm_error`.)*
 
 ---
 
@@ -684,7 +701,7 @@ gone: no caller, no setting, no prompt text), the number that shows it worked.
 
 | # | Step | In it | Test before code | Deleted | Checked by |
 |---|---|---|---|---|---|
-| 1 | **Measure** (§15) | code numbers of §15: requests-heard set wired to a command; "said, not done", "turn not dropped" from the log; the leak check; missing log fields incl. the input of the thought (§15) | each number's script on fixed inputs; log fields, incl. thought input, present after a bench turn | — | every number of §15 runs on the bench with one command *(status: partial — `tools/eval/` runs "turn not dropped", "said, not done" (as `form=photo` without `media_send`/`photo_take`, a stand-in for the log of §6), "requests heard" (only "photo") and the leak check on fixed scenes with a stub model, in CI; not done: the thought's input in the log, more intents, the bench moved to this command.)*
+| 1 | **Measure** (§15) | code numbers of §15: requests-heard set wired to a command; "said, not done", "turn not dropped" from the log; the leak check; missing log fields incl. the input of the thought (§15) | each number's script on fixed inputs; log fields, incl. thought input, present after a bench turn | — | every number of §15 runs on the bench with one command *(status: partial — all eight log fields of §15 are written (thought input, tool `ok`/`out_len`, sent media, reason for silence, think usage, timeouts); `tools/eval/` runs "turn not dropped" ("silent without a reason" by the `silent` event), "said, not done" (by `media_sent`), "requests heard" (only "photo") and the leak check on fixed scenes with a stub model, in CI; not done: more intents, the bench moved to this command.)*
 | 2 | **Layer test and docs test** | `tests/test_architecture.py` with the exception list of §2; docs claims test: numbers and lists from "as is" checked against the code; a version mark in every doc file (§17) | the tests themselves; they must fail on a planted import and on a planted number mismatch | — | exceptions only shrink; docs do not diverge from the code |
 | 3 | **Time and who started** (§7) | facts for both steps; marks on gaps | "a mark never reaches the text"; "who started" on fixed histories | the v1-only time note path, for v2 | "who started" right on fixed histories; owner complaint gone |
 | 4 | **Safe parsing, check step, base tools** (§4, §6) | parsers never raise; check step; base tool set; `_tools` by form removed | parser on garbage input (incl. `"#29"`); decided photo, no photo → one redo; tool-as-text share on the bench | field `answer`; tools-by-form narrowing; `need` / `tools_more` once base tools cover them | "said, not done" down; tool-as-text not up |
