@@ -139,25 +139,48 @@ every persona needs; 1 — the outside world.)
 Plugins talk to each other **only** through signals, flags, `active(ctx, name)`, declared state (§10) and `requires`
 in `plugin.json` — never by import.
 
-**As is.** Plugins import only `app.sdk` (tested). Core does not import plugins, but knows six by name
+**As is.** Plugins import only `app.sdk` (tested). Core does not import plugins, but knows six† by name
 (`relationship`, `attitude`, `learning`, `yandere`, `persona_switch`, the `photogen` key: `core/life/state.py`,
-`core/life/nightly.py`, `core/chat/flirt.py`, `core/life/grudge.py`, `core/chat/feedback.py`). `core/chat` and
-`core/life` import each other (12 imports each way). There is no layer test.
+`core/life/nightly.py`, `core/chat/flirt.py`, `core/life/grudge.py`, `core/chat/feedback.py`, `core/chat/notes.py`,
+`core/debug/panel.py`, `core/chat/gallery.py`, `core/core/forget.py`, `core/life/housekeeping.py`). `core/chat` and `core/life` import each other (12† imports each way).
+The layer test `tests/test_architecture.py` reads every import in `app/`, `core/`, `plugins/` and `tools/` with `ast`
+and checks it against the table above; it reads the "May import" column strictly. A module named by a string literal in
+`importlib.import_module("…")` (also a relative one with `package=`) or `__import__("…")` is checked like an import,
+and so is `from A import B` when `A/B.py` or `A/B/` exists. **Blind zones**, which the test cannot read and which are
+listed by hand: a module name that comes from a variable (**Loaders by name: 2†** — `app/plugins.py`,
+`app/skills.py`); code run by `exec`, `eval` or `importlib.util.spec_from_file_location`
+(**Code run from a string or a file: 0†** — a new one fails the test until it is read and listed); what a plugin does through `plugin.json`
+(`core`, `requires`) rather than an import; files outside `app/`, `core/`, `plugins/`, `tools/`. It fails if an import breaks a rule and is not in its exception list, and if a
+list entry is not needed any more. A number or list marked † in this section is checked by `tests/test_docs.py`
+(counted from the code; "~N" has a tolerance of 10 %); when that test fails, fix the number here or the code, not the
+test.
+
+**Layer exceptions: 25†** — the length of `EXCEPTIONS` in `tests/test_architecture.py` (§15): 15 were written in
+this section before the test existed, 10 were found by the test. Each entry is "file → module". They may only shrink. The list below is the same set in words; entries marked "found by the layer test, 22.12"
+were not written here before the test existed.
 
 **Known exceptions (may only shrink):**
 - `app/turn2.py` imports `core.chat.feedback`, `core.chat.lang`, `core.core.examples`.
-- `app/engine.py` reads sleep and busy state keys directly.
-- `core/*` imports `Gate` from `app.engine` and `Incoming`/`Media` from `app.channels.base` — move shared types to a
-  dependency-free module.
+- `app/engine.py` reads sleep and busy state keys directly *(not an import; not in the layer test)*.
+- `core/*` imports `Gate` (and `Ctx`) from `app.engine` — `core/life/busy.py`, `core/life/sleep.py`,
+  `core/people/boundaries.py`, `core/people/guests.py`. `Incoming`/`Media` come from `app.channels.base`, which the
+  table allows; moving shared types to a dependency-free module is the target.
 - `app/sdk.py` re-exports helpers from `core.chat`, `core.chat.gallery`, `core.chat.gallery_inbox`,
   `core.core.examples`, `core.debug`, `core.life`, `core.people.notes`.
-- Core knows plugins by name (above).
-- `core/debug/panel_build.py` imports `tools.builder`.
-- Files over the size limit: `app/engine.py` (980 lines), `plugins/photogen/photogen.py` (~670),
-  `plugins/learning/trainer.py` (~620), `app/channels/telegram.py` (~610), `core/people/guests.py` (~510),
-  `core/debug/panel.py` (~500).
-- Module-level mutable state: `app/lifecycle.py`, `core/debug/thoughts.py`, `core/debug/panel.py`,
-  `core/debug/panel_build.py`, `core/work/files.py`.
+- Core knows plugins by name (above) *(not an import; checked by `tests/test_docs.py`)*.
+- `core/debug/panel_build.py` imports `tools.builder`; found by the layer test, 22.12: `core/debug/panel.py` too.
+- Found by the layer test, 22.12: `core/chat/feedback.py`, `core/chat/flirt.py`, `core/life/nightly.py`,
+  `core/life/state.py` and `core/debug/panel.py` import `app.plugins` (plugin settings, `active()`, the toggles of the
+  control panel). The table lists no such import for core.
+- Found by the layer test, 22.12: the adapters `app/channels/telegram.py` and `app/channels/bot.py` import
+  `app.config` and `app.persona`, which are engine modules.
+- Files over the size limit: `app/engine.py` (992† lines), `plugins/photogen/photogen.py` (~670†),
+  `plugins/attitude/attitude.py` (~630†), `plugins/learning/trainer.py` (~620†), `app/channels/telegram.py` (~610†),
+  `core/core/forget.py` (~600†), `core/work/files.py` (~520†), `core/people/guests.py` (~510†),
+  `core/debug/panel.py` (~500†). `attitude.py`, `forget.py` and `files.py` were not in this list before the test existed.
+- Module-level mutable state†: `app/lifecycle.py`, `app/turn2.py`, `core/chat/voice.py`, `core/debug/thoughts.py`,
+  `core/debug/panel.py`, `core/debug/panel_build.py`, `core/life/memlock.py`, `core/work/files.py`,
+  `plugins/learning/trainer.py` (a `global` statement, or a mutable container under a lowercase name).
 - Two turn pipelines (v1 in `engine.py`, v2 in `turn2.py`) — §4.
 - `plugins/learning` prompts are in Russian with grammatical gender.
 
@@ -628,7 +651,8 @@ Status: *not done*.
 - **Docs: one folder, only what is needed** — the four files in §3. Notes, to-do, specs and reports are personal, in
   shalyn42k's private repo.
 - **Docs do not go stale.** A rule for every doc file (§3), not only this one. A check watches this, not a person's
-  memory *(not done: step 2, §18)*:
+  memory *(partial: `tests/test_docs.py` checks the numbers and lists of §2 and the version marks; other sections are
+  not counted yet — step 2, §18)*:
   - **Claims test.** Everything in the docs that can be counted from the code tree — exact numbers and lists from
     "as is", names of commands, settings and files — is checked against the code by a test. A mismatch — the test
     fails and names the file and section. Measurements on the live install ("2 in 7", "about 70 places") are not
@@ -684,8 +708,8 @@ gone: no caller, no setting, no prompt text), the number that shows it worked.
 
 | # | Step | In it | Test before code | Deleted | Checked by |
 |---|---|---|---|---|---|
-| 1 | **Measure** (§15) | code numbers of §15: requests-heard set wired to a command; "said, not done", "turn not dropped" from the log; the leak check; missing log fields incl. the input of the thought (§15) | each number's script on fixed inputs; log fields, incl. thought input, present after a bench turn | — | every number of §15 runs on the bench with one command *(status: partial — `tools/eval/` runs "turn not dropped", "said, not done" (as `form=photo` without `media_send`/`photo_take`, a stand-in for the log of §6), "requests heard" (only "photo") and the leak check on fixed scenes with a stub model, in CI; not done: the thought's input in the log, more intents, the bench moved to this command.)*
-| 2 | **Layer test and docs test** | `tests/test_architecture.py` with the exception list of §2; docs claims test: numbers and lists from "as is" checked against the code; a version mark in every doc file (§17) | the tests themselves; they must fail on a planted import and on a planted number mismatch | — | exceptions only shrink; docs do not diverge from the code |
+| 1 | **Measure** (§15) | code numbers of §15: requests-heard set wired to a command; "said, not done", "turn not dropped" from the log; the leak check; missing log fields incl. the input of the thought (§15) | each number's script on fixed inputs; log fields, incl. thought input, present after a bench turn | — | every number of §15 runs on the bench with one command *(status: partial — `tools/eval/` runs "turn not dropped", "said, not done" (as `form=photo` without `media_send`/`photo_take`, a stand-in for the log of §6), "requests heard" (only "photo") and the leak check on fixed scenes with a stub model, in CI; not done: the thought's input in the log, more intents, the bench moved to this command.)* |
+| 2 | **Layer test and docs test** | `tests/test_architecture.py` with the exception list of §2; docs claims test: numbers and lists from "as is" checked against the code; a version mark in every doc file (§17) | the tests themselves; they must fail on a planted import and on a planted number mismatch | — | exceptions only shrink; docs do not diverge from the code *(status: done in the tree, 22.12 — `tests/test_architecture.py` with 25 layer exceptions (§2) and `tests/test_docs.py`; both fail on a planted import and on a planted number, tested on a temporary copy. Not done: claims outside §2 are not counted yet.)* |
 | 3 | **Time and who started** (§7) | facts for both steps; marks on gaps | "a mark never reaches the text"; "who started" on fixed histories | the v1-only time note path, for v2 | "who started" right on fixed histories; owner complaint gone |
 | 4 | **Safe parsing, check step, base tools** (§4, §6) | parsers never raise; check step; base tool set; `_tools` by form removed | parser on garbage input (incl. `"#29"`); decided photo, no photo → one redo; tool-as-text share on the bench | field `answer`; tools-by-form narrowing; `need` / `tools_more` once base tools cover them | "said, not done" down; tool-as-text not up |
 | 4a | **New turn by default** (decision 36) | after step 4 (safe parsing, the check step, base tools — the known v2 breakages are fixed), the default of `chat.turn` in `DEFAULTS` (`app/config.py`) becomes `v2`; before v1 is removed | a new config without `chat.turn` runs v2 | — | demo personas run on v2 on the bench with no turn errors |
