@@ -174,7 +174,7 @@ were not written here before the test existed.
   control panel). The table lists no such import for core.
 - Found by the layer test, 22.12: the adapters `app/channels/telegram.py` and `app/channels/bot.py` import
   `app.config` and `app.persona`, which are engine modules.
-- Files over the size limit: `app/engine.py` (992† lines), `plugins/photogen/photogen.py` (~670†),
+- Files over the size limit: `app/engine.py` (1051† lines), `plugins/photogen/photogen.py` (~670†),
   `plugins/attitude/attitude.py` (~630†), `plugins/learning/trainer.py` (~620†), `app/channels/telegram.py` (~610†),
   `core/core/forget.py` (~600†), `core/work/files.py` (~520†), `core/people/guests.py` (~510†),
   `core/debug/panel.py` (~500†). `attitude.py`, `forget.py` and `files.py` were not in this list before the test existed.
