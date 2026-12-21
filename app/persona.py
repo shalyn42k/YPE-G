@@ -103,10 +103,10 @@ class Persona:
         return [*map(Path, top), Path(self.root), *(Path(p) for p in (self.extra() if self.extra else []))]
 
     def find(self, rel: str) -> Path | None:
-        """Путь файла в самом верхнем слое, где он есть."""
+        """Путь файла в самом верхнем слое, где он есть; только внутри слоя (как doc/folder: ../.env не читается)."""
         for layer in self.layers():
-            if (layer / rel).is_file():
-                return layer / rel
+            if (p := self._inside(layer, rel)) and p.is_file():
+                return p
         return None
 
     def text(self, rel: str, default: str = "") -> str:

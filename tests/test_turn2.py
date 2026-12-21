@@ -159,7 +159,7 @@ def test_v2_drops_meta_lines():
 async def test_v2_leak_filter_sees_hidden_part(tmp_path):
     secret = "мой владелец живёт на улице длинной и работает в большой конторе по ночам"
     eng, ch = make(tmp_path, [thought(), ChatResult("ахах\n\n" + secret, [], "x:y")], extra=V2)
-    (tmp_path / "persona" / "SOUL.md").write_text("Ты Аня. " + secret + ".")
+    (tmp_path / "persona" / "SOUL.md").write_text("Ты Бета. " + secret + ".")
     await eng.reply([msg(OWNER, "расскажи", mid=5)])
     assert [t for _, t in ch.sent] == ["ахах"]                     # the retold hidden part does not go out
 
@@ -601,3 +601,15 @@ async def test_v2_say_history_in_redo(tmp_path):
     _, first, redo = eng.llm.reqs
     assert [m["content"] for m in first.messages[:-1]] == ["u3", "a3"]
     assert redo.messages[:len(first.messages)] == first.messages and len(redo.messages) == len(first.messages) + 2
+async def test_v2_leak_filter_for_a_guest_cuts_owner_facts_and_keeps_the_rest(tmp_path):
+    """0.5.2 audit: for a stranger the retold hidden part (owner's data in the notes) must not go out; other bubbles do."""
+    from tests.test_skills import OPEN, STRANGER
+    secret = "владелец живёт на улице длинной и работает в большой конторе по ночам"
+    eng, ch = make(tmp_path, [thought(), ChatResult("ахах ну да\n\n" + secret.capitalize() + "\n\nа ты сам откуда", [], "x:y")],
+                   extra={**V2, **OPEN})
+    (tmp_path / "persona" / "SOUL.md").write_text("Ты Бета. " + secret + ".")
+    await eng.reply([msg(STRANGER, "расскажи про владельца", mid=5)])
+    sent = [t for c, t in ch.sent if c == STRANGER]
+    assert sent and not any("длинной" in t for t in sent)
+    assert "ахах ну да" in " ".join(sent)
+    assert eng.db.conn.execute("SELECT 1 FROM events WHERE kind='suppressed' AND data LIKE '%leak%'").fetchone()
