@@ -52,13 +52,12 @@ def test_leak_scanner_finds_planted_mark_and_ignores_clean_reply():
 
 def test_said_not_done_on_hand_made_events():
     turns = [
-        [ev("thought", form="photo"), ev("tool", tool="media_send")],       # said and did
-        [ev("thought", form="photo"), ev("tool", tool="photo_take")],       # said and did
-        [ev("thought", form="photo"), ev("tool", tool="memory_search")],    # said, did not
-        [ev("thought", form="photo")],                                      # said, did not
-        [ev("thought", form="text")],                                       # not a photo thought
+        [ev("thought", form="photo"), ev("media_sent", media="photo", id="c1")],   # said and a file went out
+        [ev("thought", form="photo"), ev("tool", tool="media_send")],              # said, only a tool call
+        [ev("thought", form="photo")],                                             # said, did not
+        [ev("thought", form="text")],                                              # not a photo thought
     ]
-    assert said_not_done(turns) == {"said": 4, "not_done": 2}
+    assert said_not_done(turns) == {"said": 3, "not_done": 2}
 
 
 def test_live_without_budget_refuses(tmp_path, capsys):
@@ -77,9 +76,9 @@ def test_judge_turn_dropped_vs_chosen_silence():
     from tools.eval.measures import judge_turn
     assert judge_turn([], [ev("llm_error", error="x")])["dropped"] is True
     assert judge_turn(["hi"], [ev("hook_error")])["dropped"] is False
-    assert judge_turn([], [ev("thought", form="silence"), ev("hook_error")])["dropped"] is False
+    assert judge_turn([], [ev("silent", why="thought_silence"), ev("hook_error")])["dropped"] is False
     assert judge_turn([], [ev("status")])["silent_no_reason"] is True
-    assert judge_turn([], [ev("gate", reason="x")])["silent_no_reason"] is False
+    assert judge_turn([], [ev("silent", why="gate")])["silent_no_reason"] is False
 
 
 def test_heard_counts_true_and_false_hits():

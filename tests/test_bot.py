@@ -149,7 +149,8 @@ async def test_bot_logs_private_stranger_not_group(tmp_path, tg, caplog):
         await ch.dispatch(upd("в группе", sender=556, chat=-100, mid=3))
         await ch.dispatch(upd("свой", sender=GUEST, mid=4))
     await settle(eng)
-    text = caplog.text
+    # every record: the message and the text of an exception, never the traceback lines ("line 556" is not an id)
+    text = "\n".join(r.getMessage() + ("\n" + str(r.exc_info[1]) if r.exc_info and r.exc_info[1] else "") for r in caplog.records)
     assert text.count("555") == 1 and "556" not in text and str(GUEST) not in text
     assert "people" in text
 

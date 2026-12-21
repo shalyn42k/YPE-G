@@ -96,7 +96,7 @@ class LLM:
         return [r for i, r in enumerate(chain) if r and r not in chain[:i]]
 
     async def chat(self, req: ChatRequest, role: str = "chat", prefer: str | None = None) -> ChatResult:
-        errors = []
+        errors, timeouts, failed = [], [], []
         if req.reasoning is None:   # llm.reasoning: {"chat": "medium", "service": "low", "vision": "low"}
             r = (self.defaults.get("reasoning") or {}).get(role)
             if r:
@@ -115,13 +115,19 @@ class LLM:
                     log.warning("модель %s вернула пустой ответ (размышления съели лимит) — повторяю без размышлений", ref)
                     res = await prov.chat(model, dataclasses.replace(r, reasoning="none"))
                 res.ref = ref
+                res.failed = failed
                 if res.finish == "length" and self.on_event:   # обрыв по лимиту токенов — только видно, поведение прежнее
                     self.on_event("truncated", role=role, model=ref)
                 return res
             except LLMError as e:
                 log.warning("модель %s не ответила: %s", ref, e)
                 errors.append(str(e))
-        raise LLMError("; ".join(errors) or "нет моделей в конфиге")
+                timeouts.append(e.timeout)
+                failed.append({"model": ref, "error": e.cause_name or type(e).__name__, "timeout": bool(e.timeout)})
+        err = LLMError("; ".join(errors) or "нет моделей в конфиге")
+        err.timeout = bool(timeouts) and all(timeouts)      # every model in the chain timed out
+        err.failed = failed
+        raise err
 
     async def run(self, req: ChatRequest, run_tool: ToolRunner, role: str = "chat",
                   max_rounds: int = 8, on_step: Callable[[dict], None] | None = None) -> tuple[ChatResult, list[dict]]:
@@ -140,7 +146,7 @@ class LLM:
             if on_step:
                 on_step({"kind": "model", "text": result.text, "reasoning": result.reasoning,
                          "tools": [(c.name, c.arguments) for c in result.tool_calls], "usage": result.usage,
-                         "model": result.model})
+                         "model": result.model, "failed": result.failed})
             if not result.tool_calls:
                 return result, added
             for call in result.tool_calls:

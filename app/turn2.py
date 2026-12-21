@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -97,6 +98,9 @@ async def signals(engine: Engine, ctx: Ctx) -> list[str]:
     return out
 
 
+NO_CHAT = "(start of the conversation)"
+
+
 def _chat(engine: Engine, ctx: Ctx, n: int) -> str:
     """Последние n реплик — из той же истории, что видит «сказать» (сообщения собеседника уже с #номерами)."""
     lines = []
@@ -106,7 +110,7 @@ def _chat(engine: Engine, ctx: Ctx, n: int) -> str:
         if m.get("role") in ("user", "assistant") and text.strip():
             who = "you" if m["role"] == "assistant" else "them"
             lines.append(f"{who}: {' '.join(text.split())[:400]}")
-    return "\n".join(lines) or "(start of the conversation)"
+    return "\n".join(lines) or NO_CHAT
 
 
 LENGTHS = ("1", "1-2", "2-3", "3-5")      # перечень из THINK
@@ -301,6 +305,7 @@ def groups_line(engine: Engine, ctx: Ctx) -> str:
 
 
 async def think(engine: Engine, ctx: Ctx, sig: list[str], extra: list[str] | None = None) -> dict:
+    from .engine import journal, llm_chain, llm_error
     p = engine.persona
     who = "\n\n".join(d.body for f in ("IDENTITY.md", "SOUL.md") if (d := p.doc(f)) and d.body)
     rx = reactions(p)
@@ -309,19 +314,28 @@ async def think(engine: Engine, ctx: Ctx, sig: list[str], extra: list[str] | Non
     if ex := liked_examples(ctx):
         system += "\n\n=== THE OWNER ON YOUR LINES ===\n" + ex
     ctx_txt = "\n".join(extra or [])[:int(engine.cfg.get("chat.v2.thinkContextChars", 3000))]
+    chat_txt = _chat(engine, ctx, int(engine.cfg.get("chat.v2.thinkHistory", 12)))
     user = ("Signals:\n- " + "\n- ".join(sig) + ("\n\nContext:\n" + ctx_txt if ctx_txt else "") +
-            "\n\nChat (latest messages):\n" +
-            _chat(engine, ctx, int(engine.cfg.get("chat.v2.thinkHistory", 12))) +
+            "\n\nChat (latest messages):\n" + chat_txt +
             ("\n\nNew from the other person (this is what you answer):\n" + "\n".join(f"#{m.msg_id} {m.text}" for m in ctx.batch)
              if ctx.batch else "\n\nThe other person has not written — you decide whether to start a conversation. Occasion:\n"
              + " ".join(str(ctx.service).split())[:1500]))
+    if engine.cfg.get("debug.thinkInputDb", True):         # what the thought was made of (§15); chat text is in `messages`, SOUL is only hashed
+        journal(engine, "think_input", chat=ctx.chat_id, signals=list(sig), context=ctx_txt,
+                history=0 if chat_txt == NO_CHAT else len(chat_txt.splitlines()),
+                batch=[m.msg_id for m in ctx.batch], occasion=" ".join(str(ctx.service).split())[:300] if not ctx.batch and ctx.service else "",
+                system_hash=hashlib.sha1(system.encode("utf-8")).hexdigest())
     try:
         r = await engine.llm.chat(ChatRequest(system=system, messages=[{"role": "user", "content": user}], max_tokens=500,
                                               reasoning=engine.cfg.get("chat.v2.reasoning", "none")), role="think")
         t = parse_thought(r.text)
         ctx.report.setdefault("usage_think", r.usage)
+        llm_chain(engine, ctx, "think", result=r)
+        journal(engine, "usage", chat=ctx.chat_id, think=True, **(r.usage or {}))
     except LLMError as e:
         log.warning("подумать не вышло: %s", e)
+        llm_error(engine, ctx, e)
+        llm_chain(engine, ctx, "think", exc=e)
         t = parse_thought("")
     if ctx.is_owner and t.get("need"):                  # только известные группы; неизвестное — как «пусто»
         known = tool_groups(engine, ctx)
@@ -381,7 +395,7 @@ def say_history(engine: Engine, ctx: Ctx) -> list[dict]:
 
 async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]:
     """Ход v2: ответ в чате или служебный ход (пишет первой, пинок, передать) — повод идёт в «подумать» как факт."""
-    from .engine import HIDDEN_HEADER, _as_sent, _hook, _prepend, _sum_usage, _text_only
+    from .engine import HIDDEN_HEADER, _as_sent, _hook, _prepend, _sum_usage, _text_only, journal, llm_chain, llm_error
     ctx.report["v2"] = True
     engine._maybe_new_day(ctx.chat_id)
     topic = engine._topic(ctx, user_msg)
@@ -402,6 +416,7 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
         engine.db.event("worth_skip", chat=ctx.chat_id, worth=t["worth"], floor=ctx.cfg.get("behavior.groupWorthMin"))
         t["form"] = "silence"
     if t["form"] == "silence":
+        journal(engine, "silent", chat=ctx.chat_id, why="thought_silence")
         await engine._turn_done(ctx)
         return []
     notes = [render(t), *ctxn]
@@ -438,9 +453,12 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
     except LLMError as e:
         log.error("ход v2 не удался: %s", e)
         ctx.report["error"] = str(e)
-        engine.db.event("llm_error", chat=ctx.chat_id, error=str(e))
+        llm_error(engine, ctx, e)
+        llm_chain(engine, ctx, "say", steps, e)
+        journal(engine, "silent", chat=ctx.chat_id, why="error")
         await engine._turn_done(ctx)
         return []
+    llm_chain(engine, ctx, "say", steps)
     ctx.report["usage"] = _sum_usage(steps)
     engine.db.event("turn", chat=ctx.chat_id, role="chat", turn="v2", service=bool(ctx.service), model=result.ref,
                     **ctx.report["usage"])
@@ -461,6 +479,8 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
         result, added, sent = await engine._redo(ctx, req, "say", result, added, ctx.report.pop("redo"), prep)
     if engine.carry(ctx, added, sent):
         return []
+    if not sent and not ctx.report.get("silent_logged") and not ctx.report.get("unsent_whole") and not engine._acted(added):
+        journal(engine, "silent", chat=ctx.chat_id, why="empty")      # the model said nothing (blank or NO_REPLY), no filter, no tool did the answer
     engine.db.append_history(ctx.chat_id, [_text_only(user_msg), *_as_sent(added, sent, engine.tool_keep)])
     ctx.report["sent"] = sent
     await engine._turn_done(ctx)

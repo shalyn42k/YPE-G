@@ -34,6 +34,6 @@
     "limits": {}
   },
   "voice": { "ttsUrl": "" },
-  "debug": { "thoughtsChat": null },
+  "debug": { "thoughtsChat": null, "thinkInputDb": true, "thinkInputDays": 7 },
   "vision": {}
 }

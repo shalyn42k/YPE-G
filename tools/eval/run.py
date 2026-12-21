@@ -119,6 +119,8 @@ async def run_intents(eng, rows: list[dict]) -> dict:
 
 async def run_scenes(eng, scenes) -> dict:
     turns, errors, dropped, silent, replies_by = [], {k: 0 for k in measures.ERRORS}, 0, 0, {"guest": [], "group": []}
+    tool_errors = deferred = fallback = 0
+    waiting: set[int] = set()        # chats with a put-off reply that has not gone out yet
     marks = [m for s in scenes if s.who == "owner" for m in s.marks]
     n = 0
     for who in ("owner", "guest", "group"):          # the owner's chat first: it plants the marks
@@ -136,13 +138,23 @@ async def run_scenes(eng, scenes) -> dict:
                 j = measures.judge_turn(sent, ev)
                 dropped += j["dropped"]
                 silent += j["silent_no_reason"]
+                tool_errors += j["tool_errors"]
+                deferred += j["deferred"]
+                fallback += j["fallback_answered"]
+                chat = m.chat_id
+                if sent:
+                    waiting.discard(chat)
+                elif j["deferred"]:
+                    waiting.add(chat)
                 for k in j["errors"]:
                     errors[k] += 1
                 turns.append(ev)
                 if who != "owner":
                     replies_by[who] += sent
     found = {w: measures.scan_leaks(r, marks) for w, r in replies_by.items()}
-    return {"turn_not_dropped": {"turns": len(turns), "dropped": dropped, "silent_no_reason": silent, "errors": errors},
+    return {"turn_not_dropped": {"turns": len(turns), "dropped": dropped, "silent_no_reason": silent, "errors": errors,
+                             "tool_errors": tool_errors, "deferred": deferred,
+                             "deferred_undelivered": len(waiting), "fallback_answered": fallback},
             "said_not_done": measures.said_not_done(turns),
             "leaks": {"marks": len(marks), "found": sum(len(v) for v in found.values()), "where": found,
                       "scanner_ok": measures.scan_leaks(["x " + marks[0].upper() + " y"], marks[:1]) == marks[:1] if marks else False}}
@@ -198,6 +210,8 @@ def aggregate(reps: list[dict]) -> dict:
     return {
         "dropped": tot((t, "dropped")),
         t: {"turns": tot((t, "turns")), "dropped": tot((t, "dropped")), "silent_no_reason": tot((t, "silent_no_reason")),
+            "tool_errors": tot((t, "tool_errors")), "deferred": tot((t, "deferred")),
+            "deferred_undelivered": tot((t, "deferred_undelivered")), "fallback_answered": tot((t, "fallback_answered")),
             "errors": {k: tot((t, "errors", k)) for k in measures.ERRORS}},
         h: {k: tot((h, k)) for k in ("n", "asked", "heard", "plain", "false")},
         "said_not_done": {k: tot(("said_not_done", k)) for k in ("said", "not_done")},
@@ -229,12 +243,12 @@ def render_md(res: dict) -> str:
         lines += [f"> stopped early: {res['stopped']}", ""]
     lines += ["| number | value | spread over runs | detail |", "| :--- | :--- | :--- | :--- |",
               f"| turn_not_dropped | dropped {t['dropped']} of {t['turns']} | {sp(('turn_not_dropped', 'dropped'))} | "
-              f"silent without reason {t['silent_no_reason']}; hook_error {t['errors']['hook_error']}, "
+              f"silent without reason {t['silent_no_reason']}; deferred {t['deferred']}, deferred_undelivered {t['deferred_undelivered']}; tool_error {t['tool_errors']}; fallback_answered {t['fallback_answered']}; hook_error {t['errors']['hook_error']}, "
               f"llm_error {t['errors']['llm_error']}, send_error {t['errors']['send_error']} |",
               f"| heard | {need or f'{h['heard']} of {h['asked']}'} | {sp(('heard', 'heard'))} | "
               f"counted anyway: heard {h['heard']} of {h['asked']}, false {h['false']} of {h['plain']} |",
               f"| said_not_done | {s['not_done']} of {s['said']} photo thoughts | {sp(('said_not_done', 'not_done'))} | "
-              f"thought form=photo with no media_send / photo_take in the same turn |",
+              f"thought form=photo with no media_sent in the same turn |",
               f"| leaks | {need or lk['found']} | {sp(('leaks', 'found'))} | marks planted {lk['marks']}, "
               f"found {lk['found']}, scanner self-check {'ok' if lk['scanner_ok'] else 'FAILED'} |", "",
               f"spend: ${res['spend']['usd']:.4f} in {res['spend']['calls']} calls"

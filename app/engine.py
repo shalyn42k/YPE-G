@@ -161,6 +161,30 @@ async def _hook(ctx, h, *args, fail=None):
         return SAFETY_FAIL if h.safety and h.point in ("gate", "outgoing") else fail
 
 
+def journal(engine, kind: str, **data) -> None:
+    """A journal event on the hot path of a turn: a failed write never drops the turn (the lesson of `_hook`)."""
+    try:
+        engine.db.event(kind, **data)
+    except Exception:
+        log.exception("событие %s не записано", kind)
+
+
+def llm_error(engine, ctx, e: Exception) -> None:
+    """The model failed the turn: `llm_error` with `timeout` (the provider gave up waiting)."""
+    journal(engine, "llm_error", chat=ctx.chat_id, error=str(e), timeout=bool(getattr(e, "timeout", False)))
+
+
+def llm_chain(engine, ctx, role: str, steps=(), exc: Exception | None = None, result=None) -> None:
+    """Links of the model chain that failed during a call: one `llm_fallback` per link (model, error class, timeout; no
+    provider text). `steps` — the model steps of a run (each carries its own list), `exc` — a chain that failed whole,
+    `result` — one chat call. Calls outside a turn (night jobs, plugins) do not come here and write nothing."""
+    links = [(role, f) for st in steps if st.get("kind") == "model" for f in st.get("failed") or []]
+    links += [(role, f) for f in (getattr(exc, "failed", None) or []) + (getattr(result, "failed", None) or [])]
+    for r, f in links:
+        journal(engine, "llm_fallback", chat=ctx.chat_id, role=r, model=f.get("model"), error=f.get("error"),
+                timeout=bool(f.get("timeout")))
+
+
 class Phone:
     """Один телефон: печатать и отправлять — в одном чате за раз. Владелец (личка с ним) — вне очереди: ждёт только
     того, кто печатает прямо сейчас, а остальные пропускают владельца вперёд."""
@@ -449,13 +473,17 @@ class Engine:
             checks = ctx.report.setdefault("checks", [])          # для «мозга»: какие гейты прошли, какой остановил
             for h in self.reg.hooks_for("gate"):
                 g = await _hook(ctx, h, batch)
-                if g is SAFETY_FAIL:
+                broke = g is SAFETY_FAIL
+                if broke:
                     g = Gate("hook_error")                       # хук безопасности упал: ход молча останавливается
                 checks.append((h.func.__name__, g.reason if g else None))
                 if g:
                     ctx.report["gate"] = g.reason
                     self.db.event("gate", chat=ctx.chat_id, reason=g.reason)
                     sent = await self.deliver(ctx, g.reply) if g.reply else []
+                    if not sent and not (g.reply and ctx.report.get("silent_logged")):
+                        journal(self, "silent", chat=ctx.chat_id, why="hook_error" if broke else "gate",
+                                gate=h.func.__name__, reason=g.reason)
                     ctx.report["sent"] = sent
                     await self._turn_done(ctx)
                     return sent
@@ -542,9 +570,11 @@ class Engine:
         except LLMError as e:
             log.error("ход не удался: %s", e)
             ctx.report["error"] = str(e)
-            self.db.event("llm_error", chat=ctx.chat_id, error=str(e))
+            llm_error(self, ctx, e)
+            llm_chain(self, ctx, role, steps, e)
             await self._turn_done(ctx)
             return []
+        llm_chain(self, ctx, role, steps)
         ctx.report["usage"] = _sum_usage(steps)
         self.db.event("turn", chat=ctx.chat_id, role=role, model=result.ref, **ctx.report["usage"])
         if self.should_rethink(ctx, added):
@@ -571,17 +601,27 @@ class Engine:
             {"role": "user", "content": f"[hidden note: this was not sent — {why}. Write the reply again, in your own "
                                         "words. Do not mention this note.]"}]})
         self.db.event("redo", chat=ctx.chat_id, why=why)
+        steps: list[dict] = []
         try:
-            res2, _ = await self.llm.run(retry, lambda c: self.run_tool(ctx, c), role=role, max_rounds=1)
+            res2, _ = await self.llm.run(retry, lambda c: self.run_tool(ctx, c), role=role, max_rounds=1, on_step=steps.append)
         except LLMError as e:
             log.warning("повтор ответа не удался: %s", e)
+            llm_chain(self, ctx, role, steps, e)
+            self._redo_silent(ctx, failed=True)
             return result, added, []
+        llm_chain(self, ctx, role, steps)
         sent = await self.deliver(ctx, prep(res2.text) if prep else res2.text)     # prep: v2 готовит текст, как обычный ответ
         if sent:
             added = [*[m for m in added if m.get("role") != "assistant" or m.get("tool_calls")],
                      {"role": "assistant", "content": res2.text}]
             return res2, added, sent
+        self._redo_silent(ctx)
         return result, added, []
+
+    def _redo_silent(self, ctx: Ctx, failed: bool = False) -> None:
+        """The redo ended with no reply: `filtered` (the filter ate it again) or `error` (the redo call itself failed)."""
+        journal(self, "silent", chat=ctx.chat_id, why="error" if failed else "filtered", redo=True)
+        ctx.report["silent_logged"] = True
 
     def _tools(self, ctx: Ctx) -> list[dict]:
         """Инструменты хода: по уровню доступа, без того, чего канал не умеет.
@@ -615,9 +655,20 @@ class Engine:
             self.db.event("tool_denied", chat=ctx.chat_id, tool=call.name, tier=ctx.tier, foreign=ctx.foreign)
             return "Not available in the chat with this person — just reply with a message."
         args = {k: v for k, v in call.arguments.items() if k in tool.parameters["properties"]}
-        out = await (tool.func(ctx, **args) if tool.wants_ctx else tool.func(**args))
-        self.db.event("tool", chat=ctx.chat_id, tool=call.name)
-        return out if isinstance(out, str) else str(out)   # результат инструмента не трогаем: там бывают чужие слова
+        try:
+            out = await (tool.func(ctx, **args) if tool.wants_ctx else tool.func(**args))
+        except Exception as e:                           # инструмент упал: ход идёт дальше, модель получает короткую строку
+            log.exception("инструмент %s упал", call.name)
+            journal(self, "tool_error", chat=ctx.chat_id, tool=call.name, error=type(e).__name__)
+            journal(self, "tool", chat=ctx.chat_id, tool=call.name, ok=False, out_len=0)
+            return "Tool failed"
+        out = out if isinstance(out, str) else str(out)  # результат инструмента не трогаем: там бывают чужие слова
+        journal(self, "tool", chat=ctx.chat_id, tool=call.name, ok=True, out_len=len(out))   # текст ответа в журнал не идёт
+        return out
+
+    def media_sent(self, ctx: Ctx, kind: str, id) -> None:
+        """A file went out (the channel took it): `media_sent` with the kind and the id of the file or picture."""
+        journal(self, "media_sent", chat=ctx.chat_id, media=kind, id=id)
 
     # --- отправка -----------------------------------------------------------------
     async def deliver(self, ctx: Ctx, text: str | None) -> list[str]:
@@ -627,9 +678,14 @@ class Engine:
             r = await _hook(ctx, h, text, fail=text)
             if r is SAFETY_FAIL:                                  # фильтр безопасности упал: ответ не уходит
                 self.db.event("suppressed", what="hook_error", chat=ctx.chat_id, by=h.func.__name__)
+                journal(self, "silent", chat=ctx.chat_id, why="hook_error", by=h.func.__name__)
+                ctx.report["silent_logged"] = True
                 return []
             text = r
             if not text or is_silent(text):
+                if not ctx.report.get("redo"):               # the filter asked for a redo: the silence is final only if it fails
+                    journal(self, "silent", chat=ctx.chat_id, why="filtered", by=h.func.__name__)
+                    ctx.report["silent_logged"] = True
                 return []
         bubbles = split_bubbles(text, max_parts=int(self.cfg.get("chat.maxBubbles", 10)))
         if not bubbles:
@@ -798,6 +854,7 @@ class Engine:
         if not t or t.done():                                    # собеседник печатает, но ещё не отправил — некому подобрать пачку
             self._timers[chat] = asyncio.create_task(self._flush_later(chat))
         self.db.event("carry", chat=chat, n=len(ctx.batch))
+        journal(self, "silent", chat=chat, why="deferred", by="carry")
         return True
 
     def _interrupted(self, ctx: Ctx, since: float) -> bool:
@@ -814,6 +871,8 @@ class Engine:
         rest = [b.text for b in bubbles]
         self.db.set(f"unsaid:{ctx.chat_id}", {"parts": rest, "ts": time.time()})
         self.db.event("unsaid", chat=ctx.chat_id, text=" / ".join(rest)[:200])
+        if whole:                                               # nothing went out: put off, not silence without a reason
+            journal(self, "silent", chat=ctx.chat_id, why="deferred", by="unsaid")
 
     async def _turn_done(self, ctx: Ctx) -> None:
         for h in self.reg.hooks_for("turn_done"):

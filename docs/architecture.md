@@ -560,7 +560,7 @@ acting on behalf of the persona outside the owner's chat.
 
 ## 15. Quality and the decision log
 
-Status: *partial*.
+Status: *partial* — the log fields are written (below); the numbers still run on a stub model and on fixed scenes, not yet on the bench with a live model.
 
 **Numbers that code counts** are taken before and after every change to how a turn works. A change is accepted only if
 no number gets worse beyond its noise; a result under the threshold is reported as "under the threshold", not
@@ -616,9 +616,45 @@ AI" are requirements for the persona; their place is in the persona files, not i
   errors, plugin errors.
 - **What she saw, what she decided, what she did**: the log keeps the input of the thought — what went into its
   context — next to the thought and the actions, so whoever checks a turn sees the thought and what it was formed
-  from. Today only the seven thought fields are written (`turn2.py:338`); the input of the thought is written nowhere.
-  *(partial: thought, tools set, suppressed filters and usage are logged; tool results, sent media, the reason for
-  silence, think usage and timeouts are not.)*
+  from. Written now (v2 turn: `app/turn2.py`; shared code: `app/engine.py`):
+  - `think_input`: `chat`, `signals`, `context` (the "Context" block, cut by `chat.v2.thinkContextChars`), `history`
+    (how many chat messages went in), `batch` (ids of the incoming), `occasion` (a turn with no incoming, first 300
+    characters), `system_hash` (sha1 of the system part: the make-up of the prompt without a copy of SOUL / IDENTITY).
+    The chat text is not stored: it is in `messages`, restored by `batch` and `history`. Kept like `brain`:
+    `debug.thinkInputDb` (default on) and `debug.thinkInputDays` (7), cleaned in `core/debug/thoughts.py`; "forget a
+    period" erases it with every other event.
+  - `tool`: `ok` and `out_len` only; the text of a tool's answer is written for no tool (it holds memory and other
+    people's words). A tool that raises writes `tool_error` (name, error class) and the model gets "Tool failed" without the text of the exception (the catch moved into `run_tool`).
+  - `media_sent`: `media` (photo, video, animation…) and `id`, only where the channel took the file or the forward of a meme.
+  - `silent`: the turn ended with no reply; `why` is `thought_silence`, `gate` (with `gate` and `reason`), `filtered`
+    (the output filter ate it, also when the redo failed), `hook_error` (a safety hook failed: a gate or an output
+    filter with `safety=True`), `empty` (the model returned nothing or NO_REPLY and no tool answered) or `error`.
+    A reply put off (`unsaid` with nothing sent, `carry`) writes `silent` with `why=deferred` and `by` = `unsaid` or `carry`; a `rethink` writes none (the turn is thought again). Counting by turns, several `deferred` in one turn count once.
+  - `usage` with `think=true` (the think step's tokens); `llm_error` with `timeout` (true when every model of the
+    chain gave up waiting).
+
+  `tools/eval` counts "said, not done" by `media_sent` and "silent without a reason" by `silent`. Separate numbers:
+  `deferred`, `deferred_undelivered` (a put-off reply after which no reply went out in that chat to the end of the run),
+  `tool_error`, and `hook_error`. "Turn not dropped": a turn with no reply is dropped when it has an error event
+  (`llm_error`, `hook_error`, `send_error`) or a `silent` with `why` `error` / `hook_error`, and has no real reason for
+  silence (`thought_silence`, `gate`, `filtered`, `empty`). `error`, `hook_error` and `deferred` are not reasons: an
+  error beats a put-off (`llm_error` + `deferred` is dropped), while a gate that chose silence before a later failure
+  is not dropped. `empty` is a reason only when the turn has no error event: with a chain of fallback models, a first
+  model that failed and a second that returned nothing must not pass as a chosen silence. A `silent` whose `why` is
+  unknown (or missing) counts as silence without a reason; a test checks that every `why` the code writes is in
+  exactly one list.
+  - `llm_fallback`: a link of the model chain failed (`chat`, `role`, `model`, `error` — the class name of the provider's
+    exception, `timeout`); one line per failed link, with no text of the error or of the request. The router (adapter
+    layer) neither writes events nor imports the engine: it hands the failed links up (`ChatResult.failed`,
+    `LLMError.failed`) and the engine writes them through the same safe `journal()` as `llm_error`. The redo after a filter (`_redo`) is a call inside the turn too: its failed links are written; if the redo
+    fails whole, the turn ends with `silent why=error` (not `filtered`), so it counts as dropped. Limit: only calls
+    inside a turn are written; model calls outside a turn (night jobs, plugins) are not, and the numbers of a turn do
+    not include them. Rule for the numbers: a failed link with no reply (also `empty`) is a dropped turn; a failed link
+    and a later one answered is not dropped and is counted as `fallback_answered`, **by turns** (a turn makes several
+    model calls and can write several `llm_fallback`; it counts once). "Forget a period" erases `llm_fallback` with the
+    other events.
+  *(partial: `think_input`, `usage` with `think` and `silent` from the model step are v2 only; the v1 turn writes only
+  the shared events: `tool`, `tool_error`, `media_sent`, `silent` from a gate, a filter or a put-off reply, `llm_error`.)*
 
 ---
 
@@ -700,18 +736,19 @@ Status: *not done*.
 
 ## 18. Work order
 
-**This is not a plan with dates.** The order is being rebuilt piece by piece, by shalyn42k's word; what goes into
-0.5.4 is not decided.
+**This is not a plan with dates.** The order is being rebuilt piece by piece, by shalyn42k's word; 0.5.4 holds
+steps 1–3 (shalyn42k, 21.12); a patch ships every 2–3 days.
 
 The directions (§19) and that the measure comes first (§15, decision 23) are decided. The order and numbering below
 come from the dependency review. **A step starts when there is a code number for it**; taste is checked by shalyn42k
-on live chats. Each step is its own change series with tests first; the live persona gets one step at a time. Every
+on live chats. Each step is its own change series with tests first; the live persona gets a whole patch, by shalyn42k's
+word (an important step may go out on its own); each step's number is taken on the bench before the release. Every
 step names: what is in it, the test written before the code, what is deleted (with a test that the deleted path is
 gone: no caller, no setting, no prompt text), the number that shows it worked.
 
 | # | Step | In it | Test before code | Deleted | Checked by |
 |---|---|---|---|---|---|
-| 1 | **Measure** (§15) | code numbers of §15: requests-heard set wired to a command; "said, not done", "turn not dropped" from the log; the leak check; missing log fields incl. the input of the thought (§15) | each number's script on fixed inputs; log fields, incl. thought input, present after a bench turn | — | every number of §15 runs on the bench with one command *(status: partial — `tools/eval/` runs "turn not dropped", "said, not done" (as `form=photo` without `media_send`/`photo_take`, a stand-in for the log of §6), "requests heard" (only "photo") and the leak check on fixed scenes with a stub model, in CI; not done: the thought's input in the log, more intents, the bench moved to this command.)* |
+| 1 | **Measure** (§15) | code numbers of §15: requests-heard set wired to a command; "said, not done", "turn not dropped" from the log; the leak check; missing log fields incl. the input of the thought (§15) | each number's script on fixed inputs; log fields, incl. thought input, present after a bench turn | — | every number of §15 runs on the bench with one command *(status: partial — all eight log fields of §15 are written (thought input, tool `ok`/`out_len`, sent media, reason for silence, think usage, timeouts); `tools/eval/` runs "turn not dropped" ("silent without a reason" by the `silent` event), "said, not done" (by `media_sent`), "requests heard" (only "photo") and the leak check on fixed scenes with a stub model, in CI; not done: more intents, the bench moved to this command.)* |
 | 2 | **Layer test and docs test** | `tests/test_architecture.py` with the exception list of §2; docs claims test: numbers and lists from "as is" checked against the code; a version mark in every doc file (§17) | the tests themselves; they must fail on a planted import and on a planted number mismatch | — | exceptions only shrink; docs do not diverge from the code *(status: done in the tree, 22.12 — `tests/test_architecture.py` with 25 layer exceptions (§2) and `tests/test_docs.py`; both fail on a planted import and on a planted number, tested on a temporary copy. Not done: claims outside §2 are not counted yet.)* |
 | 3 | **Time and who started** (§7) | facts for both steps; marks on gaps | "a mark never reaches the text"; "who started" on fixed histories | the v1-only time note path, for v2 | "who started" right on fixed histories; owner complaint gone |
 | 4 | **Safe parsing, check step, base tools** (§4, §6) | parsers never raise; check step; base tool set; `_tools` by form removed | parser on garbage input (incl. `"#29"`); decided photo, no photo → one redo; tool-as-text share on the bench | field `answer`; tools-by-form narrowing; `need` / `tools_more` once base tools cover them | "said, not done" down; tool-as-text not up |

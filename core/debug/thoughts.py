@@ -308,6 +308,8 @@ async def hourly_digest(ctx):
     ctx.db.set("thoughts:digest_hour", hour_start)
     days = float(ctx.cfg.get("debug.thoughtsDbDays", 7))
     ctx.db.conn.execute("DELETE FROM events WHERE kind='brain' AND ts<?", (time.time() - days * 86400,))
+    t_days = float(ctx.cfg.get("debug.thinkInputDays", 7))          # the input of a thought is kept as long as `brain` (own term)
+    ctx.db.conn.execute("DELETE FROM events WHERE kind='think_input' AND ts<?", (time.time() - t_days * 86400,))
     rows = [json.loads(e["data"]) for e in ctx.db.events("decision", since=hour_start - 3600, limit=2000)
             if e["ts"] < hour_start]
     if not rows:
