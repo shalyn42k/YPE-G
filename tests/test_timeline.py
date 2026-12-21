@@ -542,34 +542,69 @@ def test_migration_3_adds_relay_and_the_old_code_still_opens_and_writes(tmp_path
     old.close()
 
 
-def _out_writes():
+def out_write_problems(root: Path) -> list[str]:
+    """Every add_message(...) of her outgoing in app/ and core/ of `root`: the direction is a string literal and an "out"
+    call passes relay=ctx.relay itself (not False, not a variable). Returns the problems as `file:line why`."""
+    out = []
     for top in ("app", "core"):
-        for p in (ROOT / top).rglob("*.py"):
+        for p in sorted((root / top).rglob("*.py")):
             for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
-                if (isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "add_message" and len(n.args) > 1
-                        and isinstance(n.args[1], ast.Constant) and n.args[1].value == "out"):
-                    yield p.relative_to(ROOT), n
+                if not (isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "add_message" and len(n.args) > 1):
+                    continue
+                where = f"{p.relative_to(root)}:{n.lineno}"
+                d = n.args[1]
+                if not (isinstance(d, ast.Constant) and isinstance(d.value, str)):
+                    out.append(f"{where} direction is not a string literal")
+                elif d.value == "out":
+                    r = next((k.value for k in n.keywords if k.arg == "relay"), None)
+                    if not (isinstance(r, ast.Attribute) and r.attr == "relay" and isinstance(r.value, ast.Name)
+                            and r.value.id == "ctx"):
+                        out.append(f"{where} relay is not ctx.relay")
+    return out
 
 
-def test_every_out_message_write_passes_relay():
-    """Completeness: each add_message(..., "out", ...) in app/ and core/ names relay (nothing is left to a ContextVar)."""
-    writes = list(_out_writes())
-    assert len(writes) == 8                                                # the test sees the eight places of her outgoing
-    assert [f"{p}:{n.lineno}" for p, n in writes if "relay" not in {k.arg for k in n.keywords}] == []
+def _plant(tmp_path, call: str) -> Path:
+    (tmp_path / "core").mkdir(parents=True)
+    (tmp_path / "app").mkdir()
+    (tmp_path / "core" / "x.py").write_text(f"def f(ctx, direction):\n    {call}\n")
+    return tmp_path
+
+
+def test_every_out_message_write_passes_ctx_relay():
+    """Completeness: each add_message(..., "out", ...) in app/ and core/ passes relay=ctx.relay (no ContextVar)."""
+    assert out_write_problems(ROOT) == []
+    n = sum(1 for top in ("app", "core") for p in (ROOT / top).rglob("*.py") for c in ast.walk(ast.parse(p.read_text(encoding="utf-8")))
+            if isinstance(c, ast.Call) and getattr(c.func, "attr", "") == "add_message" and len(c.args) > 1
+            and isinstance(c.args[1], ast.Constant) and c.args[1].value == "out")
+    assert n == 8                                                          # the eight places of her outgoing
+
+
+def test_completeness_test_catches_a_planted_wrong_write(tmp_path):
+    ok = 'ctx.db.add_message(1, "out", "t", relay=ctx.relay)'
+    assert out_write_problems(_plant(tmp_path / "a", ok)) == []
+    assert out_write_problems(_plant(tmp_path / "b", 'ctx.db.add_message(1, "out", "t", relay=False)'))
+    assert out_write_problems(_plant(tmp_path / "c", 'ctx.db.add_message(1, "out", "t")'))
+    assert out_write_problems(_plant(tmp_path / "d", 'ctx.db.add_message(1, direction, "t", relay=ctx.relay)'))
+    assert out_write_problems(_plant(tmp_path / "e", 'ctx.db.add_message(1, "out", "t", relay=other.relay)'))
+
+
+def say_relay_by_function(path: Path) -> dict[str, bool]:
+    """{name of the function that calls `.say(`: relay=True is passed} in a file."""
+    out = {}
+    for fn in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for n in ast.walk(fn):
+                if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "say":
+                    r = next((k.value for k in n.keywords if k.arg == "relay"), None)
+                    out[fn.name] = isinstance(r, ast.Constant) and r.value is True
+    return out
 
 
 def test_only_the_joined_chat_summary_is_a_relay_in_core():
-    """guests.py: "вход в чат" retells others' words (relay); "про гостя" is her impression (not)."""
-    tree = ast.parse((ROOT / "core" / "people" / "guests.py").read_text(encoding="utf-8"))
-    seen = {}
-    for n in ast.walk(tree):
-        if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "say":
-            label = next((k.value for k in n.keywords if k.arg == "label"), None)
-            text = ast.unparse(label) if label is not None else ""
-            relay = next((k.value for k in n.keywords if k.arg == "relay"), None)
-            seen[text] = relay is not None and getattr(relay, "value", None) is True
-    assert any("вход в" in t and r for t, r in seen.items())
-    assert not any("про" in t and r for t, r in seen.items() if "вход в" not in t)
+    """guests.py: tell_owner_about_join retells others' words (relay); snitch is her impression of a person (not)."""
+    got = say_relay_by_function(ROOT / "core" / "people" / "guests.py")
+    assert got.get("tell_owner_about_join") is True and got.get("snitch") is False
+    assert [f for f, r in got.items() if r] == ["tell_owner_about_join"]
 
 
 def test_media_placeholder_kinds_come_from_one_list_that_covers_the_channels():
