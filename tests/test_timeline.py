@@ -72,9 +72,9 @@ def test_gap_threshold_is_a_setting(tmp_path, monkeypatch):
     assert not re.search(r"\b(30|1800)\b", src)                          # no threshold number in the code
 
 
-def test_diverged_tables_facts_follow_messages_marks_follow_history(tmp_path, monkeypatch):
-    """Part of `messages` is erased, the `history` rows stay: facts() follows messages, marks stand by history,
-    no mark says anything that contradicts facts()."""
+def test_diverged_tables_facts_and_marks_both_follow_messages(tmp_path, monkeypatch):
+    """Part of `messages` is erased, the `history` rows stay: facts() and the marks both follow messages, so no mark
+    speaks of a pause that `messages` does not have."""
     from core.chat import timeline
     path = next(p for p in STORIES if p.stem.startswith("03_"))
     s, eng, ctx = load_story(tmp_path, path, monkeypatch)
@@ -85,11 +85,8 @@ def test_diverged_tables_facts_follow_messages_marks_follow_history(tmp_path, mo
                             (PRIVATE, sid, json.dumps({"role": who, "content": "t"}), ts_of(iso)))
     eng.db.conn.execute("DELETE FROM messages WHERE ts>=?", (ts_of("2026-03-11T12:05:00+01:00"),))   # part erased
     f = facts_of(eng, ctx)
-    assert f["since_last_min"] == 190 and f["first_after_gap"] is None and f["first_today"] == "them"
-    marks = timeline.pause_marks(ctx)
-    assert [ts for ts, _ in marks] == [ts_of("2026-03-11T13:00:00+01:00"), ts_of("2026-03-11T14:00:00+01:00")]
-    for _, mark in marks:
-        assert MARK_RE.fullmatch(mark) and not re.search(r"\b(you|them|first|wrote)\b", mark)
+    assert f["first_after_gap"] is None and f["first_today"] == "them"
+    assert timeline.pause_marks(ctx) == []                       # history has gaps, messages have none: no mark
 
 
 def test_after_new_the_facts_are_the_same(tmp_path, monkeypatch):
@@ -151,6 +148,7 @@ def test_who_started_forwarded_by_him_is_his(tmp_path, monkeypatch):
 # --- marks in the history ---------------------------------------------------------------------------------------------
 def put_history(eng, chat, rows):
     sid = eng.db.session(chat)
+    eng.db.conn.execute("UPDATE sessions SET started=0 WHERE chat_id=?", (chat,))      # the rows are older than the session
     for at, role, text in rows:
         eng.db.conn.execute("INSERT INTO history(chat_id, session, msg, ts) VALUES (?,?,?,?)",
                             (chat, sid, json.dumps({"role": role, "content": text}), at))
@@ -267,3 +265,111 @@ def test_time_facts_hook_is_a_plain_note_not_replaced(tmp_path):
     eng, _ = make(tmp_path)
     h = [h for h in eng.reg.hooks_for("notes") if h.func.__name__ == "time_facts"]
     assert len(h) == 1 and "time_facts" not in REPLACED and not h[0].safety
+
+
+# --- the marks follow `messages` (history.ts is written at the end of a turn, silent turns write nothing) ---------------
+def test_mark_text_is_the_pause_of_messages_even_if_a_silent_turn_sits_inside(tmp_path):
+    from core.chat import timeline
+    eng, _ = make(tmp_path, extra={"owner": {"tz": "Europe/Warsaw"}})
+    t0 = ts_of("2026-03-11T08:00:00+01:00")
+    add(eng, PRIVATE, "in", t0, "a", USER)
+    add(eng, PRIVATE, "out", t0, "b")
+    m = t0 + 4 * 3600                                           # he writes after 4 h; a silent turn: no history rows
+    add(eng, PRIVATE, "in", m, "тихо", USER)
+    n = m + 600
+    add(eng, PRIVATE, "in", n, "ещё", USER)
+    sid = eng.db.session(PRIVATE)
+    eng.db.conn.execute("UPDATE sessions SET started=0 WHERE chat_id=?", (PRIVATE,))
+    for at, role in ((t0 + 2, "user"), (t0 + 5, "assistant"), (n + 60, "user"), (n + 65, "assistant")):
+        eng.db.conn.execute("INSERT INTO history(chat_id, session, msg, ts) VALUES (?,?,?,?)",
+                            (PRIVATE, sid, json.dumps({"role": role, "content": "t"}), at))
+    ctx = ctx_for(eng)
+    assert timeline.pause_marks(ctx) == [(m, "⟪pause 4 h · 12:00⟫")]          # by messages, with his clock
+    ctx.report["pause_marks"] = timeline.pause_marks(ctx)
+    from app.turn2 import with_marks
+    h = with_marks(eng, ctx)
+    assert [x["content"] for x in h] == ["t", "t", "⟪pause 4 h · 12:00⟫\nt", "t"]     # on the first row after it
+
+
+def test_no_pause_in_messages_means_no_mark_whatever_history_says(tmp_path):
+    from core.chat import timeline
+    eng, _ = make(tmp_path, extra={"owner": {"tz": "Europe/Warsaw"}})
+    t0 = ts_of("2026-03-11T08:00:00+01:00")
+    for i in range(5):                                          # a message every 20 minutes
+        add(eng, PRIVATE, "in" if i % 2 == 0 else "out", t0 + i * 1200, "x", USER)
+    sid = eng.db.session(PRIVATE)
+    for at in (t0, t0 + 4800):                                  # but only two turns wrote history: 80 minutes apart
+        eng.db.conn.execute("INSERT INTO history(chat_id, session, msg, ts) VALUES (?,?,?,?)",
+                            (PRIVATE, sid, json.dumps({"role": "user", "content": "t"}), at))
+    assert timeline.pause_marks(ctx_for(eng)) == []
+
+
+@pytest.mark.parametrize("minutes,marked", [(29, False), (30, True), (31, True)])
+def test_mark_threshold_edges_follow_messages(tmp_path, minutes, marked):
+    from core.chat import timeline
+    eng, _ = make(tmp_path)
+    t0 = ts_of("2026-03-11T08:00:00+01:00")
+    add(eng, PRIVATE, "in", t0, "x", USER)
+    add(eng, PRIVATE, "in", t0 + 60 * minutes, "y", USER)
+    eng.db.session(PRIVATE)
+    eng.db.conn.execute("UPDATE sessions SET started=0 WHERE chat_id=?", (PRIVATE,))
+    got = timeline.pause_marks(ctx_for(eng))
+    assert bool(got) is marked
+    assert bool(facts_of(eng, ctx_for(eng))["first_after_gap"]) is marked      # the mark and the fact never disagree
+
+
+def test_a_mark_waits_for_the_next_row_with_content(tmp_path):
+    """The first row after the pause has no text (an assistant turn with tool calls): the mark goes to the next row."""
+    eng, _ = make(tmp_path)
+    ctx = ctx_for(eng)
+    sid = eng.db.session(PRIVATE)
+    rows = [(100.0, {"role": "assistant", "content": None, "tool_calls": [{"id": "1"}]}),
+            (100.0, {"role": "tool", "content": "{}", "tool_call_id": "1"}),
+            (100.0, {"role": "assistant", "content": "готово"})]
+    for at, m in rows:
+        eng.db.conn.execute("INSERT INTO history(chat_id, session, msg, ts) VALUES (?,?,?,?)",
+                            (PRIVATE, sid, json.dumps(m), at))
+    ctx.report["pause_marks"] = [(90.0, "⟪pause 3 h · 09:00⟫")]
+    from app.turn2 import with_marks
+    h = with_marks(eng, ctx)
+    assert h[0]["content"] is None and h[1]["content"] == "{}"      # not on the call, not on the tool result
+    assert h[2]["content"] == "⟪pause 3 h · 09:00⟫\nготово"
+    assert all("ts" not in m for m in h)
+
+
+async def test_joined_history_photo_counts_as_his_message(tmp_path, monkeypatch):
+    """A photo imported with the chat history is written with its media, so `[photo]` is not taken for an engine event."""
+    from app.channels.base import Incoming, Media
+    eng, _ = make(tmp_path, extra={"owner": {"tz": "Europe/Warsaw"}})
+    chat = -2001
+    await eng.on_joined(chat, "чат", "группа", [Incoming(chat, USER, "", msg_id=5, ts=NOW - 600, media=[Media("photo")])],
+                        added_by=100)
+    add(eng, chat, "out", NOW - 300, "о")
+    monkeypatch.setattr("app.timeutil.clock", lambda: NOW)
+    assert facts_of(eng, ctx_for(eng, chat, USER))["first_today"] == "them"
+
+
+# --- one implementation of the clock, one place for the docs ---------------------------------------------------------
+def test_clock_helpers_have_one_implementation():
+    from app import timeutil
+    from core.life import state as S
+    ts = ts_of("2026-03-11T23:59:00+00:00")
+    for tz in ("Europe/Warsaw", "Pacific/Auckland", "America/New_York"):
+        assert S.hm(tz, ts) == timeutil.hm(tz, ts)
+        assert S.weekday(tz, ts) == timeutil.weekday(tz, ts)
+    src = (ROOT / "core" / "chat" / "timeline.py").read_text()
+    assert "ZoneInfo" not in src and "strftime" not in src
+
+
+def test_architecture_names_the_pause_marks_report_key():
+    assert 'ctx.report["pause_marks"]' in (ROOT / "docs" / "architecture.md").read_text()
+
+
+def test_a_pause_before_the_session_started_is_not_marked(tmp_path):
+    from core.chat import timeline
+    eng, _ = make(tmp_path)
+    now = time.time()
+    add(eng, PRIVATE, "in", now - 20000, "старое", USER)
+    eng.db.session(PRIVATE)                                          # the session starts now (as after /new)
+    add(eng, PRIVATE, "in", now - 10, "после", USER)
+    assert timeline.pause_marks(ctx_for(eng)) == []

@@ -7,9 +7,7 @@
 - Порог паузы — `chat.timeline.gapMin`."""
 from __future__ import annotations
 
-import datetime as dt
 import re
-from zoneinfo import ZoneInfo
 
 from app import timeutil
 from app.skills import hook
@@ -20,19 +18,8 @@ MARK_RX = re.compile("[^⟫\n]*?".join(re.escape(p) for p in re.split(r"\{\w+\}"
 LOOKBACK = 400                      # сколько последних сообщений чата читать
 
 
-WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
-
-
-def _at(tz: str, ts: float) -> dt.datetime:
-    return dt.datetime.fromtimestamp(ts, ZoneInfo(tz))
-
-
-def hm(tz: str, ts: float) -> str:
-    return _at(tz, ts).strftime("%H:%M")
-
-
 def _clock_text(tz: str, ts: float) -> str:
-    return f"{hm(tz, ts)} {WEEKDAYS[_at(tz, ts).weekday()]}"
+    return f"{timeutil.hm(tz, ts)} {timeutil.weekday(tz, ts)}"
 
 
 def gap_min(ctx) -> float:
@@ -81,7 +68,7 @@ def facts(ctx) -> dict:
     ref = min((m.ts for m in ctx.batch), default=now)           # с чем сравниваем: первое новое сообщение или сейчас
     old = [r for r in rows if not (r["direction"] == "in" and r["tg_id"] in new)]
     since = int(max(0.0, ref - old[-1]["ts"]) // 60) if old else None
-    today = next((_who(r) for r in rows if _at(tzh, r["ts"]).date() == _at(tzh, ref).date()), None)
+    today = next((_who(r) for r in rows if timeutil.at(tzh, r["ts"]).date() == timeutil.at(tzh, ref).date()), None)
     gap, after = gap_min(ctx) * 60, None
     for a, b in zip(rows, rows[1:]):
         if b["ts"] - a["ts"] >= gap:
@@ -105,15 +92,14 @@ def line(f: dict) -> str:
 
 
 def pause_marks(ctx) -> list[tuple[float, str]]:
-    """Метки пауз: (ts записи в истории, текст) — перед первой записью, что идёт после паузы. По `history.ts`."""
+    """Метки пауз — (время сообщения после паузы, текст), по тем же живым сообщениям `messages`, что и `facts()`: метка
+    никогда не спорит со строкой фактов. Только паузы внутри текущей сессии (после /new старое не метится). Где
+    стоит метка в истории — решает app/turn2.py: перед первой записью, чьё `history.ts` не раньше этого времени."""
     tzh, gap = ctx.cfg.get("owner.tz"), gap_min(ctx) * 60
-    out, prev = [], None
-    for m in ctx.db.history(ctx.chat_id, with_ts=True):
-        ts = m["ts"]
-        if prev is not None and ts - prev >= gap and not (out and out[-1][0] == ts):
-            out.append((ts, TIME_MARK.format(dur=fmt_dur((ts - prev) // 60), hm=hm(tzh, ts))))
-        prev = ts
-    return out
+    start = ctx.db.session_started(ctx.chat_id)
+    rows = _rows(ctx)
+    return [(b["ts"], TIME_MARK.format(dur=fmt_dur((b["ts"] - a["ts"]) // 60), hm=timeutil.hm(tzh, b["ts"])))
+            for a, b in zip(rows, rows[1:]) if b["ts"] - a["ts"] >= gap and b["ts"] >= start]
 
 
 @hook("notes", order=6)

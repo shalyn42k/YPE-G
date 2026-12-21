@@ -98,18 +98,19 @@ async def signals(engine: Engine, ctx: Ctx) -> list[str]:
 
 
 def with_marks(engine: Engine, ctx: Ctx) -> list[dict]:
-    """История сессии с метками пауз (ctx.report["pause_marks"] кладёт пометка time_facts, см. core/chat/timeline.py):
-    текст метки — перед первой записью, что идёт после паузы. Ключ ts до модели не доходит. Меток нет — история как есть."""
-    marks = dict(ctx.report.get("pause_marks") or ())
+    """История сессии с метками пауз. Метки — ctx.report["pause_marks"] = [(время сообщения после паузы, текст)], их кладёт
+    пометка time_facts (core/chat/timeline.py, считает по `messages`). Метка стоит перед первой записью истории с
+    текстом, чьё `history.ts` не раньше этого времени (запись истории пишется в конце хода, молчаливый ход не пишет
+    ничего); запись без текста (вызов инструмента) метку не берёт — она ждёт следующей. Ключ ts до модели не доходит."""
+    marks = sorted(ctx.report.get("pause_marks") or ())
     if not marks:
         return engine.db.history(ctx.chat_id)
     out = []
     for m in engine.db.history(ctx.chat_id, with_ts=True):
-        mark = marks.get(m.pop("ts"))
-        c = m.get("content")
-        if mark and m.get("role") in ("user", "assistant") and isinstance(c, (str, list)):
-            m["content"] = f"{mark}\n{c}" if isinstance(c, str) else [{"type": "text", "text": mark}, *c]
-            marks = {k: v for k, v in marks.items() if v is not mark}      # одна метка — один раз
+        ts, c = m.pop("ts"), m.get("content")
+        if marks and marks[0][0] <= ts and m.get("role") in ("user", "assistant") and isinstance(c, (str, list)) and c:
+            text, marks = "\n".join(t for _, t in (x for x in marks if x[0] <= ts)), [x for x in marks if x[0] > ts]
+            m["content"] = f"{text}\n{c}" if isinstance(c, str) else [{"type": "text", "text": text}, *c]
         out.append(m)
     return out
 

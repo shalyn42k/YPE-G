@@ -4,12 +4,10 @@
 """
 from __future__ import annotations
 
-import datetime as dt
 import logging
 import random
 import re
 import time
-from zoneinfo import ZoneInfo
 
 from core.life.memlock import lock as memory_lock  # noqa: F401  # реэкспорт для плагинов (они видят только app.sdk): замок «память пишется»
 
@@ -61,9 +59,9 @@ def his_tz(ctx) -> str:
     return ctx.cfg.get("owner.tz")
 
 
-def _at(tz: str, ts: float | None) -> dt.datetime:
-    from app.timeutil import clock
-    return dt.datetime.fromtimestamp(ts or clock(), ZoneInfo(tz))
+def _at(tz: str, ts: float | None):
+    from app.timeutil import at
+    return at(tz, ts or None)
 
 
 def hour_in(tz: str, ts: float | None = None) -> int:
@@ -71,7 +69,8 @@ def hour_in(tz: str, ts: float | None = None) -> int:
 
 
 def hm(tz: str, ts: float | None = None) -> str:
-    return _at(tz, ts).strftime("%H:%M")
+    from app import timeutil
+    return timeutil.hm(tz, ts)
 
 
 _log = logging.getLogger("state")
@@ -81,8 +80,9 @@ def day(tz: str, ts: float | None = None) -> str:
     return _at(tz, ts).date().isoformat()
 
 
-def weekday(tz: str) -> str:
-    return ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][_at(tz, None).weekday()]
+def weekday(tz: str, ts: float | None = None) -> str:
+    from app import timeutil
+    return timeutil.weekday(tz, ts)
 
 
 def important_rx(ctx) -> re.Pattern:

@@ -234,7 +234,7 @@ v2: think → say] → filters → deliver.)
 
 - **Two pipelines.** `chat.turn` switches between v1 (`app/engine.py`) and v2 (`app/turn2.py`). shalyn42k's persona
   runs v2 since 2026-12-20; the default is still v1. v2 is built on v1: v1 hooks are struck by name (a list of 14
-  function names, `REPLACED`). There are 47 `notes`/`system` hooks (44 and 3). In v2, core notes, except `REPLACED`,
+  function names, `REPLACED`). There are 48 `notes`/`system` hooks (45† and 3). In v2, core notes, except `REPLACED`,
   go into the context of think and say (`app/turn2.py:238–252`, `:401`); v2 skips plugin notes and `system`
   (`turn2.py:242`, `:423`) — in v2 a plugin speaks through signals and `ctx.report["say_facts"]` lines (up to three,
   for say, `turn2.py:416`).
@@ -246,7 +246,7 @@ v2: think → say] → filters → deliver.)
   the thought. It does not see the time or reactions except through the thought's text.
 - **Tools by form.** Say gets text tools plus the tools of the form think chose (`_tools`, `app/turn2.py`); photo tools
   only when the form is `photo`. When think picks `text`, she cannot send a photo even if she then decides to send it.
-- **21 output filters** patch or cancel the reply; length is set in five places and the length filter cuts about one
+- **22† output filters** patch or cancel the reply; length is set in five places and the length filter cuts about one
   reply in four.
 - **Errors.** Only `LLMError` is caught around think; any other error while parsing think's answer drops the turn
   (`parse_thought`: a message id returned as `"#29"` raises). An error in a gate, flag or output filter of any plugin
@@ -291,6 +291,8 @@ deliver.)
 - **A promised message** (`ctx.say(..., uncapped=True)`, `ctx.send(..., uncapped=True)`): something the owner asked
   for himself (a reminder, a digest retold). Not cut to `length`; passes `behavior.maxUnanswered`; every other filter
   applies. A plugin that sends promised messages takes the chat id from `ctx.cfg.owner_id` itself. *(done)*
+- **`ctx.report["pause_marks"]`** — pause marks for the history, a list of `(time, text)` put by the `time_facts` note
+  and read by `with_marks` in `app/turn2.py` (§7).
 - **`ctx.report["task_handled"]`** and the thought fields `task` / `need` (tool groups) are the current way to widen
   tools *(done, measured as almost never used: `need` empty in nearly all turns)*. `need` and `tools_more` go away in
   step 4, when base tools arrive; `task` and `task_handled` in step 5, when a task becomes an intent.
@@ -362,11 +364,17 @@ Status: *done in the tree (step 3, 22.12)*; the dialogue number on the bench (be
   first; after the gap they wrote first`) from `facts()`; it formats no time itself (a test reads its code with `ast`).
 - Say (v2 only): the note `time_facts` (not in `REPLACED`) carries the same facts in one line. It is silent when the
   turn is not v2, so v1 keeps its `status` note and its history unchanged.
-- The history carries a mark only on a gap: the one template `TIME_MARK` of `timeline.py`. The mark is put when the
-  request is built, by the `history.ts` column (`db.history(with_ts=True)`, off by default), for both steps; the db is
-  not changed, and the text of a mark has only the length of the gap and the hour, never who wrote. The note
-  `time_facts` computes the marks and puts them into the turn report; `app/turn2.py` only places them, so it
-  imports nothing new from `core` (§2).
+- The history carries a mark only on a gap: the one template `TIME_MARK` of `timeline.py`. The pauses are found in
+  `messages` by the same live messages as the facts, so a mark never disagrees with the fact line (no pause in
+  `messages` — no mark; the text has only the length of the gap and the hour of the message after it, never who
+  wrote). `history.ts` (`db.history(with_ts=True)`, off by default) only says where to put it: before the first
+  history row with text whose `ts` is not earlier than that message (a row is written at the end of a turn and a
+  silent turn writes none; a row with no text, a tool call, passes the mark on). It is put when the request is built,
+  for both steps; the db is not changed. The pause right before the message being answered has no history row yet;
+  the fact line carries it. The note `time_facts` computes the marks and puts them into the turn report as
+  `ctx.report["pause_marks"]` (a list of `(time, text)`); `app/turn2.py` only places them, so it imports nothing new
+  from `core` (§2). The clock helpers (`hm`, `weekday`, `at`) live once, in `app/timeutil.py`; `core/life/state.py`
+  keeps thin names over them.
 - The output filter `no_time_mark` (an ordinary filter, not a safety one: a mark in the text is ugly, not a leak) cuts
   everything the template's regular expression matches, writes `suppressed what=time_mark`; if the filter itself fails,
   the reply goes as it is and `_hook` writes `hook_error`.
@@ -518,14 +526,14 @@ Status: *partial*.
 - **Engine text for the model is in English**, with no grammatical gender, no character, no emojis or names.
   *(mostly done; leftovers: Russian enum values in the think prompt, `plugins/learning`.)*
 - **Engine prompts live in files** (`app/prompts/*.md`, `plugins/<x>/prompts/*.md`). *(not done: strings in
-  `turn2.py` and elsewhere; 44 notes hooks and 12 signals hooks (10 in core, 2 in plugins) can add to a prompt; the
+  `turn2.py` and elsewhere; 45† notes hooks and 12 signals hooks (10 in core, 2 in plugins) can add to a prompt; the
   same fact is often written twice, as a note for v1 and a signal for v2.)*
 - **Model profiles** `models/<name>.json` for temperature, reasoning, limits, quirks. *(not done)*
 - **Structured output instead of regex parsing** wherever the model returns data. *(partial: the thought only.)*
 - **Eval on 2–3 different models** (cheap fast, mid, another vendor) on a demo persona. A prompt change is accepted only
   if no model got worse. *(partial: `tools/eval/` exists and runs one model, a stub or the settings' own; several models in one run — not done; the bench with real data lives in the private repo.)*
 - **Output filter registry.** Every filter that patches model output is registered: what it catches, which model,
-  date and a test example. The number of filters should go down. *(partial: 3 rows registered, about 21 filters
+  date and a test example. The number of filters should go down. *(partial: 3 rows registered, about 22 filters
   exist and the number grows.)*
 
   | Filter | What it catches | Example | Test |
