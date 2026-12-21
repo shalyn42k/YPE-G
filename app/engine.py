@@ -856,7 +856,6 @@ class Engine:
         self.db.event("unsaid", chat=ctx.chat_id, text=" / ".join(rest)[:200])
         if whole:                                               # nothing went out: put off, not silence without a reason
             journal(self, "silent", chat=ctx.chat_id, why="deferred", by="unsaid")
-            ctx.report["silent_logged"] = True
 
     async def _turn_done(self, ctx: Ctx) -> None:
         for h in self.reg.hooks_for("turn_done"):

@@ -603,11 +603,11 @@ AI" are requirements for the persona; their place is in the persona files, not i
   - `silent`: the turn ended with no reply; `why` is `thought_silence`, `gate` (with `gate` and `reason`), `filtered`
     (the output filter ate it, also when the redo failed), `hook_error` (a safety hook failed: a gate or an output
     filter with `safety=True`), `empty` (the model returned nothing or NO_REPLY and no tool answered) or `error`.
-    A reply put off (`unsaid` with nothing sent, `carry`) writes `silent` with `why=deferred`; a `rethink` writes none (the turn is thought again).
+    A reply put off (`unsaid` with nothing sent, `carry`) writes `silent` with `why=deferred` and `by` = `unsaid` or `carry`; a `rethink` writes none (the turn is thought again). Counting by turns, several `deferred` in one turn count once.
   - `usage` with `think=true` (the think step's tokens); `llm_error` with `timeout` (true when every model of the
     chain gave up waiting).
 
-  `tools/eval` counts "silent without a reason" by `silent` (`deferred` and `tool_error` are separate numbers) and "said, not done" by `media_sent`.
+  `tools/eval` counts "silent without a reason" by `silent` (`deferred`, `deferred_undelivered` — a put-off reply after which no reply went out in that chat to the end of the run — and `tool_error` are separate numbers). A turn with an error (`llm_error`, `hook_error`, `send_error`) and `silent why=deferred` counts as dropped: an error beats a put-off and "said, not done" by `media_sent`.
   *(partial: `think_input`, `usage` with `think` and `silent` from the model step are v2 only; the v1 turn writes only
   the shared events: `tool`, `tool_error`, `media_sent`, `silent` from a gate, a filter or a put-off reply, `llm_error`.)*
 

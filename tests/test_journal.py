@@ -292,7 +292,7 @@ def test_eval_counts_tool_error_as_its_own_number():
     from tools.eval.measures import judge_turn
     from tools.eval.run import aggregate, render_md
     assert judge_turn(["hi"], [ev("tool_error", tool="x"), ev("tool_error", tool="y")])["tool_errors"] == 2
-    one = {"turn_not_dropped": {"turns": 1, "dropped": 0, "silent_no_reason": 0, "tool_errors": 2, "deferred": 1,
+    one = {"turn_not_dropped": {"turns": 1, "dropped": 0, "silent_no_reason": 0, "tool_errors": 2, "deferred": 1, "deferred_undelivered": 1,
                                 "errors": {k: 0 for k in ("hook_error", "llm_error", "send_error")}},
            "heard": {k: 0 for k in ("n", "asked", "heard", "plain", "false")}, "said_not_done": {"said": 0, "not_done": 0},
            "leaks": {"marks": 0, "found": 0, "scanner_ok": True}}
@@ -335,3 +335,76 @@ async def test_forwarded_meme_writes_media_sent(tmp_path):
     assert ch.forwards == [(STRANGER, -1001, 9)]
     kind = eng.db.conn.execute("SELECT kind FROM pics WHERE id=?", (pid,)).fetchone()[0]
     assert evs(eng, "media_sent") == [{"chat": STRANGER, "media": kind, "id": pid}]
+
+
+# --- second review pass -----------------------------------------------------------------------------------
+def test_eval_error_beats_deferred_and_two_deferred_count_once():
+    from tools.eval.measures import judge_turn
+    j = judge_turn([], [ev("llm_error", error="x"), ev("silent", why="deferred", by="unsaid")])
+    assert j["dropped"] is True and j["silent_no_reason"] is False
+    j = judge_turn([], [ev("silent", why="deferred", by="unsaid"), ev("silent", why="deferred", by="carry")])
+    assert j["deferred"] is True and j["dropped"] is False
+    assert judge_turn([], [ev("llm_error"), ev("silent", why="error")])["dropped"] is False
+
+
+def _stash_in_owner_chat(monkeypatch, times):
+    """The first `times` sends in the owner's chat are put off whole (as when the other person keeps typing)."""
+    from app.engine import Engine
+    real = Engine._type_and_send
+    left = {"n": times}
+
+    async def send(self, ctx, bubbles):
+        if left["n"] > 0 and ctx.chat_id == 1001:
+            left["n"] -= 1
+            self._stash(ctx, bubbles, whole=True)
+            ctx.report.pop("unsent_whole", None)             # no carry into the next turn: only the put-off itself
+            return []
+        return await real(self, ctx, bubbles)
+    monkeypatch.setattr(Engine, "_type_and_send", send)
+
+
+async def test_eval_counts_deferred_and_not_delivered(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from tools.eval.run import run_eval
+    _stash_in_owner_chat(monkeypatch, 10_000)                # nothing of the owner's ever goes out
+    res = await run_eval(out=tmp_path, persona=Path(__file__).resolve().parent.parent / "personas" / "max")
+    t = res["turn_not_dropped"]
+    assert t["deferred"] > 0 and t["deferred_undelivered"] == 1               # one chat is left with a reply that never went out
+    assert t["silent_no_reason"] == 0
+    assert "deferred_undelivered 1" in (tmp_path / "eval.md").read_text()
+    assert json.loads((tmp_path / "eval.json").read_text())["turn_not_dropped"]["deferred_undelivered"] == 1
+
+
+async def test_eval_deferred_then_delivered_is_not_undelivered(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from tools.eval.run import run_eval
+    _stash_in_owner_chat(monkeypatch, 1)
+    res = await run_eval(out=tmp_path, persona=Path(__file__).resolve().parent.parent / "personas" / "max")
+    t = res["turn_not_dropped"]
+    assert t["deferred"] == 1 and t["deferred_undelivered"] == 0
+
+
+async def test_gate_reply_put_off_writes_deferred_and_the_gate(tmp_path):
+    def sleepy(ctx, batch):
+        return te.Gate("спит", "ммм")
+    eng, ch = te.make(tmp_path, [], hooks=[Hook("gate", sleepy, 1, "tests.g")])
+
+    async def put_off(ctx, text):
+        eng._stash(ctx, [type("B", (), {"text": text})()], whole=True)
+        return []
+    eng.deliver = put_off
+    await eng.reply([te.msg(te.OWNER, "хай")])
+    assert [(e["why"], e.get("by") or e.get("gate")) for e in evs(eng, "silent")] == [("deferred", "unsaid"), ("gate", "sleepy")]
+
+
+async def test_stash_does_not_mute_a_later_filtered_silence(tmp_path):
+    """The put-off flag is not shared with other reasons: a stash earlier in the report leaves `filtered` writable."""
+    def eat(ctx, text):
+        return ""
+    eng, ch = te.make(tmp_path, [], hooks=[Hook("outgoing", eat, 1, "tests.eat")])
+    ctx = Ctx(eng, te.OWNER, "owner", te.OWNER, [])
+    eng._stash(ctx, [type("B", (), {"text": "x"})()], whole=True)
+    assert await eng.deliver(ctx, "привет") == []
+    assert [e["why"] for e in evs(eng, "silent")] == ["deferred", "filtered"]

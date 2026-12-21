@@ -149,7 +149,7 @@ async def test_bot_logs_private_stranger_not_group(tmp_path, tg, caplog):
         await ch.dispatch(upd("в группе", sender=556, chat=-100, mid=3))
         await ch.dispatch(upd("свой", sender=GUEST, mid=4))
     await settle(eng)
-    text = "\n".join(r.getMessage() for r in caplog.records if r.name == "channel")   # not the whole log: a traceback line number can hold 556
+    text = "\n".join(r.getMessage() for r in caplog.records)   # every record, messages only: a traceback's "line 556" is not an id
     assert text.count("555") == 1 and "556" not in text and str(GUEST) not in text
     assert "people" in text
 
