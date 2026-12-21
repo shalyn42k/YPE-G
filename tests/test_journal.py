@@ -458,9 +458,59 @@ async def test_gate_then_model_error_is_not_dropped(tmp_path):
 
 def test_judge_real_reasons_vs_failure_signs():
     from tools.eval.measures import judge_turn
-    for why in ("thought_silence", "gate", "filtered", "empty"):
+    for why in ("thought_silence", "gate", "filtered"):
         assert judge_turn([], [ev("llm_error"), ev("silent", why=why)])["dropped"] is False
     for why in ("error", "hook_error"):
         assert judge_turn([], [ev("silent", why=why)])["dropped"] is True       # no error event needed: the why is the sign
     assert judge_turn([], [ev("llm_error"), ev("silent", why="deferred")])["dropped"] is True
     assert judge_turn(["hi"], [ev("silent", why="error")])["dropped"] is False
+
+
+# --- third review pass ------------------------------------------------------------------------------------
+def test_unknown_why_is_silence_without_a_reason():
+    from tools.eval.measures import judge_turn
+    j = judge_turn([], [ev("silent", why="mystery")])
+    assert j["silent_no_reason"] is True and j["dropped"] is False
+    assert judge_turn([], [ev("silent", why="empty")])["silent_no_reason"] is False
+    assert judge_turn([], [ev("silent")])["silent_no_reason"] is True            # no why at all
+
+
+def test_every_why_the_code_writes_is_in_exactly_one_list():
+    import ast
+    from pathlib import Path
+
+    from tools.eval.measures import DEFERRED, FAILURE_WHY, REASONS
+    root = Path(__file__).resolve().parent.parent
+    found: set[str] = set()
+    for p in [*(root / "app").rglob("*.py"), *(root / "core").rglob("*.py")]:
+        for node in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call) and any(isinstance(a, ast.Constant) and a.value == "silent" for a in node.args):
+                for kw in node.keywords:
+                    if kw.arg == "why":
+                        found |= {c.value for c in ast.walk(kw.value) if isinstance(c, ast.Constant) and isinstance(c.value, str)}
+    assert found >= {"thought_silence", "gate", "filtered", "hook_error", "empty", "error", "deferred"}
+    for w in found:
+        assert [w in REASONS, w in FAILURE_WHY, w == DEFERRED].count(True) == 1, w
+
+
+def test_empty_with_an_error_event_is_dropped():
+    from tools.eval.measures import judge_turn
+    assert judge_turn([], [ev("llm_error"), ev("silent", why="empty")])["dropped"] is True
+    assert judge_turn([], [ev("silent", why="empty")])["dropped"] is False
+    for why in ("thought_silence", "gate", "filtered"):
+        assert judge_turn([], [ev("llm_error"), ev("silent", why=why)])["dropped"] is False
+
+
+async def test_fallback_model_returns_nothing_after_the_first_failed_is_dropped(tmp_path):
+    """An llm_error is in the turn's events (a failed link of the chain, as the rule assumes) and the answer is empty:
+    `empty` is a reason only when the turn has no error event."""
+    eng, ch = make(tmp_path, [], extra=V2)
+
+    async def chat(req, role="chat", prefer=None):
+        if role == "think":
+            return thought()
+        eng.db.event("llm_error", error="first model down")        # what the chain writes when a link fails
+        return ChatResult("", [], "x:y")
+    eng.llm.chat = chat
+    j = await _judged(eng, [msg(OWNER, "привет")])
+    assert ch.sent == [] and j["dropped"] is True and j["errors"] == ["llm_error"]
