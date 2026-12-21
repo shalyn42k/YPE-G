@@ -1,0 +1,33 @@
+{
+ "about": "only her messages, he is silent",
+ "owner_tz": "Europe/Warsaw",
+ "persona_tz": "Asia/Tokyo",
+ "chat": 1001,
+ "user": 1001,
+ "now": "2026-03-11T14:05:00+01:00",
+ "messages": [
+  {
+   "dir": "out",
+   "at": "2026-03-11T08:00:00+01:00",
+   "text": "x"
+  },
+  {
+   "dir": "out",
+   "at": "2026-03-11T08:10:00+01:00",
+   "text": "x"
+  },
+  {
+   "dir": "out",
+   "at": "2026-03-11T14:00:00+01:00",
+   "text": "x"
+  }
+ ],
+ "expected": {
+  "first_today": "you",
+  "first_after_gap": {
+   "who": "you",
+   "pause_min": 350
+  },
+  "since_last_min": 5
+ }
+}

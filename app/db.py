@@ -97,6 +97,9 @@ MIGRATIONS: list[str] = [
     CREATE TABLE pic_sent (pic_id INTEGER NOT NULL, chat_id INTEGER NOT NULL, ts REAL NOT NULL);
     CREATE INDEX pic_sent_chat ON pic_sent(chat_id, pic_id);
     """,
+    # 3 — её исходящее, которым она пересказывает чужое (сводка, вход в чат): в «кто начал» и «сколько прошло» не считается.
+    # Только добавление колонки: прежняя сборка на такой базе открывается и пишет (её INSERT называет колонки поимённо)
+    "ALTER TABLE messages ADD COLUMN relay INTEGER NOT NULL DEFAULT 0;",
 ]
 
 
@@ -145,11 +148,14 @@ class DB:
     # --- переписка ------------------------------------------------------
     def add_message(self, chat_id: int, direction: str, text: str, *, tg_id: int | None = None,
                     sender_id: int | None = None, media: Any = None, reply_to: int | None = None,
-                    ts: float | None = None) -> int:
+                    ts: float | None = None, relay: bool = False) -> int:
+        """relay — её исходящее, пересказ чужого (ctx.relay); для входящего всегда 0."""
         cur = self.conn.execute(
-            "INSERT INTO messages(chat_id, tg_id, direction, sender_id, text, media, reply_to, ts) VALUES (?,?,?,?,?,?,?,?)",
+            "INSERT INTO messages(chat_id, tg_id, direction, sender_id, text, media, reply_to, ts, relay) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
             (chat_id, tg_id, direction, sender_id, text or "",
-             json.dumps(media, ensure_ascii=False) if media is not None else None, reply_to, ts or time.time()))
+             json.dumps(media, ensure_ascii=False) if media is not None else None, reply_to, ts or time.time(),
+             1 if relay and direction == "out" else 0))
         return cur.lastrowid
 
     def recent_messages(self, chat_id: int, limit: int = 20, since: float | None = None) -> list[sqlite3.Row]:
@@ -188,10 +194,14 @@ class DB:
                           (chat_id, sid, time.time()))
         return sid
 
-    def history(self, chat_id: int, session: str | None = None) -> list[dict]:
+    def history(self, chat_id: int, session: str | None = None, with_ts: bool = False) -> list[dict]:
+        """Сообщения сессии. with_ts — в каждом словаре ещё ключ ts (когда записано); только для ставящих метки пауз
+        (v2), до отправки модели ключ убирается. По умолчанию выключено: v1 и старые вызовы не затронуты."""
         session = session or self.session(chat_id)
-        rows = self.conn.execute("SELECT msg FROM history WHERE chat_id=? AND session=? ORDER BY id",
+        rows = self.conn.execute("SELECT msg, ts FROM history WHERE chat_id=? AND session=? ORDER BY id",
                                  (chat_id, session)).fetchall()
+        if with_ts:
+            return [{**json.loads(r["msg"]), "ts": r["ts"]} for r in rows]
         return [json.loads(r["msg"]) for r in rows]
 
     def append_history(self, chat_id: int, msgs: Iterable[dict], session: str | None = None) -> None:

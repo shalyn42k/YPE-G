@@ -14,6 +14,23 @@ def clock() -> float:
     return time.time() + SHIFT
 
 
+WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+
+def at(tz: str, ts: float | None = None) -> dt.datetime:
+    """Момент ts в поясе tz; пустое ts (None или 0) — «сейчас» по часам персоны, как всегда было в core/life/state.py.
+    Единственное место, где время превращается в местное."""
+    return dt.datetime.fromtimestamp(ts or clock(), ZoneInfo(tz))
+
+
+def hm(tz: str, ts: float | None = None) -> str:
+    return at(tz, ts).strftime("%H:%M")
+
+
+def weekday(tz: str, ts: float | None = None) -> str:
+    return WEEKDAYS[at(tz, ts).weekday()]
+
+
 def day_key(tz: str, ts: float | None = None, reset_hour: int = 0) -> str:
     """Дата «дня» в поясе tz; день начинается в reset_hour (например, в 4 утра)."""
     d = dt.datetime.fromtimestamp(ts if ts is not None else time.time(), ZoneInfo(tz)) - dt.timedelta(hours=reset_hour)

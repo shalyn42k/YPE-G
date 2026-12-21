@@ -15,6 +15,7 @@ state.json
 # данные движка
 data/
 !tools/eval/data/
+!tests/data/
 *.db
 *.db-wal
 *.db-shm

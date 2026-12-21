@@ -1,0 +1,623 @@
+"""0.5.4 step 3 (docs/architecture.md §7, §18): one source of time facts (core/chat/timeline.py), pause marks in the
+history, the filter that keeps a mark out of the reply. Invented stories: tests/data/timeline/*.json."""
+import ast
+import datetime as dt
+import json
+import re
+import time
+from pathlib import Path
+
+import pytest
+
+from app.config import DEFAULTS
+from app.engine import Ctx
+from app.llm.base import ChatResult
+from tests.test_skills import make, msg
+from tests.test_turn2 import V2, thought
+
+ROOT = Path(__file__).resolve().parents[1]
+STORIES = sorted((ROOT / "tests" / "data" / "timeline").glob("*.json"))
+USER, OTHER, PRIVATE = 1001, 1002, 1001
+MARK_RE = re.compile(r"⟪pause [^⟫\n]*⟫")
+
+
+def ts_of(iso: str) -> float:
+    return dt.datetime.fromisoformat(iso).timestamp()
+
+
+def add(eng, chat, d, at, text="x", sender=None, **kw):
+    return eng.db.add_message(chat, d, text, sender_id=sender if d == "in" else None, ts=at, **kw)
+
+
+def ctx_for(eng, chat=PRIVATE, user=USER):
+    return Ctx(eng, chat, "owner" if chat > 0 else "guest", user, [])
+
+
+def facts_of(eng, ctx):
+    from core.chat import timeline
+    return timeline.facts(ctx)
+
+
+def load_story(tmp_path, path, monkeypatch, **cfg):
+    s = json.loads(path.read_text())
+    eng, _ = make(tmp_path, extra={"owner": {"tz": s["owner_tz"]}, "persona": {"tz": s["persona_tz"]}, **cfg})
+    for m in s["messages"]:
+        add(eng, s["chat"], m["dir"], ts_of(m["at"]), m["text"], m.get("sender"))
+    monkeypatch.setattr("app.timeutil.clock", lambda: ts_of(s["now"]))
+    return s, eng, ctx_for(eng, s["chat"], s["user"])
+
+
+def test_there_are_eight_stories():
+    assert len(STORIES) == 8
+
+
+@pytest.mark.parametrize("path", STORIES, ids=lambda p: p.stem)
+def test_facts_on_a_story(tmp_path, monkeypatch, path):
+    s, eng, ctx = load_story(tmp_path, path, monkeypatch)
+    f = facts_of(eng, ctx)
+    want = s["expected"]
+    assert f["first_today"] == want["first_today"]
+    assert f["first_after_gap"] == want["first_after_gap"]
+    assert f["since_last_min"] == want["since_last_min"]
+    assert set(f) >= {"now_theirs", "now_mine"}
+
+
+def test_gap_threshold_is_a_setting(tmp_path, monkeypatch):
+    assert DEFAULTS["chat"]["timeline"]["gapMin"] == 30
+    assert "gapMin" in (ROOT / "docs" / "setup.md").read_text()
+    path = next(p for p in STORIES if p.stem.startswith("04_"))          # a pause of exactly 30 minutes
+    s, eng, ctx = load_story(tmp_path, path, monkeypatch, chat={"timeline": {"gapMin": 31}})
+    assert facts_of(eng, ctx)["first_after_gap"] is None
+    src = (ROOT / "core" / "chat" / "timeline.py").read_text()
+    assert not re.search(r"\b(30|1800)\b", src)                          # no threshold number in the code
+
+
+def test_diverged_tables_facts_and_marks_both_follow_messages(tmp_path, monkeypatch):
+    """Part of `messages` is erased, the `history` rows stay: facts() and the marks both follow messages, so no mark
+    speaks of a pause that `messages` does not have."""
+    from core.chat import timeline
+    path = next(p for p in STORIES if p.stem.startswith("03_"))
+    s, eng, ctx = load_story(tmp_path, path, monkeypatch)
+    sid = eng.db.session(PRIVATE)
+    for iso, who in (("2026-03-11T12:00:00+01:00", "user"), ("2026-03-11T12:05:00+01:00", "assistant"),
+                     ("2026-03-11T13:00:00+01:00", "user"), ("2026-03-11T14:00:00+01:00", "assistant")):
+        eng.db.conn.execute("INSERT INTO history(chat_id, session, msg, ts) VALUES (?,?,?,?)",
+                            (PRIVATE, sid, json.dumps({"role": who, "content": "t"}), ts_of(iso)))
+    eng.db.conn.execute("DELETE FROM messages WHERE ts>=?", (ts_of("2026-03-11T12:05:00+01:00"),))   # part erased
+    f = facts_of(eng, ctx)
+    assert f["first_after_gap"] is None and f["first_today"] == "them"
+    assert timeline.pause_marks(ctx) == []                       # history has gaps, messages have none: no mark
+
+
+def test_after_new_the_facts_are_the_same(tmp_path, monkeypatch):
+    path = next(p for p in STORIES if p.stem.startswith("01_"))
+    s, eng, ctx = load_story(tmp_path, path, monkeypatch)
+    eng.db.append_history(PRIVATE, [{"role": "user", "content": "a"}])
+    before = facts_of(eng, ctx)
+    eng.db.new_session(PRIVATE)
+    assert eng.db.history(PRIVATE) == []
+    assert facts_of(eng, ctx) == before
+
+
+NOW = ts_of("2026-03-11T12:00:00+01:00")
+
+
+def _who_started(tmp_path, monkeypatch, rows):
+    eng, _ = make(tmp_path, extra={"owner": {"tz": "Europe/Warsaw"}})
+    for d, minute, text, kw in rows:
+        add(eng, PRIVATE, d, NOW - 3600 + minute * 60, text, USER if d == "in" else None, **kw)
+    monkeypatch.setattr("app.timeutil.clock", lambda: NOW)
+    return facts_of(eng, ctx_for(eng))
+
+
+def test_who_started_her_message_on_her_own_counts(tmp_path, monkeypatch):      # proactive / nudge / plugin
+    f = _who_started(tmp_path, monkeypatch, [("out", 0, "заглянула", {}), ("in", 5, "привет", {})])
+    assert f["first_today"] == "you"
+
+
+def test_who_started_his_command_does_not_count(tmp_path, monkeypatch):
+    f = _who_started(tmp_path, monkeypatch, [("in", 0, "/new", {}), ("out", 5, "привет", {}), ("in", 6, "о", {})])
+    assert f["first_today"] == "you" and f["first_after_gap"] is None
+
+
+def test_who_started_event_message_does_not_count(tmp_path, monkeypatch):
+    f = _who_started(tmp_path, monkeypatch, [("in", 0, "[Событие: он вернулся]", {}), ("out", 5, "привет", {})])
+    assert f["first_today"] == "you"
+
+
+def test_who_started_his_media_in_brackets_is_his(tmp_path, monkeypatch):
+    f = _who_started(tmp_path, monkeypatch, [("in", 0, "[photo]", {"media": [{"kind": "photo"}]}), ("out", 5, "о", {})])
+    assert f["first_today"] == "them"
+
+
+def test_who_started_forwarded_by_him_is_his(tmp_path, monkeypatch):
+    f = _who_started(tmp_path, monkeypatch, [("in", 0, "«чьи-то слова», переслал", {"reply_to": 7}), ("out", 5, "о", {})])
+    assert f["first_today"] == "them"
+
+
+# --- marks in the history ---------------------------------------------------------------------------------------------
+def put_history(eng, chat, rows):
+    sid = eng.db.session(chat)
+    eng.db.conn.execute("UPDATE sessions SET started=0 WHERE chat_id=?", (chat,))      # the rows are older than the session
+    for at, role, text in rows:
+        eng.db.conn.execute("INSERT INTO history(chat_id, session, msg, ts) VALUES (?,?,?,?)",
+                            (chat, sid, json.dumps({"role": role, "content": text}), at))
+        add(eng, chat, "in" if role == "user" else "out", at, text, USER)
+
+
+def req_text(req):
+    return "\n".join(m["content"] if isinstance(m["content"], str) else json.dumps(m["content"], ensure_ascii=False)
+                     for m in req.messages)
+
+
+def mark_rows(now, minutes):
+    base = now - 7200                       # a turn writes its rows at one moment: the pause is between the turns
+    return [(base, "user", "первое"), (base, "assistant", "ответ1"),
+            (base + 60 * minutes, "user", "второе"), (base + 60 * minutes, "assistant", "ответ2")]
+
+
+@pytest.mark.parametrize("minutes,marked", [(29, False), (30, True), (180, True)])
+async def test_v2_say_has_mark_only_on_a_pause_of_30_minutes(tmp_path, minutes, marked):
+    eng, ch = make(tmp_path, [thought(), ChatResult("ну давай", [], "x:y")], extra=V2)
+    now = time.time()
+    put_history(eng, PRIVATE, mark_rows(now, minutes))
+    await eng.reply([msg(PRIVATE, "привет")])
+    say = eng.llm.reqs[1]
+    assert bool(MARK_RE.search(req_text(say))) is marked
+    if marked:
+        second = next(m for m in say.messages if "второе" in json.dumps(m, ensure_ascii=False))
+        assert str(second["content"]).startswith("⟪pause ")
+    assert all("ts" not in m for m in say.messages)
+
+
+async def test_v2_say_and_think_get_time_facts_and_marks_v1_gets_none(tmp_path):
+    eng, ch = make(tmp_path, [thought(), ChatResult("ну давай", [], "x:y")], extra=V2)
+    now = time.time()
+    put_history(eng, PRIVATE, mark_rows(now, 180))
+    await eng.reply([msg(PRIVATE, "привет")])
+    think, say = eng.llm.reqs
+    assert "since last message" in say.messages[-1]["content"]
+    assert "since last message" in think.messages[0]["content"]
+    assert MARK_RE.search(think.messages[0]["content"])                  # `_chat()` of the think step marks the pause too
+    assert think.messages[0]["content"].count("since last message") == 1
+    eng1, _ = make(tmp_path / "v1", [ChatResult("ну давай", [], "x:y")])
+    put_history(eng1, PRIVATE, mark_rows(now, 180))
+    await eng1.reply([msg(PRIVATE, "привет")])
+    r = eng1.llm.reqs[0]
+    assert "since last message" not in req_text(r) + r.system and "⟪" not in req_text(r) + r.system
+
+
+def test_db_history_with_ts_is_off_by_default(tmp_path):
+    eng, _ = make(tmp_path)
+    eng.db.append_history(PRIVATE, [{"role": "user", "content": "a"}])
+    assert eng.db.history(PRIVATE) == [{"role": "user", "content": "a"}]
+    assert eng.db.history(PRIVATE, with_ts=True)[0]["ts"] > 0
+
+
+# --- the filter -------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("extra", [V2, None])
+async def test_mark_never_reaches_the_text(tmp_path, extra):
+    script = [thought(), ChatResult("ну ⟪pause 3 h · 14:05⟫ привет", [], "x:y")] if extra else \
+        [ChatResult("ну ⟪pause 3 h · 14:05⟫ привет", [], "x:y")]
+    eng, ch = make(tmp_path, script, extra=extra)
+    await eng.reply([msg(PRIVATE, "привет")])
+    assert ch.sent and all("⟪" not in t and "⟫" not in t for _, t in ch.sent)
+    assert [json.loads(r["data"])["what"] for r in eng.db.events("suppressed")] == ["time_mark"]
+
+
+def test_no_time_mark_is_an_ordinary_filter_and_regex_comes_from_the_template():
+    from core.chat import timeline
+    from tests.test_skills import make as mk  # noqa: F401
+    assert timeline.TIME_MARK == "⟪pause {dur} · {hm}⟫"
+    assert timeline.MARK_RX.fullmatch(timeline.TIME_MARK.format(dur="2 h 5 min", hm="09:41"))
+    assert not timeline.MARK_RX.search("пауза в два часа")
+
+
+async def test_no_time_mark_failure_sends_as_is_and_writes_hook_error(tmp_path, monkeypatch):
+    from core.chat import timeline
+
+    class Boom:
+        def sub(self, *a, **k):
+            raise RuntimeError("boom")
+
+        def search(self, *a, **k):
+            raise RuntimeError("boom")
+    monkeypatch.setattr(timeline, "MARK_RX", Boom())
+    eng, ch = make(tmp_path, [thought(), ChatResult("ну ⟪pause 3 h · 14:05⟫ привет", [], "x:y")], extra=V2)
+    h = next(h for h in eng.reg.hooks_for("outgoing") if h.func.__name__ == "no_time_mark")
+    assert h.safety is False
+    await eng.reply([msg(PRIVATE, "привет")])
+    assert [t for _, t in ch.sent] == ["ну ⟪pause 3 h · 14:05⟫ привет"]
+    errs = [json.loads(r["data"]) for r in eng.db.events("hook_error")]
+    assert errs and errs[0]["func"] == "no_time_mark" and errs[0]["safety"] is False
+
+
+# --- one place for the time formatting --------------------------------------------------------------------------------
+def test_perception_has_no_time_formatting_of_its_own():
+    tree = ast.parse((ROOT / "core" / "core" / "signals.py").read_text())
+    fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "perception")
+    calls = {(getattr(c.func.value, "id", None), c.func.attr) for c in ast.walk(fn)
+             if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)}
+    assert ("S", "hm") not in calls and ("S", "weekday") not in calls and not any(a in ("hm", "weekday") for _, a in calls)
+
+
+def test_perception_line_comes_from_facts(tmp_path, monkeypatch):
+    from core.core.signals import perception
+    path = next(p for p in STORIES if p.stem.startswith("02_"))
+    s, eng, ctx = load_story(tmp_path, path, monkeypatch)
+    out = perception(ctx)
+    assert any(line.startswith("time: theirs ") for line in out)
+    assert any("since last message: 15 min; today they wrote first; after the gap they wrote first" in line for line in out)
+
+
+def test_time_facts_hook_is_a_plain_note_not_replaced(tmp_path):
+    from app.turn2 import REPLACED
+    eng, _ = make(tmp_path)
+    h = [h for h in eng.reg.hooks_for("notes") if h.func.__name__ == "time_facts"]
+    assert len(h) == 1 and "time_facts" not in REPLACED and not h[0].safety
+
+
+# --- the marks follow `messages` (history.ts is written at the end of a turn, silent turns write nothing) ---------------
+def test_mark_text_is_the_pause_of_messages_even_if_a_silent_turn_sits_inside(tmp_path):
+    from core.chat import timeline
+    eng, _ = make(tmp_path, extra={"owner": {"tz": "Europe/Warsaw"}})
+    t0 = ts_of("2026-03-11T08:00:00+01:00")
+    add(eng, PRIVATE, "in", t0, "a", USER)
+    add(eng, PRIVATE, "out", t0, "b")
+    m = t0 + 4 * 3600                                           # he writes after 4 h; a silent turn: no history rows
+    add(eng, PRIVATE, "in", m, "тихо", USER)
+    n = m + 600
+    add(eng, PRIVATE, "in", n, "ещё", USER)
+    sid = eng.db.session(PRIVATE)
+    eng.db.conn.execute("UPDATE sessions SET started=0 WHERE chat_id=?", (PRIVATE,))
+    for at, role in ((t0 + 2, "user"), (t0 + 5, "assistant"), (n + 60, "user"), (n + 65, "assistant")):
+        eng.db.conn.execute("INSERT INTO history(chat_id, session, msg, ts) VALUES (?,?,?,?)",
+                            (PRIVATE, sid, json.dumps({"role": role, "content": "t"}), at))
+    ctx = ctx_for(eng)
+    assert timeline.pause_marks(ctx) == [(m, "⟪pause 4 h · 12:00⟫")]          # by messages, with his clock
+    ctx.report["pause_marks"] = timeline.pause_marks(ctx)
+    from app.turn2 import with_marks
+    h = with_marks(eng, ctx)
+    assert [x["content"] for x in h] == ["t", "t", "⟪pause 4 h · 12:00⟫\nt", "t"]     # on the first row after it
+
+
+def test_no_pause_in_messages_means_no_mark_whatever_history_says(tmp_path):
+    from core.chat import timeline
+    eng, _ = make(tmp_path, extra={"owner": {"tz": "Europe/Warsaw"}})
+    t0 = ts_of("2026-03-11T08:00:00+01:00")
+    for i in range(5):                                          # a message every 20 minutes
+        add(eng, PRIVATE, "in" if i % 2 == 0 else "out", t0 + i * 1200, "x", USER)
+    sid = eng.db.session(PRIVATE)
+    for at in (t0, t0 + 4800):                                  # but only two turns wrote history: 80 minutes apart
+        eng.db.conn.execute("INSERT INTO history(chat_id, session, msg, ts) VALUES (?,?,?,?)",
+                            (PRIVATE, sid, json.dumps({"role": "user", "content": "t"}), at))
+    assert timeline.pause_marks(ctx_for(eng)) == []
+
+
+@pytest.mark.parametrize("minutes,marked", [(29, False), (30, True), (31, True)])
+def test_mark_threshold_edges_follow_messages(tmp_path, minutes, marked):
+    from core.chat import timeline
+    eng, _ = make(tmp_path)
+    t0 = ts_of("2026-03-11T08:00:00+01:00")
+    add(eng, PRIVATE, "in", t0, "x", USER)
+    add(eng, PRIVATE, "in", t0 + 60 * minutes, "y", USER)
+    eng.db.session(PRIVATE)
+    eng.db.conn.execute("UPDATE sessions SET started=0 WHERE chat_id=?", (PRIVATE,))
+    got = timeline.pause_marks(ctx_for(eng))
+    assert bool(got) is marked
+    assert bool(facts_of(eng, ctx_for(eng))["first_after_gap"]) is marked      # the mark and the fact never disagree
+
+
+def test_a_mark_waits_for_the_next_row_with_content(tmp_path):
+    """The first row after the pause has no text (an assistant turn with tool calls): the mark goes to the next row."""
+    eng, _ = make(tmp_path)
+    ctx = ctx_for(eng)
+    sid = eng.db.session(PRIVATE)
+    rows = [(100.0, {"role": "assistant", "content": None, "tool_calls": [{"id": "1"}]}),
+            (100.0, {"role": "tool", "content": "{}", "tool_call_id": "1"}),
+            (100.0, {"role": "assistant", "content": "готово"})]
+    for at, m in rows:
+        eng.db.conn.execute("INSERT INTO history(chat_id, session, msg, ts) VALUES (?,?,?,?)",
+                            (PRIVATE, sid, json.dumps(m), at))
+    ctx.report["pause_marks"] = [(90.0, "⟪pause 3 h · 09:00⟫")]
+    from app.turn2 import with_marks
+    h = with_marks(eng, ctx)
+    assert h[0]["content"] is None and h[1]["content"] == "{}"      # not on the call, not on the tool result
+    assert h[2]["content"] == "⟪pause 3 h · 09:00⟫\nготово"
+    assert all("ts" not in m for m in h)
+
+
+def test_his_media_placeholder_without_media_column_is_his_message(tmp_path, monkeypatch):
+    """History imported on joining a chat writes `[photo]` with no media column; with a sender it is his message,
+    while an engine event in brackets is nobody's."""
+    f = _who_started(tmp_path, monkeypatch, [("in", 0, "[photo]", {}), ("out", 5, "о", {})])
+    assert f["first_today"] == "them"
+    f = _who_started(tmp_path / "e", monkeypatch, [("in", 0, "[Событие: он вернулся]", {}), ("out", 5, "о", {})])
+    assert f["first_today"] == "you"
+
+
+# --- one implementation of the clock, one place for the docs ---------------------------------------------------------
+def test_clock_helpers_have_one_implementation():
+    from app import timeutil
+    from core.life import state as S
+    ts = ts_of("2026-03-11T23:59:00+00:00")
+    for tz in ("Europe/Warsaw", "Pacific/Auckland", "America/New_York"):
+        assert S.hm(tz, ts) == timeutil.hm(tz, ts)
+        assert S.weekday(tz, ts) == timeutil.weekday(tz, ts)
+    src = (ROOT / "core" / "chat" / "timeline.py").read_text()
+    assert "ZoneInfo" not in src and "strftime" not in src
+
+
+def test_architecture_names_the_pause_marks_report_key():
+    assert 'ctx.report["pause_marks"]' in (ROOT / "docs" / "architecture.md").read_text()
+
+
+def test_a_pause_before_the_session_started_is_not_marked(tmp_path):
+    from core.chat import timeline
+    eng, _ = make(tmp_path)
+    now = time.time()
+    add(eng, PRIVATE, "in", now - 20000, "старое", USER)
+    eng.db.session(PRIVATE)                                          # the session starts now (as after /new)
+    add(eng, PRIVATE, "in", now - 10, "после", USER)
+    assert timeline.pause_marks(ctx_for(eng)) == []
+
+
+# --- review 2 -------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("fn", ["at", "hm", "weekday"])
+def test_zero_and_none_timestamps_both_mean_now(monkeypatch, fn):
+    """The old behaviour of state.hm / weekday: a falsy ts (0 or None) is "now", not 1970."""
+    from app import timeutil
+    from core.life import state as S
+    monkeypatch.setattr("app.timeutil.clock", lambda: ts_of("2026-03-11T10:00:00+00:00"))
+    tz = "Europe/Warsaw"
+    f = getattr(timeutil, fn)
+    assert f(tz, 0) == f(tz, None) == f(tz)
+    if fn != "at":
+        assert getattr(S, fn)(tz, 0) == getattr(S, fn)(tz, None) == f(tz, None)
+    assert f(tz, None).year == 2026 if fn == "at" else True
+
+
+def test_group_marks_do_not_depend_on_who_is_writing(tmp_path):
+    """Marks use the whole chat; "who started" in a group stays per person (spec)."""
+    from core.chat import timeline
+    eng, _ = make(tmp_path, extra={"owner": {"tz": "Europe/Warsaw"}})
+    chat = -2001
+    t0 = ts_of("2026-03-11T08:00:00+01:00")
+    add(eng, chat, "in", t0, "a", USER)
+    add(eng, chat, "in", t0 + 40 * 60, "b", OTHER)            # the chat went on with the other author
+    add(eng, chat, "in", t0 + 80 * 60, "c", USER)             # 40 min after the other one: a pause by the whole chat
+    add(eng, chat, "in", t0 + 400 * 60, "d", OTHER)           # 320 min later
+    eng.db.session(chat)
+    eng.db.conn.execute("UPDATE sessions SET started=0 WHERE chat_id=?", (chat,))
+    by_user = timeline.pause_marks(ctx_for(eng, chat, USER))
+    assert by_user == timeline.pause_marks(ctx_for(eng, chat, OTHER)) == timeline.pause_marks(ctx_for(eng, chat, None))
+    assert [m[0] for m in by_user] == [t0 + 40 * 60, t0 + 80 * 60, t0 + 400 * 60]
+    # no pause where the chat went on with the other one: 10 minutes after the other author's message, none
+    add(eng, chat, "in", t0 + 410 * 60, "e", USER)
+    assert len(timeline.pause_marks(ctx_for(eng, chat, USER))) == 3
+    # while "who wrote first after the gap" stays per person
+    assert timeline.facts(ctx_for(eng, chat, USER))["first_after_gap"]["who"] == "them"
+
+
+def _history(eng, rows, chat=PRIVATE):
+    eng.db.session(chat)
+    sid = eng.db.session(chat)
+    eng.db.conn.execute("UPDATE sessions SET started=0 WHERE chat_id=?", (chat,))
+    for at, role, text in rows:
+        eng.db.conn.execute("INSERT INTO history(chat_id, session, msg, ts) VALUES (?,?,?,?)",
+                            (chat, sid, json.dumps({"role": role, "content": text}), at))
+
+
+def test_a_long_running_turn_pins_the_mark_to_its_rows_known_limit(tmp_path):
+    """Known limit (§7): a history row is written at the END of a turn. If a turn was still running when the message
+    after a pause arrived, its rows are not earlier than that message, so the mark stands before them."""
+    from app.turn2 import with_marks
+    eng, _ = make(tmp_path)
+    ctx = ctx_for(eng)
+    _history(eng, [(1000.0, "user", "медленный"), (1000.0, "assistant", "ответ"), (2000.0, "user", "после паузы")])
+    ctx.report["pause_marks"] = [(900.0, "⟪pause 3 h · 09:00⟫")]       # the message came at 900, while turn 1 was running
+    h = with_marks(eng, ctx)
+    assert h[0]["content"].startswith("⟪pause 3 h")                   # on the running turn's first row, not on the third
+
+
+def test_a_batch_in_one_history_row_gets_one_mark(tmp_path):
+    from app.turn2 import with_marks
+    eng, _ = make(tmp_path)
+    ctx = ctx_for(eng)
+    _history(eng, [(100.0, "user", "#1 раз"), (100.0, "assistant", "ага"), (9000.0, "user", "#2 два\n#3 три\n#4 четыре"),
+                   (9000.0, "assistant", "ок")])
+    ctx.report["pause_marks"] = [(8000.0, "⟪pause 2 h · 10:00⟫"), (8010.0, "⟪pause 1 h · 10:10⟫")]   # two pauses, one row
+    h = with_marks(eng, ctx)
+    assert [m["content"].count("⟪") for m in h] == [0, 0, 2, 0]
+    assert h[2]["content"].endswith("#2 два\n#3 три\n#4 четыре") and h[3]["content"] == "ок"
+
+
+def test_window_cut_never_shows_a_mark_of_a_dropped_row_and_does_not_shift_it(tmp_path):
+    from app.turn2 import say_history
+    eng, _ = make(tmp_path, extra={"chat": {"v2SayHistory": 2}})
+    ctx = ctx_for(eng)
+    _history(eng, [(100.0, "user", "a"), (100.0, "assistant", "b"), (9000.0, "user", "c"), (9000.0, "assistant", "d")])
+    ctx.report["pause_marks"] = [(8000.0, "⟪pause 2 h · 10:00⟫")]       # on row "c"
+    h = say_history(eng, ctx)                                          # window of 2 starts at "c"
+    assert [m["content"].split("\n")[-1] for m in h] == ["c", "d"] and "⟪" in h[0]["content"]
+    _history(eng, [(100.0, "user", "a"), (100.0, "assistant", "b"), (9000.0, "user", "c"), (9000.0, "assistant", "d"),
+                   (9100.0, "user", "e"), (9100.0, "assistant", "f")], chat=PRIVATE + 1)
+    ctx2 = ctx_for(eng, PRIVATE + 1)
+    ctx2.report["pause_marks"] = [(8000.0, "⟪pause 2 h · 10:00⟫")]     # the marked row "c" is outside the window of 2
+    h = say_history(eng, ctx2)
+    assert [m["content"] for m in h] == ["e", "f"]                      # no mark moved onto "e"
+
+
+# --- a retelling is nobody's start (relay) ----------------------------------------------------------------------------
+import inspect  # noqa: E402
+
+from app.llm.base import ToolCall  # noqa: E402
+from tests.test_skills import OWNER  # noqa: E402
+
+
+def relay_of(eng, chat=OWNER):
+    return [(r["direction"], r["relay"]) for r in eng.db.conn.execute(
+        "SELECT direction, relay FROM messages WHERE chat_id=? ORDER BY id", (chat,))]
+
+
+async def test_service_turn_with_relay_writes_relay_and_is_nobodys_start(tmp_path):
+    eng, ch = make(tmp_path, [ChatResult("вот сводка", [], "x:y")])
+    await eng.service_turn(OWNER, "перескажи сводку", relay=True)
+    assert relay_of(eng) == [("out", 1)]
+    f = facts_of(eng, ctx_for(eng, OWNER, OWNER))
+    assert f["first_today"] is None and f["since_last_min"] is None and f["first_after_gap"] is None
+
+
+async def test_service_turn_without_relay_is_her_start(tmp_path):
+    """The way reach_out / proactive go: her own initiative."""
+    eng, ch = make(tmp_path, [ChatResult("ты где", [], "x:y")])
+    await eng.service_turn(OWNER, "напиши первой")
+    assert relay_of(eng) == [("out", 0)]
+    assert facts_of(eng, ctx_for(eng, OWNER, OWNER))["first_today"] == "you"
+
+
+async def test_ctx_say_passes_relay_and_by_default_nothing(tmp_path):
+    assert "relay" in inspect.signature(Ctx.say).parameters
+    eng, ch = make(tmp_path, [ChatResult("а", [], "x:y"), ChatResult("б", [], "x:y")])
+    await ctx_for(eng, OWNER, OWNER).say("пересказ", relay=True)
+    await ctx_for(eng, OWNER, OWNER).say("инициатива")
+    assert relay_of(eng) == [("out", 1), ("out", 0)]
+
+
+async def test_tool_inside_a_relay_turn_is_relay_too(tmp_path):
+    eng, ch = make(tmp_path, [ChatResult("", [ToolCall("1", "sticker_send", {"about": "кот"})], "x:y"),
+                              ChatResult("глянь", [], "x:y")])
+    eng.db.set("stickers", {"packs": {"p": {"title": "p", "stickers": [{"emoji": "😺", "desc": "добрый кот"}]}}})
+    await eng.service_turn(OWNER, "перескажи", relay=True)
+    rows = relay_of(eng)
+    assert len(rows) == 2 and all(r == ("out", 1) for r in rows)
+
+
+async def test_redo_inside_a_relay_turn_is_relay_too(tmp_path):
+    eng, ch = make(tmp_path, [ChatResult("<function_calls>x</function_calls>", [], "x:y"), ChatResult("вот сводка", [], "x:y")])
+    await eng.service_turn(OWNER, "перескажи", relay=True)
+    assert [t for _, t in ch.sent] == ["вот сводка"] and relay_of(eng) == [("out", 1)]
+
+
+def test_a_relay_row_inside_a_pause_leaves_mark_and_fact_line_agreeing(tmp_path, monkeypatch):
+    from core.chat import timeline
+    eng, _ = make(tmp_path, extra={"owner": {"tz": "Europe/Warsaw"}})
+    t0 = ts_of("2026-03-11T08:00:00+01:00")
+    add(eng, PRIVATE, "in", t0, "a", USER)
+    add(eng, PRIVATE, "out", t0, "b")
+    add(eng, PRIVATE, "out", t0 + 2 * 3600, "сводка", relay=True)           # a digest in the middle of the silence
+    add(eng, PRIVATE, "in", t0 + 3 * 3600, "вернулся", USER)
+    monkeypatch.setattr("app.timeutil.clock", lambda: t0 + 3 * 3600 + 60)
+    eng.db.session(PRIVATE)
+    eng.db.conn.execute("UPDATE sessions SET started=0 WHERE chat_id=?", (PRIVATE,))
+    ctx = ctx_for(eng)
+    f = facts_of(eng, ctx)
+    marks = timeline.pause_marks(ctx)
+    assert f["first_after_gap"] == {"who": "them", "pause_min": 180} and f["first_today"] == "them"
+    assert marks == [(t0 + 3 * 3600, "⟪pause 3 h · 11:00⟫")]                   # the pause is whole
+
+
+def test_add_message_writes_relay_only_for_out(tmp_path):
+    eng, _ = make(tmp_path)
+    eng.db.add_message(PRIVATE, "in", "x", sender_id=USER, relay=True)
+    eng.db.add_message(PRIVATE, "out", "y", relay=True)
+    eng.db.add_message(PRIVATE, "out", "z")
+    assert [r["relay"] for r in eng.db.conn.execute("SELECT relay FROM messages ORDER BY id")] == [0, 1, 0]
+
+
+def test_migration_3_adds_relay_and_the_old_code_still_opens_and_writes(tmp_path, monkeypatch):
+    import app.db as D
+    assert len(D.MIGRATIONS) >= 3 and "relay" in D.MIGRATIONS[2]
+    path = tmp_path / "m.db"
+    db = D.DB(path)
+    db.add_message(1, "out", "новое", relay=True)
+    assert db.conn.execute("PRAGMA user_version").fetchone()[0] == len(D.MIGRATIONS)
+    db.close()
+    monkeypatch.setattr(D, "MIGRATIONS", D.MIGRATIONS[:2])                 # the previous build: two migrations
+    old = D.DB(path)                                                       # opens a base already at version 3
+    old.conn.execute("INSERT INTO messages(chat_id, tg_id, direction, sender_id, text, media, reply_to, ts) "
+                     "VALUES (?,?,?,?,?,?,?,?)", (1, None, "out", None, "старое", None, None, time.time() + 5))   # its own INSERT
+    assert [(r["text"], r["relay"]) for r in old.conn.execute("SELECT * FROM messages ORDER BY id")] == [("новое", 1), ("старое", 0)]
+    assert old.recent_messages(1)[-1]["text"] == "старое"
+    old.close()
+
+
+def out_write_problems(root: Path) -> list[str]:
+    """Every add_message(...) of her outgoing in app/ and core/ of `root`: the direction is a string literal and an "out"
+    call passes relay=ctx.relay itself (not False, not a variable). Returns the problems as `file:line why`."""
+    out = []
+    for top in ("app", "core"):
+        for p in sorted((root / top).rglob("*.py")):
+            for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+                if not (isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "add_message" and len(n.args) > 1):
+                    continue
+                where = f"{p.relative_to(root)}:{n.lineno}"
+                d = n.args[1]
+                if not (isinstance(d, ast.Constant) and isinstance(d.value, str)):
+                    out.append(f"{where} direction is not a string literal")
+                elif d.value == "out":
+                    r = next((k.value for k in n.keywords if k.arg == "relay"), None)
+                    if not (isinstance(r, ast.Attribute) and r.attr == "relay" and isinstance(r.value, ast.Name)
+                            and r.value.id == "ctx"):
+                        out.append(f"{where} relay is not ctx.relay")
+    return out
+
+
+def _plant(tmp_path, call: str) -> Path:
+    (tmp_path / "core").mkdir(parents=True)
+    (tmp_path / "app").mkdir()
+    (tmp_path / "core" / "x.py").write_text(f"def f(ctx, direction):\n    {call}\n")
+    return tmp_path
+
+
+def test_every_out_message_write_passes_ctx_relay():
+    """Completeness: each add_message(..., "out", ...) in app/ and core/ passes relay=ctx.relay (no ContextVar)."""
+    assert out_write_problems(ROOT) == []
+    n = sum(1 for top in ("app", "core") for p in (ROOT / top).rglob("*.py") for c in ast.walk(ast.parse(p.read_text(encoding="utf-8")))
+            if isinstance(c, ast.Call) and getattr(c.func, "attr", "") == "add_message" and len(c.args) > 1
+            and isinstance(c.args[1], ast.Constant) and c.args[1].value == "out")
+    assert n == 8                                                          # the eight places of her outgoing
+
+
+def test_completeness_test_catches_a_planted_wrong_write(tmp_path):
+    ok = 'ctx.db.add_message(1, "out", "t", relay=ctx.relay)'
+    assert out_write_problems(_plant(tmp_path / "a", ok)) == []
+    assert out_write_problems(_plant(tmp_path / "b", 'ctx.db.add_message(1, "out", "t", relay=False)'))
+    assert out_write_problems(_plant(tmp_path / "c", 'ctx.db.add_message(1, "out", "t")'))
+    assert out_write_problems(_plant(tmp_path / "d", 'ctx.db.add_message(1, direction, "t", relay=ctx.relay)'))
+    assert out_write_problems(_plant(tmp_path / "e", 'ctx.db.add_message(1, "out", "t", relay=other.relay)'))
+
+
+def say_relay_by_function(path: Path) -> dict[str, bool]:
+    """{name of the function that calls `.say(`: relay=True is passed} in a file."""
+    out = {}
+    for fn in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for n in ast.walk(fn):
+                if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "say":
+                    r = next((k.value for k in n.keywords if k.arg == "relay"), None)
+                    out[fn.name] = isinstance(r, ast.Constant) and r.value is True
+    return out
+
+
+def test_only_the_joined_chat_summary_is_a_relay_in_core():
+    """guests.py: tell_owner_about_join retells others' words (relay); snitch is her impression of a person (not)."""
+    got = say_relay_by_function(ROOT / "core" / "people" / "guests.py")
+    assert got.get("tell_owner_about_join") is True and got.get("snitch") is False
+    assert [f for f, r in got.items() if r] == ["tell_owner_about_join"]
+
+
+def test_media_placeholder_kinds_come_from_one_list_that_covers_the_channels():
+    from app.channels.base import MEDIA_KINDS
+    from core.chat import timeline
+    for kind in MEDIA_KINDS:
+        assert timeline.MEDIA_PLACEHOLDER.fullmatch(f"[{kind}]")
+    made = set()
+    for p in (ROOT / "app" / "channels").glob("*.py"):
+        for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+            if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "Media" and n.args:
+                if isinstance(n.args[0], ast.Constant):
+                    made.add(n.args[0].value)
+            if isinstance(n, ast.Constant) and n.value in ("voice", "video_note", "video"):
+                made.add(n.value)
+    assert made and made <= set(MEDIA_KINDS), made - set(MEDIA_KINDS)

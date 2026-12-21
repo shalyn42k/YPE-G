@@ -101,10 +101,28 @@ async def signals(engine: Engine, ctx: Ctx) -> list[str]:
 NO_CHAT = "(start of the conversation)"
 
 
+def with_marks(engine: Engine, ctx: Ctx) -> list[dict]:
+    """История сессии с метками пауз. Метки — ctx.report["pause_marks"] = [(время сообщения после паузы, текст)], их кладёт
+    пометка time_facts (core/chat/timeline.py, считает по `messages`). Метка стоит перед первой записью истории с
+    текстом, чьё `history.ts` не раньше этого времени (запись истории пишется в конце хода, молчаливый ход не пишет
+    ничего); запись без текста (вызов инструмента) метку не берёт — она ждёт следующей. Ключ ts до модели не доходит."""
+    marks = sorted(ctx.report.get("pause_marks") or ())
+    if not marks:
+        return engine.db.history(ctx.chat_id)
+    out = []
+    for m in engine.db.history(ctx.chat_id, with_ts=True):
+        ts, c = m.pop("ts"), m.get("content")
+        if marks and marks[0][0] <= ts and m.get("role") in ("user", "assistant") and isinstance(c, (str, list)) and c:
+            text, marks = "\n".join(t for _, t in (x for x in marks if x[0] <= ts)), [x for x in marks if x[0] > ts]
+            m["content"] = f"{text}\n{c}" if isinstance(c, str) else [{"type": "text", "text": text}, *c]
+        out.append(m)
+    return out
+
+
 def _chat(engine: Engine, ctx: Ctx, n: int) -> str:
     """Последние n реплик — из той же истории, что видит «сказать» (сообщения собеседника уже с #номерами)."""
     lines = []
-    for m in engine.db.history(ctx.chat_id)[-n:]:
+    for m in with_marks(engine, ctx)[-n:]:
         c = m.get("content")
         text = c if isinstance(c, str) else " ".join(p.get("text", "") for p in c or [] if isinstance(p, dict))
         if m.get("role") in ("user", "assistant") and text.strip():
@@ -383,7 +401,7 @@ def _window(v) -> int:
 def say_history(engine: Engine, ctx: Ctx) -> list[dict]:
     """История для «сказать»: chat.v2SayHistory = 0 — вся сессия; N > 0 — последние N сообщений, начало сдвигается назад
     до сообщения собеседника (ход целиком: пара tool_calls ↔ tool не рвётся, первым не встаёт ответ или результат)."""
-    hist = engine.db.history(ctx.chat_id)
+    hist = with_marks(engine, ctx)
     n = _window(engine.cfg.get("chat.v2SayHistory", 0))
     if n <= 0 or len(hist) <= n:
         return hist
@@ -405,7 +423,8 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
     ctx.report["flags"] = sorted(flags)
     sig = await signals(engine, ctx)
     named = await _named_notes(engine, ctx, topic)
-    ctxn = [n for _, n in named]                        # «мысль» видит пометки как раньше (по словам) — так и замерено
+    ctxn = [n for name, n in named if name != "time_facts"]   # «мысль» видит пометки как раньше (по словам) — так и замерено;
+    #                                                         время ей даёт сигнал perception, второй раз не нужно
     t = await think(engine, ctx, sig, ctxn)
     # hot() для шага «сказать» берёт это поле; в служебном ходе его сообщения нет — там по словам (None)
     ctx.report["scene"] = None if ctx.service else t.get("scene")

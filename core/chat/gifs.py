@@ -72,7 +72,7 @@ async def gif_send(ctx, query: Annotated[str, "what to search — 1–3 words, E
     if not mid:
         return "Sending failed — NOTHING was sent."
     ctx.report["gif_sent"] = True
-    ctx.db.add_message(ctx.chat_id, "out", f"[гифка: {desc or query}]", tg_id=mid)
+    ctx.db.add_message(ctx.chat_id, "out", f"[гифка: {desc or query}]", tg_id=mid, relay=ctx.relay)
     return f"Sent: gif — {desc or query}. If there is nothing to add — NO_REPLY."
 
 

@@ -1,0 +1,51 @@
+{
+ "about": "a group: only this person and she count, other members do not",
+ "owner_tz": "Europe/Warsaw",
+ "persona_tz": "Asia/Tokyo",
+ "chat": -2001,
+ "user": 1001,
+ "now": "2026-03-11T11:10:00+01:00",
+ "messages": [
+  {
+   "dir": "in",
+   "at": "2026-03-11T09:58:00+01:00",
+   "text": "x",
+   "sender": 1002
+  },
+  {
+   "dir": "out",
+   "at": "2026-03-11T10:00:00+01:00",
+   "text": "x"
+  },
+  {
+   "dir": "in",
+   "at": "2026-03-11T10:10:00+01:00",
+   "text": "x",
+   "sender": 1001
+  },
+  {
+   "dir": "out",
+   "at": "2026-03-11T10:12:00+01:00",
+   "text": "x"
+  },
+  {
+   "dir": "in",
+   "at": "2026-03-11T10:50:00+01:00",
+   "text": "x",
+   "sender": 1002
+  },
+  {
+   "dir": "out",
+   "at": "2026-03-11T11:05:00+01:00",
+   "text": "x"
+  }
+ ],
+ "expected": {
+  "first_today": "you",
+  "first_after_gap": {
+   "who": "you",
+   "pause_min": 53
+  },
+  "since_last_min": 5
+ }
+}

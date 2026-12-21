@@ -71,6 +71,7 @@ class Ctx:
     report: dict = field(default_factory=dict)
     foreign: bool = False               # in the prompt is text written by others: tools only of the "group" level
     extra_tools: tuple[str, ...] = ()   # + these by name (a foreign turn that must forward, for example)
+    relay: bool = False                 # the turn retells what others wrote (a digest, a joined chat): her messages get relay=1
 
     def tool_ok(self, tool) -> bool:
         """May this turn use the tool: by tier, and in a foreign-text turn only the lowest level (+ extra_tools).
@@ -121,13 +122,19 @@ class Ctx:
         self.report.setdefault("dice", []).append(line)
 
     async def say(self, prompt: str, chat_id: int | None = None, role: str = "chat", label: str = "",
-                  uncapped: bool = False, foreign: bool = False, extra_tools: tuple[str, ...] = ()) -> list[str]:
+                  uncapped: bool = False, foreign: bool = False, extra_tools: tuple[str, ...] = (),
+                  relay: bool = False) -> list[str]:
         """Служебный ход: персонаж сам решает, что написать (или NO_REPLY). uncapped — не резать лимитом
         behavior.maxUnanswered (одно обещанное сообщение, о котором владелец просил сам; остальные фильтры — как всегда).
-        foreign — в prompt или пометках хода чужой текст: инструменты только уровня group (+ extra_tools)."""
+        foreign — в prompt или пометках хода чужой текст: инструменты только уровня group (+ extra_tools).
+        relay — ход пересказывает то, что написал не владелец и не она (сводка, вход в чат): её сообщения помечаются
+        relay=1 и не считаются ни её началом разговора, ни «последним сообщением» (docs/architecture.md §7). Её
+        собственная инициатива (написать первой, пинок) — без relay."""
         kw = {"uncapped": True} if uncapped else {}                # обычный ход — прежний вызов (и прежние подмены в тестах)
         if foreign:
             kw |= {"foreign": True, "extra_tools": tuple(extra_tools)}
+        if relay:
+            kw["relay"] = True
         return await self.engine.service_turn(chat_id or self.engine.cfg.owner_id, prompt, role=role, label=label, **kw)
 
     async def send(self, text: str, chat_id: int | None = None, uncapped: bool = False) -> list[str]:
@@ -512,11 +519,11 @@ class Engine:
 
     async def service_turn(self, chat_id: int, prompt: str, role: str = "chat", label: str = "",
                            uncapped: bool = False, foreign: bool = False,
-                           extra_tools: tuple[str, ...] = ()) -> list[str]:
+                           extra_tools: tuple[str, ...] = (), relay: bool = False) -> list[str]:
         # то, что персона пишет людям, — голосом основной модели; models.service — для фона (дневник, решения, ночная память)
         tier = self.tier_of(chat_id)
         ctx = Ctx(self, chat_id, tier, chat_id if chat_id > 0 else None, [], service=prompt,
-                  foreign=foreign, extra_tools=tuple(extra_tools))
+                  foreign=foreign, extra_tools=tuple(extra_tools), relay=relay)
         ctx.report["label"] = label
         ctx.report["t0"] = time.time()
         if uncapped:
@@ -742,7 +749,7 @@ class Engine:
                 log.error("не отправилось в %s: %s", ctx.chat_id, e)
                 self.db.event("send_error", chat=ctx.chat_id, error=str(e))
                 break
-            self.db.add_message(ctx.chat_id, "out", b.text, tg_id=mid, reply_to=reply_to)
+            self.db.add_message(ctx.chat_id, "out", b.text, tg_id=mid, reply_to=reply_to, relay=ctx.relay)
             self.status("sent", ctx.chat_id, n=len(b.text))
             sent.append(b.text)
         return sent

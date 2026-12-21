@@ -1,0 +1,14 @@
+{
+ "about": "no messages at all",
+ "owner_tz": "Europe/Warsaw",
+ "persona_tz": "Asia/Tokyo",
+ "chat": 1001,
+ "user": 1001,
+ "now": "2026-03-11T10:00:00+01:00",
+ "messages": [],
+ "expected": {
+  "first_today": null,
+  "first_after_gap": null,
+  "since_last_min": null
+ }
+}

@@ -170,6 +170,51 @@ def claim_version_marks(root: Path) -> list[str]:
     return msgs
 
 
+def hook_counts(root: Path) -> dict[str, int]:
+    """How many functions the tree decorates with @hook("<point>") — in app, core, plugins, tools."""
+    n: dict[str, int] = {}
+    for p in py_files(root):
+        for f in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+            for d in getattr(f, "decorator_list", []):
+                if (isinstance(d, ast.Call) and getattr(d.func, "id", getattr(d.func, "attr", "")) == "hook" and d.args
+                        and isinstance(d.args[0], ast.Constant)):
+                    n[d.args[0].value] = n.get(d.args[0].value, 0) + 1
+    return n
+
+
+def claim_hook_counts(root: Path) -> list[str]:
+    text = (root / DOC).read_text(encoding="utf-8")
+    real = hook_counts(root)
+    msgs = []
+    for pat, point, what in ((r"(\d+)† output filters", "outgoing", "output filters"),
+                             (r"(\d+)† notes hooks", "notes", "notes hooks")):
+        found = re.findall(pat, text)
+        if not found:
+            msgs.append(f"{DOC}: '<N>† {what}' is missing")
+        msgs += [f"{DOC} says {m} {what}, the code has {real.get(point, 0)}" for m in found if int(m) != real.get(point, 0)]
+    for pat, n, what in ((r"about (\d+)† filters", real.get("outgoing", 0), "filters"),):
+        found = re.findall(pat, text)
+        msgs += [f"{DOC}: '<N>† {what}' is missing"] if not found else []
+        msgs += [f"{DOC} says about {m} {what}, the code has {n}" for m in found if int(m) != n]
+    m = re.search(r"There are (\d+)† `notes`/`system` hooks \((\d+)† and (\d+)†\)", text)
+    want = (real.get("notes", 0) + real.get("system", 0), real.get("notes", 0), real.get("system", 0))
+    if not m:
+        msgs.append(f"{DOC}: 'There are N† `notes`/`system` hooks (N† and N†)' is missing")
+    elif tuple(map(int, m.groups())) != want:
+        msgs.append(f"{DOC} says {m.groups()} notes/system hooks, the code has {want}")
+    return msgs
+
+
+def test_hook_counts_match_the_code():
+    assert claim_hook_counts(ROOT) == []
+
+
+def test_planted_hook_count_is_caught(tmp_path):
+    tree = _tree_with_doc(tmp_path, lambda t: re.sub(r"\d+† output filters", "981† output filters", t, 1))
+    msgs = claim_hook_counts(tree)
+    assert len(msgs) == 1 and "981" in msgs[0], msgs
+
+
 def test_core_knows_six_plugins_by_name():
     assert claim_six_by_name(ROOT) == []
 

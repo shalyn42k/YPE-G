@@ -124,7 +124,7 @@ async def sticker_send(ctx, about: Annotated[str, "what you want to say / what e
     s = random.choice(pool)
     await ctx.act("choose_sticker", random.uniform(1.5, 4))      # «выбирает стикер…» — не мгновенно
     await ctx.channel.send_sticker(ctx.chat_id, s["pack"], s["idx"])
-    ctx.db.add_message(ctx.chat_id, "out", f"[стикер: {s['desc']}]")
+    ctx.db.add_message(ctx.chat_id, "out", f"[стикер: {s['desc']}]", relay=ctx.relay)
     ctx.db.set(f"sticker_sent:{ctx.chat_id}", time.time())
     return f"Sent (this is your answer; if there is nothing to add — exactly NO_REPLY): {s['desc']} {s.get('emoji', '')}"
 

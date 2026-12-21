@@ -13,9 +13,8 @@ import re
 import time
 
 from app.skills import hook
-from core.chat import facts
+from core.chat import facts, timeline
 from core.chat.lang import chat_lang, observe
-from core.life import state as S
 
 # «пошлит» и «флиртует» — слова из words.md персоны (ctx.persona.words: dirty, flirt), в коде их нет
 SAD = re.compile(r"устал|груст|плохо|хуёво|хуево|хреново|страшно|больниц|тяжело|плачу|бесит|заебал|не могу|одинок|болит|заболел|tired|sad|lonely|exhausted", re.I)
@@ -66,8 +65,8 @@ def situation_flags(ctx):
 @hook("signals", order=1)
 def perception(ctx):
     observe(ctx)
-    tzh, tzm = S.his_tz(ctx), S.her_tz(ctx)
-    out = [f"time: theirs {S.hm(tzh)} {S.weekday(tzh)}, yours {S.hm(tzm)}", f"chat language: {chat_lang(ctx)}"]
+    f = timeline.facts(ctx)
+    out = [f"time: theirs {f['now_theirs']}, yours {f['now_mine']}", timeline.line(f), f"chat language: {chat_lang(ctx)}"]
     if ctx.batch:
         k = his_kind(ctx)
         out.append("the other person: " + (", ".join(k) if k else "just chatting"))
