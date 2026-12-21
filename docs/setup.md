@@ -40,6 +40,11 @@ try if the main one fails. A model without tool calling: `"providers": {"ollama"
 `"./data"`, install the dependencies (`pip install -r requirements.txt`, Python 3.12) and run `python -m app.main`
 (`--console` to chat in the terminal).
 
+To take the quality numbers of a persona (turn not dropped, requests heard, said-not-done, leaks between chats) on fixed
+scenes: `python -m tools.eval --out <dir>`. By default it uses a stub model, needs no keys or network and only proves that
+the code runs; `--live --budget <USD>` uses the models from `--settings` and stops at the sum. It never touches your
+data folder or database.
+
 ---
 
 ## Your persona

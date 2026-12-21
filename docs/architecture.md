@@ -487,7 +487,7 @@ Status: *partial*.
 - **Model profiles** `models/<name>.json` for temperature, reasoning, limits, quirks. *(not done)*
 - **Structured output instead of regex parsing** wherever the model returns data. *(partial: the thought only.)*
 - **Eval on 2–3 different models** (cheap fast, mid, another vendor) on a demo persona. A prompt change is accepted only
-  if no model got worse. *(not done: no `tools/eval/`; the bench lives in the private repo.)*
+  if no model got worse. *(partial: `tools/eval/` exists and runs one model, a stub or the settings' own; several models in one run — not done; the bench with real data lives in the private repo.)*
 - **Output filter registry.** Every filter that patches model output is registered: what it catches, which model,
   date and a test example. The number of filters should go down. *(partial: 3 rows registered, about 21 filters
   exist and the number grows.)*
@@ -556,7 +556,12 @@ AI" are requirements for the persona; their place is in the persona files, not i
 - A bench where a model plays the other person is good for code numbers, not for taste.
 - **Where the number scripts live.** The scripts are in the public repo (`tools/eval/`, step 1), with a demo persona
   and fixed inputs, so any user can take the numbers. A run on the data of shalyn42k's live persona uses the same
-  command from the private repo, where the bench with a copy of his data lives.
+  command from the private repo, where the bench with a copy of his data lives. Run it with
+  `python -m tools.eval --out <dir>`: a stub model (`--dry`, the default, no keys, no network) or `--live --budget USD`
+  with the models of `--settings`; `--persona`, `--settings` and `--intents` point at your own data. It writes
+  `eval.json` and `eval.md` and exits non-zero if a turn was dropped. Scenes and phrases are fixed in
+  `tools/eval/data/`. The `--dry` numbers prove that the turn is not dropped and that the counting works; they say
+  nothing about quality (the "heard" and "leaks" values there are "needs a model").
 - **Numbers of single steps.** Besides the four main ones, a step may measure its own; code counts each:
 
   | Number | How | Step |
@@ -679,7 +684,7 @@ gone: no caller, no setting, no prompt text), the number that shows it worked.
 
 | # | Step | In it | Test before code | Deleted | Checked by |
 |---|---|---|---|---|---|
-| 1 | **Measure** (§15) | code numbers of §15: requests-heard set wired to a command; "said, not done", "turn not dropped" from the log; the leak check; missing log fields incl. the input of the thought (§15) | each number's script on fixed inputs; log fields, incl. thought input, present after a bench turn | — | every number of §15 runs on the bench with one command |
+| 1 | **Measure** (§15) | code numbers of §15: requests-heard set wired to a command; "said, not done", "turn not dropped" from the log; the leak check; missing log fields incl. the input of the thought (§15) | each number's script on fixed inputs; log fields, incl. thought input, present after a bench turn | — | every number of §15 runs on the bench with one command | *(status: partial — `tools/eval/` runs "turn not dropped", "said, not done" (as `form=photo` without `media_send`/`photo_take`, a stand-in for the log of §6), "requests heard" (only "photo") and the leak check on fixed scenes with a stub model, in CI; not done: the thought's input in the log, more intents, the bench moved to this command.)*
 | 2 | **Layer test and docs test** | `tests/test_architecture.py` with the exception list of §2; docs claims test: numbers and lists from "as is" checked against the code; a version mark in every doc file (§17) | the tests themselves; they must fail on a planted import and on a planted number mismatch | — | exceptions only shrink; docs do not diverge from the code |
 | 3 | **Time and who started** (§7) | facts for both steps; marks on gaps | "a mark never reaches the text"; "who started" on fixed histories | the v1-only time note path, for v2 | "who started" right on fixed histories; owner complaint gone |
 | 4 | **Safe parsing, check step, base tools** (§4, §6) | parsers never raise; check step; base tool set; `_tools` by form removed | parser on garbage input (incl. `"#29"`); decided photo, no photo → one redo; tool-as-text share on the bench | field `answer`; tools-by-form narrowing; `need` / `tools_more` once base tools cover them | "said, not done" down; tool-as-text not up |
