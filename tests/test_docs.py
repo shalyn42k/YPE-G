@@ -53,14 +53,19 @@ def claim_six_by_name(root: Path) -> list[str]:
     strings: dict[str, set[str]] = {}
     for p in py_files(root, ("core",)):
         for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
-            if isinstance(n, ast.Constant) and n.value in named:
+            if isinstance(n, ast.Constant) and n.value in SIX:
                 strings.setdefault(rel(root, p), set()).add(n.value)
-    for name in sorted(named):
-        if not any(name in s for s in strings.values()):
-            msgs.append(f"{DOC} §2: core does not know '{name}' by name any more — remove it from the list")
+    # strict reading of the text: the files listed are exactly the core files that hold one of the names as a string,
+    # and every name is held by at least one listed file
     for f in files:
         if f not in strings:
             msgs.append(f"{DOC} §2: {f} has none of the names {sorted(named)} as a string — remove it from the list")
+    for f in sorted(set(strings) - set(files)):
+        msgs.append(f"{DOC} §2: {f} knows {sorted(strings[f])} by name and is not in the list of files")
+    for name in sorted(named):
+        if not any(name in strings.get(f, ()) for f in files):
+            msgs.append(f"{DOC} §2: no listed file holds '{name}' as a string — core does not know it by name any "
+                        "more, or the file list is wrong")
     return msgs
 
 
@@ -187,7 +192,8 @@ def test_every_doc_has_a_current_version_mark():
 
 def test_daggers_stand_where_the_test_checks():
     sec = section2(ROOT)
-    for needle in ("knows six†", "imports each way)", "Layer exceptions: ", "Loaders by name: "):
+    for needle in ("knows six†", "imports each way)", "Layer exceptions: ", "Loaders by name: ",
+                   "Code run from a string or a file: "):
         assert needle in sec, needle
     assert "checked by `tests/test_docs.py`" in sec
 
@@ -210,6 +216,27 @@ def test_planted_number_mismatch_is_caught(tmp_path):
     tree = _tree_with_doc(tmp_path, lambda t: re.sub(r"\(\s*12† imports each way\)", "(981† imports each way)", t))
     msgs = claim_chat_life(tree)
     assert len(msgs) == 2 and "981" in msgs[0] and "§2" in msgs[0], msgs
+
+
+def _strip_name(text: str) -> str:
+    return text.replace('"yandere"', '"yandere_gone"').replace("'yandere'", "'yandere_gone'")
+
+
+def test_planted_missing_name_in_a_listed_file_is_caught(tmp_path):
+    tree = _tree_with_doc(tmp_path, lambda t: t + "\n")
+    for rel_ in ("core/life/state.py", "core/chat/notes.py"):
+        f = tree / rel_
+        f.write_text(_strip_name(f.read_text(encoding="utf-8")), encoding="utf-8")
+    msgs = claim_six_by_name(tree)
+    assert any("yandere" in m for m in msgs) and any("core/chat/notes.py" in m for m in msgs), msgs
+
+
+def test_planted_file_that_knows_a_name_but_is_not_listed_is_caught(tmp_path):
+    tree = _tree_with_doc(tmp_path, lambda t: t + "\n")
+    f = tree / "core" / "life" / "busy.py"
+    f.write_text('X = "photogen"\n' + f.read_text(encoding="utf-8"), encoding="utf-8")
+    msgs = claim_six_by_name(tree)
+    assert len(msgs) == 1 and "core/life/busy.py" in msgs[0], msgs
 
 
 def test_planted_size_mismatch_is_caught(tmp_path):

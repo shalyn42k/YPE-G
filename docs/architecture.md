@@ -142,18 +142,21 @@ in `plugin.json` — never by import.
 **As is.** Plugins import only `app.sdk` (tested). Core does not import plugins, but knows six† by name
 (`relationship`, `attitude`, `learning`, `yandere`, `persona_switch`, the `photogen` key: `core/life/state.py`,
 `core/life/nightly.py`, `core/chat/flirt.py`, `core/life/grudge.py`, `core/chat/feedback.py`, `core/chat/notes.py`,
-`core/debug/panel.py`, `core/chat/gallery.py`). `core/chat` and `core/life` import each other (12† imports each way).
+`core/debug/panel.py`, `core/chat/gallery.py`, `core/core/forget.py`, `core/life/housekeeping.py`). `core/chat` and `core/life` import each other (12† imports each way).
 The layer test `tests/test_architecture.py` reads every import in `app/`, `core/`, `plugins/` and `tools/` with `ast`
 and checks it against the table above; it reads the "May import" column strictly. A module named by a string literal in
-`importlib.import_module("…")` or `__import__("…")` is checked like an import. The limit: when the name comes from a
-variable the test cannot see what is loaded, so such places are listed by hand (**Loaders by name: 2†** — `app/plugins.py`,
-`app/skills.py`). It fails if an import breaks a rule and is not in its exception list, and if a
+`importlib.import_module("…")` (also a relative one with `package=`) or `__import__("…")` is checked like an import,
+and so is `from A import B` when `A/B.py` or `A/B/` exists. **Blind zones**, which the test cannot read and which are
+listed by hand: a module name that comes from a variable (**Loaders by name: 2†** — `app/plugins.py`,
+`app/skills.py`); code run by `exec`, `eval` or `importlib.util.spec_from_file_location`
+(**Code run from a string or a file: 0†** — a new one fails the test until it is read and listed); what a plugin does through `plugin.json`
+(`core`, `requires`) rather than an import; files outside `app/`, `core/`, `plugins/`, `tools/`. It fails if an import breaks a rule and is not in its exception list, and if a
 list entry is not needed any more. A number or list marked † in this section is checked by `tests/test_docs.py`
 (counted from the code; "~N" has a tolerance of 10 %); when that test fails, fix the number here or the code, not the
 test.
 
-**Layer exceptions: 25†** — the length of `EXCEPTIONS` in `tests/test_architecture.py` (§15). Each entry is "file →
-module". They may only shrink. The list below is the same set in words; entries marked "found by the layer test, 22.12"
+**Layer exceptions: 25†** — the length of `EXCEPTIONS` in `tests/test_architecture.py` (§15): 15 were written in
+this section before the test existed, 10 were found by the test. Each entry is "file → module". They may only shrink. The list below is the same set in words; entries marked "found by the layer test, 22.12"
 were not written here before the test existed.
 
 **Known exceptions (may only shrink):**
