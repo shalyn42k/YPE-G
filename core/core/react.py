@@ -29,8 +29,9 @@ async def react_message(ctx, emoji: Annotated[str, "one emoji"],
     if why := too_often(ctx, emoji):
         ctx.db.event("reaction_skip", chat=ctx.chat_id, emoji=emoji, why=why)
         return f"Reaction NOT set: {why}. Answer in words (or NO_REPLY if there is nothing to answer)."
-    aliases = ctx.cfg.get("telegram.reactionAliases", {})
-    ok = await ctx.channel.react(ctx.chat_id, int(mid), aliases.get(emoji, emoji))
+    # замены — только настройкой telegram.reactionAliases; модель шлёт эмодзи и с вариантным селектором (VS16), и без
+    aliases = {k.replace("\ufe0f", ""): v for k, v in (ctx.cfg.get("telegram.reactionAliases", {}) or {}).items()}
+    ok = await ctx.channel.react(ctx.chat_id, int(mid), aliases.get(emoji.replace("\ufe0f", "")) or emoji)
     ctx.db.event("reaction", chat=ctx.chat_id, emoji=emoji, ok=ok)
     if ok:
         log = [x for x in (ctx.db.get(f"react:{ctx.chat_id}") or []) if time.time() - x[0] < 86400]

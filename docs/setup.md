@@ -212,7 +212,7 @@ changes here. Secrets (API keys, bot token, api_id/hash) — only in `.env`; the
 | `persona` | persona id (`PERSONA=<id>` or `--persona` win) |
 | `owner` | `name`, `id` (Telegram id), `tz`, `city`; `langLevel` — your level in the chat languages (`{"en": "B2"}`) |
 | `people` | `trusted / guests / groups` — `{"<id>": {"name": "…"}}`; `open: true` — anyone may write (as a guest) |
-| `telegram` | `mode`: `bot` (`BOT_TOKEN`) or `userbot`; `mentionRegex` for groups |
+| `telegram` | `mode`: `bot` (`BOT_TOKEN`) or `userbot`; `mentionRegex` for groups; `reactionAliases` — see below |
 | `account` | `formerNames` — what this account was called before; `thirdPerson` — words people use about the persona in the third person (whole words; the default has only genderless ones like "bot", "ai"; add your language's pronouns in `persona.json`) |
 | `models`, `providers`, `llm` | models by role, providers, limits |
 | `paths` | `data`, `state` (default `<data>/<id>`), `db`, `gallery`, `vault` (a notes folder for the file tools; unset — closed), `vaultAliases`, `vaultReadOnly` (default false; true — the write tools refuse any path in the vault with a clear message, reading is unchanged; the persona's own files in `state` stay writable; the refusal tells the model to ask the owner for a task to the system — that advice makes sense only with the notes-to-system plugin enabled) |
@@ -222,6 +222,11 @@ changes here. Secrets (API keys, bot token, api_id/hash) — only in `.env`; the
 | `voice.ttsUrl` | your TTS server (see Voice in the [README](README.md)) |
 | `debug`, `vision` | the "brain" bot (`thoughtsChat`, `lang`, `thoughtsLevel`: `brief` / `checks` / `all`); `vision.selfCheck` — check at start that the vision model really sees images |
 | `core.disabled` | switch off built-in modules (needs a restart) |
+
+`telegram.reactionAliases` — a map "emoji the model picks" → "emoji actually sent", e.g. `{"😏": "😈", "💀": "😭"}`.
+Telegram without Premium accepts only its own list of free reactions; any other emoji is silently not set. The engine
+has no built-in table: list the substitutions you need here. Keys match with or without the variation selector
+(`☺` and `☺️` are the same key). Not listed — the emoji is sent as is.
 
 ---
 

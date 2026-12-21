@@ -279,3 +279,29 @@ async def test_sdk_look_asks_vision_with_images_and_is_silent_on_error(tmp_path)
     eng.cfg.data["models"]["photocheck"] = "openrouter:some/sharper"
     await sdk.look(ctx, [b"x"], "?", role="photocheck")                  # есть models.photocheck — роль персоны
     assert [r for r, _ in seen] == ["vision", "photocheck"]
+
+
+def test_reaction_alias_setting_finds_emoji_with_variation_selector(tmp_path):
+    """Замены — только настройкой telegram.reactionAliases; ключ без VS16 находит эмодзи с VS16; без настройки
+    эмодзи уходит как есть."""
+    import asyncio
+    from app.engine import Ctx
+    from core.core import react as R
+    from tests.test_skills import OWNER, make, msg
+    from app.llm.base import ChatResult
+    eng, ch = make(tmp_path, [ChatResult("ок", [], "x:y")])
+    got = []
+
+    async def react(chat_id, msg_id, emoji):
+        got.append(emoji)
+        return True
+    ch.react = react
+    c = Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "ахах", mid=7)])
+    eng.cfg.data.setdefault("behavior", {})["reactions"] = {"gapMin": 0, "repeatH": 0}
+    assert not hasattr(R, "DEFAULT_ALIASES")
+    assert asyncio.run(R.react_message(c, "😏", 7)).startswith("Reaction set")
+    assert got == ["😏"]
+    eng.cfg.data.setdefault("telegram", {})["reactionAliases"] = {"☺": "😎"}
+    asyncio.run(R.react_message(c, "☺\ufe0f", 7))
+    asyncio.run(R.react_message(c, "☺", 7))
+    assert got[1:] == ["😎", "😎"]
