@@ -562,6 +562,9 @@ AI" are requirements for the persona; their place is in the persona files, not i
   `eval.json` and `eval.md` and exits non-zero if a turn was dropped. Scenes and phrases are fixed in
   `tools/eval/data/`. The `--dry` numbers prove that the turn is not dropped and that the counting works; they say
   nothing about quality (the "heard" and "leaks" values there are "needs a model").
+  The demo persona's own gallery is empty, so the run seeds each repeat's temp base with a few invented photos of her
+  (`tools/eval/data/gallery.json`, stub files in the temp folder): otherwise the dice allow "text only" and "requests
+  heard" would measure nothing.
 - **Numbers of single steps.** Besides the four main ones, a step may measure its own; code counts each:
 
   | Number | How | Step |

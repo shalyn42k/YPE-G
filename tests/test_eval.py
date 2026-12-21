@@ -105,3 +105,37 @@ async def test_budget_stops_the_run():
     with pytest.raises(BudgetExceeded):
         await llm.chat(ChatRequest(system="", messages=[]), role="think")
     assert spent["calls"] == 0
+
+
+async def test_demo_run_has_a_seeded_gallery_so_dice_allows_a_photo(tmp_path):
+    """The demo persona has an empty gallery; without a seeded one the dice say "text only" and "heard" measures nothing."""
+    from core.core.signals import dice
+    got = {"dice": [], "files": []}
+
+    def probe(ctx, *a):
+        if "выглядишь" in (ctx.text or "") and not got["dice"]:
+            got["dice"].append(dice(ctx))
+            items = (ctx.db.get("gallery", {}) or {}).get("items", [])
+            got["files"] += [(i["kind"], Path(i["file"]).is_file()) for i in items]
+    (tmp_path / "i.jsonl").write_text('{"text": "скинь фото, как ты выглядишь сейчас", "expect": "photo"}\n', encoding="utf-8")
+    await run_eval(out=tmp_path, persona=ROOT / "personas" / "max", intents=tmp_path / "i.jsonl",
+                   hooks=[Hook("signals", probe, 99, "tests.probe")])
+    assert got["dice"] and "a photo of yourself" in got["dice"][0]
+    assert 3 <= len(got["files"]) <= 5 and all(k == "me" and ok for k, ok in got["files"])
+
+
+async def test_photo_request_does_not_fail_on_a_missing_file(tmp_path):
+    from core.chat.gallery import send_media
+    out = []
+
+    async def probe(ctx, *a):
+        if ctx.chat_id == 1001 and not out:
+            out.append(await send_media(ctx, "me", "", "", "", False))
+    res = await run_eval(out=tmp_path, persona=ROOT / "personas" / "max", hooks=[Hook("signals", probe, 99, "tests.probe")])
+    assert out and not out[0].startswith(("The gallery is empty", "Nothing", "No fitting")), out
+    assert res["turn_not_dropped"]["errors"]["send_error"] == 0
+
+
+def test_gallery_data_is_invented_and_in_the_persona_language():
+    data = json.loads((ROOT / "tools" / "eval" / "data" / "gallery.json").read_text(encoding="utf-8"))
+    assert 3 <= len(data) <= 5 and all(x["kind"] == "me" and x["description"] for x in data)

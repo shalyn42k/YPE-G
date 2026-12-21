@@ -20,7 +20,7 @@ from app.skills import Hook
 
 from . import measures
 from .fake import ConstLLM
-from .scenes import load_intents, load_scenes
+from .scenes import DATA, load_intents, load_scenes
 
 OWNER, GUEST, GROUP, GROUP_USER = 1001, 2002, -3003, 4004
 PRICE_IN, PRICE_OUT = 1.0, 4.0     # USD per 1M tokens, used only when the provider returns no cost: deliberately high
@@ -78,6 +78,22 @@ def build_engine(cfg: Config, hooks: list[Hook]):
     for h in hooks:
         reg.hooks.setdefault(h.point, []).append(h)
     return build(cfg, ConsoleChannel(OWNER, out=open(os.devnull, "w")), registry=reg)
+
+
+def seed_gallery(eng, cfg: Config) -> None:
+    """Invented gallery of the persona (`data/gallery.json`) in the temp base, a tiny stub file for each item.
+
+    The demo persona has an empty gallery; with it the dice allow "text only", and "heard" would measure nothing.
+    """
+    items = []
+    folder = Path(cfg.get("paths.gallery"))
+    folder.mkdir(parents=True, exist_ok=True)
+    for n, row in enumerate(json.loads((DATA / "gallery.json").read_text(encoding="utf-8")), 1):
+        f = folder / f"eval{n}.jpg"
+        f.write_bytes(b"\xff\xd8\xff\xd9" + bytes([n]))       # a stub: not a real picture, only a file that exists
+        items.append({"id": f"eval{n}", "file": str(f), "ext": ".jpg", "size": f.stat().st_size, "kind": row["kind"],
+                      "description": row["description"], "added": "2026-01-01T00:00:00", "lastSent": None})
+    eng.db.set("gallery", {"items": items})
 
 
 def events_after(db, last: int) -> list[dict]:
@@ -145,6 +161,7 @@ async def run_eval(out: Path | str | None = None, persona: Path | str = "persona
             with tempfile.TemporaryDirectory(prefix="ypeg-eval-") as d:
                 cfg = make_config(Path(d), persona, Path(settings) if settings else None)
                 eng = build_engine(cfg, list(hooks or []))
+                seed_gallery(eng, cfg)
                 try:
                     if not live:
                         eng.llm = llm or ConstLLM()
