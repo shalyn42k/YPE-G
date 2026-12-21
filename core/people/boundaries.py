@@ -40,7 +40,7 @@ def _target(ctx) -> int | None:
     return ctx.last.sender_id if ctx.last else None
 
 
-@hook("gate", order=1)
+@hook("gate", order=1, safety=True)
 def ignored(ctx, batch):
     if ctx.is_owner or ctx.service:
         return None

@@ -2,6 +2,7 @@
 
 ## Дальше (не выпущено)
 - Мысль с `"answer": ["#29"]` больше не роняет ход: `#` снимается и при разборе, и при `int()`.
+- Ошибка любого хука перехватывается одной функцией `_hook` (`app/engine.py`) и пишется событием `hook_error`; упавший хук безопасности (`@hook(…, safety=True)`, только `gate` и `outgoing`) останавливает ход или ответ, остальные считаются «ничего не вернул». Помечены 4 фильтра выхода (`no_tool_markup`, `no_thinking`, `no_notes`, `no_leak`) и 4 гейта (`ignored`, `rate_limit`, `ping_pong`, `group_gate`).
 - Зависимости: нижние границы pytest 9.2, pytest-asyncio 1.5, pillow 13, faster-whisper 1.2.1, anthropic 2.22; в CI `actions/checkout@v7`, `actions/setup-python@v7`. Dependabot шлёт запросы в `dev`, мелкие обновления — пачкой.
 
 ## 0.5.3 — 2026-12-21

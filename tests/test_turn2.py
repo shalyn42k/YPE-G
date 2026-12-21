@@ -618,3 +618,18 @@ async def test_v2_leak_filter_for_a_guest_cuts_owner_facts_and_keeps_the_rest(tm
     assert sent and not any("длинной" in t for t in sent)
     assert "ахах ну да" in " ".join(sent)
     assert eng.db.conn.execute("SELECT 1 FROM events WHERE kind='suppressed' AND data LIKE '%leak%'").fetchone()
+
+
+async def test_v2_failed_flags_and_signals_hooks_do_not_break_turn(tmp_path):
+    """Упавший хук flags или signals не роняет ход v2: ответ уходит, ошибка пишется событием hook_error."""
+    from app.skills import Hook
+
+    def boom(ctx):
+        raise RuntimeError("сломан")
+    eng, ch = make(tmp_path, [thought(), ChatResult("ну привет", [], "x:y")], extra=V2)
+    for point in ("flags", "signals"):
+        eng.reg.hooks.setdefault(point, []).append(Hook(point, boom, 1, "tests.boom"))
+    await eng.reply([msg(OWNER, "привет")])
+    assert [t for _, t in ch.sent] == ["ну привет"]
+    points = {json.loads(r["data"])["point"] for r in eng.db.events("hook_error")}
+    assert {"flags", "signals"} <= points

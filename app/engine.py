@@ -143,6 +143,21 @@ async def _call(f, *args):
     return await r if inspect.isawaitable(r) else r
 
 
+SAFETY_FAIL = object()      # метка: упал хук безопасности (safety=True) — вызывающий останавливает ход / ответ
+
+
+async def _hook(ctx, h, *args, fail=None):
+    """Единственный вызов хука: ошибка не роняет ход, пишется событие hook_error. Упавший хук безопасности
+    (только gate и outgoing) → SAFETY_FAIL; любой другой → fail (по умолчанию None: «ничего не вернул»)."""
+    try:
+        return await _call(h.func, ctx, *args)
+    except Exception as e:
+        log.exception("хук %s %s.%s", h.point, h.module, h.func.__name__)
+        ctx.engine.db.event("hook_error", chat=ctx.chat_id, point=h.point, module=h.module, func=h.func.__name__,
+                            error=type(e).__name__, safety=h.safety)
+        return SAFETY_FAIL if h.safety and h.point in ("gate", "outgoing") else fail
+
+
 class Phone:
     """Один телефон: печатать и отправлять — в одном чате за раз. Владелец (личка с ним) — вне очереди: ждёт только
     того, кто печатает прямо сейчас, а остальные пропускают владельца вперёд."""
@@ -238,11 +253,8 @@ class Engine:
         ctx = Ctx(self, msg.chat_id, tier, msg.sender_id, [msg])
         # хуки до записи: могут дополнить сообщение (расшифровка голосового, описание стикера)
         for h in self.reg.hooks_for("incoming"):
-            try:
-                if await _call(h.func, ctx, msg) == "drop":
-                    return
-            except Exception:
-                log.exception("incoming %s", h.module)
+            if await _hook(ctx, h, msg) == "drop":
+                return
         self.db.add_message(msg.chat_id, "in", msg.text, tg_id=msg.msg_id, sender_id=msg.sender_id,
                             media=[m.__dict__ for m in msg.media] or None, reply_to=msg.reply_to, ts=msg.ts)
         if msg.is_channel:
@@ -364,20 +376,14 @@ class Engine:
         ctx = Ctx(self, chat_id, self.tier_of(chat_id) or "guest", None, [])
         info = {"chat": chat_id, "title": title, "kind": kind, "history": history, "old": old}
         for h in self.reg.hooks_for("joined"):
-            try:
-                await _call(h.func, ctx, info)
-            except Exception:
-                log.exception("joined %s", h.module)
+            await _hook(ctx, h, info)
 
     async def on_control(self, user_id: int, update: dict) -> bool:
         """Кнопки меню, команды и файлы владельца от канала — навыкам (хук control). True — кто-то забрал."""
         ctx = Ctx(self, user_id, self.cfg.tier(user_id), user_id, [])
         for h in self.reg.hooks_for("control"):
-            try:
-                if await _call(h.func, ctx, update):
-                    return True
-            except Exception:
-                log.exception("control %s", h.module)
+            if await _hook(ctx, h, update):
+                return True
         return False
 
     async def _flush_later(self, chat_id: int) -> None:
@@ -439,7 +445,9 @@ class Engine:
         async with self.lock(last.chat_id):
             checks = ctx.report.setdefault("checks", [])          # для «мозга»: какие гейты прошли, какой остановил
             for h in self.reg.hooks_for("gate"):
-                g = await _call(h.func, ctx, batch)
+                g = await _hook(ctx, h, batch)
+                if g is SAFETY_FAIL:
+                    g = Gate("hook_error")                       # хук безопасности упал: ход молча останавливается
                 checks.append((h.func.__name__, g.reason if g else None))
                 if g:
                     ctx.report["gate"] = g.reason
@@ -494,12 +502,12 @@ class Engine:
         topic = self._topic(ctx, user_msg)
         flags: set[str] = set()
         for h in self.reg.hooks_for("flags"):
-            flags |= set(await _call(h.func, ctx) or ())
+            flags |= set(await _hook(ctx, h) or ())
         ctx.report["flags"] = sorted(flags)
         notes: list[str] = []
         fired: list[str] = []                                     # для «мозга»: какие подсказки попали в ход
         for h in self.reg.hooks_for("notes"):
-            n = await _call(h.func, ctx, topic)
+            n = await _hook(ctx, h, topic)
             if n:
                 notes.append(n)
                 fired.append(h.func.__name__)
@@ -513,7 +521,7 @@ class Engine:
 
         system = [self.persona.stable()]
         for h in self.reg.hooks_for("system"):
-            s = await _call(h.func, ctx)
+            s = await _hook(ctx, h)
             if s:
                 system.append(s)
         ctx.report["hidden"] = "\n\n".join([*system, *notes])      # фильтр утечек сверяет с этим ответ персоны
@@ -613,7 +621,11 @@ class Engine:
         if not text or is_silent(text):
             return []
         for h in self.reg.hooks_for("outgoing"):
-            text = await _call(h.func, ctx, text)
+            r = await _hook(ctx, h, text, fail=text)
+            if r is SAFETY_FAIL:                                  # фильтр безопасности упал: ответ не уходит
+                self.db.event("suppressed", what="hook_error", chat=ctx.chat_id, by=h.func.__name__)
+                return []
+            text = r
             if not text or is_silent(text):
                 return []
         bubbles = split_bubbles(text, max_parts=int(self.cfg.get("chat.maxBubbles", 10)))
@@ -802,10 +814,7 @@ class Engine:
 
     async def _turn_done(self, ctx: Ctx) -> None:
         for h in self.reg.hooks_for("turn_done"):
-            try:
-                await _call(h.func, ctx, ctx.report)
-            except Exception:
-                log.exception("turn_done %s", h.module)
+            await _hook(ctx, h, ctx.report)
 
     # --- оформление входящих ------------------------------------------------------
     def format_batch(self, batch: list[Incoming], tier: str | None) -> dict:

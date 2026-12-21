@@ -83,15 +83,11 @@ def reactions(persona) -> str:
 
 
 async def signals(engine: Engine, ctx: Ctx) -> list[str]:
-    from .engine import _call
+    from .engine import _hook
     out: list[str] = []
     by: list[tuple[str, str]] = []
     for h in engine.reg.hooks_for("signals"):
-        try:
-            s = await _call(h.func, ctx)
-        except Exception:
-            log.exception("сигнал %s", h.func.__name__)
-            continue
+        s = await _hook(ctx, h)
         got = [s] if isinstance(s, str) else list(s) if isinstance(s, (list, tuple)) else []
         got = [x.strip() for x in got if isinstance(x, str) and x.strip()]
         out += got
@@ -236,18 +232,14 @@ def liked_examples(ctx) -> str:
 
 
 async def _named_notes(engine: Engine, ctx: Ctx, topic: str, only: str | None = None) -> list[tuple[str, str]]:
-    from .engine import _call
+    from .engine import _hook
     out = []
     for h in engine.reg.hooks_for("notes"):
         if h.func.__name__ in REPLACED or h.module.startswith(("plugins.", "ypeg_plugins.")):
             continue
         if only and h.func.__name__ != only:
             continue
-        try:
-            n = await _call(h.func, ctx, topic)
-        except Exception:
-            log.exception("пометка %s", h.func.__name__)
-            continue
+        n = await _hook(ctx, h, topic)
         if n:
             out.append((h.func.__name__, n))
     return out
@@ -389,13 +381,13 @@ def say_history(engine: Engine, ctx: Ctx) -> list[dict]:
 
 async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]:
     """Ход v2: ответ в чате или служебный ход (пишет первой, пинок, передать) — повод идёт в «подумать» как факт."""
-    from .engine import HIDDEN_HEADER, _as_sent, _call, _prepend, _sum_usage, _text_only
+    from .engine import HIDDEN_HEADER, _as_sent, _hook, _prepend, _sum_usage, _text_only
     ctx.report["v2"] = True
     engine._maybe_new_day(ctx.chat_id)
     topic = engine._topic(ctx, user_msg)
     flags: set[str] = set()
     for h in engine.reg.hooks_for("flags"):
-        flags |= set(await _call(h.func, ctx) or ())
+        flags |= set(await _hook(ctx, h) or ())
     ctx.report["flags"] = sorted(flags)
     sig = await signals(engine, ctx)
     named = await _named_notes(engine, ctx, topic)
@@ -422,7 +414,7 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
     for h in engine.reg.hooks_for("system"):
         if h.module.startswith(("plugins.", "ypeg_plugins.")):
             continue                                    # плагины в v2 говорят только сигналами
-        s = await _call(h.func, ctx)
+        s = await _hook(ctx, h)
         if s:
             system.append(s)
     ctx.report["hidden"] = "\n\n".join([*system, *notes])      # the leak filter (no_leak) checks the reply against it

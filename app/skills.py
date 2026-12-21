@@ -85,6 +85,7 @@ class Hook:
     func: Callable[..., Any]
     order: int = 100
     module: str = ""
+    safety: bool = False       # хук безопасности (только gate/outgoing): при ошибке ход / ответ останавливается
 
 
 @dataclass
@@ -115,12 +116,14 @@ def tool(_f=None, *, access: str = "owner", name: str | None = None, description
     return deco(_f) if _f else deco
 
 
-def hook(point: str, order: int = 100):
+def hook(point: str, order: int = 100, safety: bool = False):
     if point not in HOOK_POINTS:
         raise ValueError(f"нет такой точки {point!r}; есть {sorted(HOOK_POINTS)}")
+    if safety and point not in ("gate", "outgoing"):
+        raise ValueError("safety=True имеет смысл только у gate и outgoing")
 
     def deco(f):
-        f.__skill_hook__ = {"point": point, "order": order}
+        f.__skill_hook__ = {"point": point, "order": order} | ({"safety": True} if safety else {})
         return f
     return deco
 
@@ -203,7 +206,7 @@ def collect(module: types.ModuleType, reg: Registry) -> None:
             continue
         if hasattr(obj, "__skill_hook__"):
             h = obj.__skill_hook__
-            reg.hooks.setdefault(h["point"], []).append(Hook(h["point"], obj, h["order"], module.__name__))
+            reg.hooks.setdefault(h["point"], []).append(Hook(h["point"], obj, h["order"], module.__name__, safety=h.get("safety", False)))
             reg.hooks[h["point"]].sort(key=lambda x: x.order)
         if not inspect.iscoroutinefunction(obj):
             continue

@@ -447,9 +447,10 @@ Status: *partial*.
 
 **As is.** A plugin is a folder with `plugin.json` and code, its own persona layer, settings with defaults, on/off at
 runtime; disabled → hooks and jobs are skipped (tested). Through `ctx` it reaches the engine, the db with raw queries
-(10 places in plugins), the channel, all life state. Sixteen hook points. An error in a gate, flag or output filter is
-not caught. Hooks run in sequence under the chat lock with no timeout. Several plugins read the message text with
-their own patterns (`promises`, `attitude` and shalyn42k's personal plugins).
+(10 places in plugins), the channel, all life state. Sixteen hook points. Every hook error is caught by one
+function, `_hook` (`app/engine.py`), and written as a `hook_error` event; a failed safety hook (`safety=True`, only
+`gate` and `outgoing`) stops the turn or the reply, any other counts as returning nothing. Hooks run in sequence
+under the chat lock with no timeout. Several plugins read the message text with their own patterns (`promises`, `attitude` and shalyn42k's personal plugins).
 
 **Target — a plugin:**
 
@@ -519,7 +520,9 @@ Status: *done, except §9*.
 - No free `exec`, network or foreign keys for the model.
 - **A failed safety filter means the reply is not sent** (decision 37). An error in an output filter marked as a
   safety filter stops the reply and writes an event to the log; any other failed hook counts as returning nothing.
-  Which filters are safety filters is marked on the hook itself. *(partial: hooks are not wrapped yet, piece 0.)*
+  Which hooks are safety hooks is marked on the hook itself (`safety=True`): the output filters `no_tool_markup`,
+  `no_thinking`, `no_notes`, `no_leak` and the gates `ignored`, `rate_limit`, `ping_pong`, `group_gate`; a failed
+  safety gate stops the turn silently.
 - Secrets only in `.env`. **Real names, ids and facts about real people never go to git.**
 
 **Red zone** — before the change a short spec with risks is written; the change itself comes with a detailed
@@ -652,8 +655,8 @@ Status: *not done*.
 - New logic → new test; a bug fix → a test that failed before. `pytest -q` green before "done". No network, no keys.
 - Whole engine: `make()` in `tests/test_engine.py`.
 - Every plugin: the contract test (§12). Every owner tool: "a guest cannot call it".
-- **Tests at the joints**, which are missing now: an error in a gate or filter; hook order; two jobs at once; a restart
-  in the night window; one owner per state key; a model answer the parser does not expect.
+- **Tests at the joints**, which are missing now: hook order; two jobs at once; a restart in the night window; one
+  owner per state key; a model answer the parser does not expect.
 - **Architecture test** (`tests/test_architecture.py`, *not done*): imports by the layer table; file size; no
   module-level mutable state; no character or gender in engine text; no new word list for meaning outside the allowed
   kinds (§5); the real-name stop-list.

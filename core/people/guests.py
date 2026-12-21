@@ -235,7 +235,7 @@ def _turns_last_hour(ctx) -> int:
                                (time.time() - 3600, ctx.chat_id)).fetchone()[0]
 
 
-@hook("gate", order=5)
+@hook("gate", order=5, safety=True)
 def rate_limit(ctx, batch):
     """Чужие чаты: не больше N ходов модели в час (спам, расходы)."""
     if ctx.is_owner and not ctx.is_group:
@@ -247,7 +247,7 @@ def rate_limit(ctx, batch):
     return None
 
 
-@hook("gate", order=6)
+@hook("gate", order=6, safety=True)
 def ping_pong(ctx, batch):
     """Чужая личка, где отвечают мгновенно (часто другой бот): не больше N ответов за 10 мин, иначе они строчат друг другу
     десятки сообщений в минуту. behavior.limits.burstTurns (например 6; по умолчанию 0 — выкл). Владельцу и группам не мешает."""
@@ -302,7 +302,7 @@ def burst(ctx, batch) -> bool:
     return replies >= mx
 
 
-@hook("gate", order=20)
+@hook("gate", order=20, safety=True)
 async def group_gate(ctx, batch):
     if not ctx.is_group:
         return None

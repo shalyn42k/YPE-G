@@ -1,14 +1,20 @@
 """Ход целиком: консольный канал + фейковая модель."""
 
+import json
+import re
+from pathlib import Path
+
+import pytest
+
 from app.channels.base import Incoming
 from app.channels.console import ConsoleChannel
 from app.config import Config
 from app.db import DB
-from app.engine import Engine, Gate
+from app.engine import Ctx, Engine, Gate
 from app.llm.base import ChatResult, ToolCall
 from app.llm.router import LLM
 from app.persona import Persona
-from app.skills import Registry, build_tool, Hook
+from app.skills import Registry, build_tool, Hook, discover, hook
 
 OWNER, GUEST, STRANGER = 100, 200, 300
 
@@ -89,3 +95,75 @@ async def test_service_turn(tmp_path, monkeypatch):
     assert sent == ["скучно мне"]
     last = eng.llm.reqs[0].messages[-1]["content"]
     assert "[Service note" in last and "напиши первой, если хочешь" in last
+
+
+# --- один обёрточный вызов хуков: упавший хук не роняет ход ---------------------------
+def _boom(ctx, *a):
+    raise RuntimeError("сломан")
+
+
+def _errors(eng):
+    return [json.loads(r["data"]) for r in eng.db.events("hook_error")]
+
+
+@pytest.mark.parametrize("point", ["gate", "flags", "notes", "system", "outgoing", "turn_done"])
+async def test_failed_hook_does_not_break_turn(tmp_path, point):
+    eng, ch = make(tmp_path, [ChatResult("привет", [], "x:y")], hooks=[Hook(point, _boom, 1, "tests.boom")])
+    await eng.reply([msg(OWNER, "хай")])
+    assert [t for _, t in ch.sent] == ["привет"]
+    assert [e["point"] for e in _errors(eng)] == [point] and _errors(eng)[0]["safety"] is False
+
+
+async def test_failed_incoming_hook_is_logged_and_message_kept(tmp_path):
+    eng, ch = make(tmp_path, [], hooks=[Hook("incoming", _boom, 1, "tests.boom")])
+    await eng.on_message(msg(OWNER, "хай"))
+    assert [e["point"] for e in _errors(eng)] == ["incoming"]
+    assert eng.db.recent_messages(OWNER, 1)[0]["text"] == "хай"           # сообщение записано, как и раньше
+
+
+async def test_failed_safety_outgoing_suppresses_text(tmp_path):
+    eng, ch = make(tmp_path, [], hooks=[Hook("outgoing", _boom, 1, "tests.boom", safety=True)])
+    assert await eng.deliver(Ctx(eng, OWNER, "owner", OWNER, []), "текст") == [] and ch.sent == []
+    assert _errors(eng)[0]["safety"] is True
+    assert [json.loads(r["data"])["by"] for r in eng.db.events("suppressed")] == ["_boom"]
+
+
+async def test_failed_plain_outgoing_lets_text_through(tmp_path):
+    eng, ch = make(tmp_path, [], hooks=[Hook("outgoing", _boom, 1, "tests.boom")])
+    assert await eng.deliver(Ctx(eng, OWNER, "owner", OWNER, []), "текст") == ["текст"]
+    assert not eng.db.events("suppressed")
+
+
+async def test_failed_safety_gate_stops_turn_silently(tmp_path):
+    eng, ch = make(tmp_path, [ChatResult("привет", [], "x:y")], hooks=[Hook("gate", _boom, 1, "tests.boom", safety=True)])
+    assert await eng.reply([msg(OWNER, "хай")]) == [] and ch.sent == [] and eng.llm.reqs == []
+    assert [json.loads(r["data"])["reason"] for r in eng.db.events("gate")] == ["hook_error"]
+
+
+async def test_failed_plain_gate_does_not_stop(tmp_path):
+    eng, ch = make(tmp_path, [ChatResult("привет", [], "x:y")], hooks=[Hook("gate", _boom, 1, "tests.boom")])
+    await eng.reply([msg(OWNER, "хай")])
+    assert [t for _, t in ch.sent] == ["привет"] and not eng.db.events("gate")
+
+
+def test_safety_only_for_gate_and_outgoing():
+    with pytest.raises(ValueError):
+        hook("notes", safety=True)
+    hook("gate", safety=True)
+    hook("outgoing", safety=True)
+
+
+def test_safety_hooks_are_exactly_the_named_eight():
+    reg = discover("core")
+    got = {(p, h.func.__name__) for p, hs in reg.hooks.items() for h in hs if h.safety}
+    assert got == {("outgoing", n) for n in ("no_tool_markup", "no_thinking", "no_notes", "no_leak")} | \
+        {("gate", n) for n in ("ignored", "rate_limit", "ping_pong", "group_gate")}
+
+
+def test_hooks_are_called_only_through_hook_wrapper():
+    """Хуки зовёт одна функция _hook: нигде в app/ нет «_call(h.func», кроме её тела."""
+    for f in sorted(Path(__file__).resolve().parent.parent.joinpath("app").glob("*.py")):
+        src = f.read_text(encoding="utf-8")
+        if f.name == "engine.py":
+            src = re.sub(r"async def _hook\(.*?(?=\n\n\n)", "", src, flags=re.S)
+        assert "_call(h.func" not in src, f.name

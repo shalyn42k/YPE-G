@@ -66,7 +66,7 @@ TOOL_MARKUP = re.compile(
     r"<\|tool[▁_ ]?call|\[TOOL_CALLS\]|\{\s*\"name\"\s*:\s*\"[^\"\n]*\"\s*,\s*\"arguments\"\s*:\s*\{", re.I)
 
 
-@hook("outgoing", order=6)
+@hook("outgoing", order=6, safety=True)
 def no_tool_markup(ctx, text: str) -> str | None:
     """Модель написала вызов инструмента своим форматом прямо в текст ответа (замер юмора 2026-12-20: «<｜DSML｜ calls>
     <｜DSML｜ invoke name="reply_to"/>…»). Абзацы и строки с машинным признаком вырезаются; осталось живое — уходит
@@ -91,7 +91,7 @@ def no_tool_markup(ctx, text: str) -> str | None:
     return None
 
 
-@hook("outgoing", order=7)
+@hook("outgoing", order=7, safety=True)
 def no_thinking(ctx, text: str) -> str | None:
     """Модель вывалила в ответ свои рассуждения («Подходящие короткие: …», «Финальный ответ: «вот так»», «Actually let
     me reconsider…», «Отвечаю.») — такой ответ не уходит целиком (кусками фильтры его не вычистят: рассуждение без
@@ -108,7 +108,7 @@ def no_thinking(ctx, text: str) -> str | None:
     return None
 
 
-@hook("outgoing", order=8)
+@hook("outgoing", order=8, safety=True)
 def no_notes(ctx, text: str) -> str:
     """Служебное не уходит человеку: скрытые пометки хода и рассуждения модели в квадратных скобках («[Событие: он
     написал … в 03:27, он в Варшаве]», «[Ты уже отвечала…]», «[/пометки]»), номера сообщений из истории («#30000010»),
@@ -143,7 +143,7 @@ def _words(t: str) -> list[str]:
     return re.findall(r"[а-яёa-z0-9]+", (t or "").lower())
 
 
-@hook("outgoing", order=11)
+@hook("outgoing", order=11, safety=True)
 def no_leak(ctx, text: str) -> str:
     """Пузырь, где 7+ слов подряд дословно из скрытой части хода (системная подсказка, пометки: стадия отношений,
     город и время владельца, факты о нём), не уходит: это пересказ служебного, а не речь. В группе — утечка данных
