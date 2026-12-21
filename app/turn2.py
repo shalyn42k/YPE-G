@@ -305,7 +305,7 @@ def groups_line(engine: Engine, ctx: Ctx) -> str:
 
 
 async def think(engine: Engine, ctx: Ctx, sig: list[str], extra: list[str] | None = None) -> dict:
-    from .engine import journal, llm_error
+    from .engine import journal, llm_chain, llm_error
     p = engine.persona
     who = "\n\n".join(d.body for f in ("IDENTITY.md", "SOUL.md") if (d := p.doc(f)) and d.body)
     rx = reactions(p)
@@ -330,10 +330,12 @@ async def think(engine: Engine, ctx: Ctx, sig: list[str], extra: list[str] | Non
                                               reasoning=engine.cfg.get("chat.v2.reasoning", "none")), role="think")
         t = parse_thought(r.text)
         ctx.report.setdefault("usage_think", r.usage)
+        llm_chain(engine, ctx, "think", result=r)
         journal(engine, "usage", chat=ctx.chat_id, think=True, **(r.usage or {}))
     except LLMError as e:
         log.warning("подумать не вышло: %s", e)
         llm_error(engine, ctx, e)
+        llm_chain(engine, ctx, "think", exc=e)
         t = parse_thought("")
     if ctx.is_owner and t.get("need"):                  # только известные группы; неизвестное — как «пусто»
         known = tool_groups(engine, ctx)
@@ -393,7 +395,7 @@ def say_history(engine: Engine, ctx: Ctx) -> list[dict]:
 
 async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]:
     """Ход v2: ответ в чате или служебный ход (пишет первой, пинок, передать) — повод идёт в «подумать» как факт."""
-    from .engine import HIDDEN_HEADER, _as_sent, _hook, _prepend, _sum_usage, _text_only, journal, llm_error
+    from .engine import HIDDEN_HEADER, _as_sent, _hook, _prepend, _sum_usage, _text_only, journal, llm_chain, llm_error
     ctx.report["v2"] = True
     engine._maybe_new_day(ctx.chat_id)
     topic = engine._topic(ctx, user_msg)
@@ -452,9 +454,11 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
         log.error("ход v2 не удался: %s", e)
         ctx.report["error"] = str(e)
         llm_error(engine, ctx, e)
+        llm_chain(engine, ctx, "say", steps, e)
         journal(engine, "silent", chat=ctx.chat_id, why="error")
         await engine._turn_done(ctx)
         return []
+    llm_chain(engine, ctx, "say", steps)
     ctx.report["usage"] = _sum_usage(steps)
     engine.db.event("turn", chat=ctx.chat_id, role="chat", turn="v2", service=bool(ctx.service), model=result.ref,
                     **ctx.report["usage"])

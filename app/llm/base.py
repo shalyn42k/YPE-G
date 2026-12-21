@@ -52,6 +52,7 @@ class ChatResult:
     reasoning: str = ""
     ref: str = ""          # "провайдер:модель" из конфига, которой ответили
     finish: str = ""       # finish_reason провайдера ("length" — ответ оборван лимитом токенов)
+    failed: list = field(default_factory=list)   # звенья цепочки, упавшие до этого ответа: [{"model", "error", "timeout"}] (без текста ошибки)
 
     def assistant_message(self) -> dict:
         """Сообщение ассистента для истории (формат OpenAI)."""
@@ -63,11 +64,14 @@ class ChatResult:
 
 class LLMError(Exception):
     timeout = False         # the provider gave up waiting (journal: llm_error timeout)
+    cause_name = ""         # class name of the provider exception under it (never its text)
+    failed: list = []       # the links of the chain that failed: [{"model", "error", "timeout"}], no provider text
 
 
 def raise_llm(msg: str, cause: Exception) -> "LLMError":
     """LLMError over a provider exception; `timeout` is set when that exception is a timeout (by its class family)."""
     err = LLMError(msg)
+    err.cause_name = type(cause).__name__
     err.timeout = isinstance(cause, TimeoutError) or any("Timeout" in c.__name__ for c in type(cause).__mro__)
     return err
 

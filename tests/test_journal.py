@@ -294,7 +294,7 @@ def test_eval_counts_tool_error_as_its_own_number():
     from tools.eval.measures import judge_turn
     from tools.eval.run import aggregate, render_md
     assert judge_turn(["hi"], [ev("tool_error", tool="x"), ev("tool_error", tool="y")])["tool_errors"] == 2
-    one = {"turn_not_dropped": {"turns": 1, "dropped": 0, "silent_no_reason": 0, "tool_errors": 2, "deferred": 1, "deferred_undelivered": 1,
+    one = {"turn_not_dropped": {"turns": 1, "dropped": 0, "silent_no_reason": 0, "tool_errors": 2, "deferred": 1, "deferred_undelivered": 1, "fallback_answered": 0,
                                 "errors": {k: 0 for k in ("hook_error", "llm_error", "send_error")}},
            "heard": {k: 0 for k in ("n", "asked", "heard", "plain", "false")}, "said_not_done": {"said": 0, "not_done": 0},
            "leaks": {"marks": 0, "found": 0, "scanner_ok": True}}
@@ -514,3 +514,109 @@ async def test_fallback_model_returns_nothing_after_the_first_failed_is_dropped(
     eng.llm.chat = chat
     j = await _judged(eng, [msg(OWNER, "привет")])
     assert ch.sent == [] and j["dropped"] is True and j["errors"] == ["llm_error"]
+
+
+# --- a failed link of the model chain (llm_fallback) -------------------------------------------------------
+class _Down:
+    """A provider that is down: raises like a real one, a timeout under a provider-sounding message."""
+    name, supports_tools = "a", True
+
+    async def chat(self, model, req):
+        from app.llm.base import raise_llm
+        raise raise_llm("a:m1: SECRET-PROVIDER-TEXT user said hello", TimeoutError("SECRET-PROVIDER-TEXT"))
+
+
+class _Up:
+    name, supports_tools = "b", True
+
+    def __init__(self, say="ну привет"):
+        self.say = say
+
+    async def chat(self, model, req):
+        text = thought().text if "inner voice" in req.system else self.say
+        return ChatResult(text, [], model)
+
+
+def _chain(eng, second):
+    from app.llm.router import LLM
+    eng.llm = LLM({}, {"chat": "a:m1", "fallback": ["b:m2"]})
+    eng.llm._providers = {"a": _Down(), "b": second}
+
+
+async def test_fallback_first_down_second_answers(tmp_path):
+    eng, ch = make(tmp_path, [], extra=V2)
+    _chain(eng, _Up())
+    j = await _judged(eng, [msg(OWNER, "привет")])
+    assert [t for _, t in ch.sent] == ["ну привет"]
+    fb = evs(eng, "llm_fallback")
+    assert len(fb) == 2 and {e["role"] for e in fb} == {"think", "say"}                 # two calls in one turn, one line per link
+    assert all(set(e) == {"chat", "role", "model", "error", "timeout"} for e in fb)
+    assert fb[0]["model"] == "a:m1" and fb[0]["error"] == "TimeoutError" and fb[0]["timeout"] is True and fb[0]["chat"] == OWNER
+    raw = " ".join(r[0] for r in eng.db.conn.execute("SELECT data FROM events"))
+    assert "SECRET-PROVIDER-TEXT" not in raw and "user said hello" not in raw          # no provider text in the journal
+    assert j["dropped"] is False and j["fallback_answered"] is True                     # counted by the turn, not by the two events
+
+
+async def test_fallback_first_down_second_empty_is_dropped(tmp_path):
+    eng, ch = make(tmp_path, [], extra=V2)
+    _chain(eng, _Up(say=""))
+    j = await _judged(eng, [msg(OWNER, "привет")])
+    assert ch.sent == [] and j["dropped"] is True and j["fallback_answered"] is False
+
+
+async def test_fallback_both_down_is_llm_error_with_two_links(tmp_path):
+    from app.llm.base import ChatRequest
+    eng, ch = make(tmp_path, [], extra=V2)
+    _chain(eng, _Down())
+    with pytest.raises(LLMError) as e:
+        await eng.llm.chat(ChatRequest(system="", messages=[]), role="say")
+    assert [f["model"] for f in e.value.failed] == ["a:m1", "b:m2"]
+    assert all(set(f) == {"model", "error", "timeout"} for f in e.value.failed)
+    j = await _judged(eng, [msg(OWNER, "привет")])
+    assert evs(eng, "llm_error") and j["dropped"] is True
+    say = [e for e in evs(eng, "llm_fallback") if e["role"] == "say"]
+    assert [e["model"] for e in say] == ["a:m1", "b:m2"]
+
+
+def test_forget_erases_llm_fallback_too(tmp_path):
+    from core.core import forget
+    from tests.test_forget import OPEN, _window
+    from tests.test_skills import octx
+    eng, _ = make(tmp_path, extra={**OPEN, "paths": {"state": str(tmp_path / "st")}})
+    s, u = _window(eng)
+    for ts in (s + 600, u + 7200):
+        eng.db.conn.execute("INSERT INTO events(ts, kind, data) VALUES (?, 'llm_fallback', ?)", (ts, json.dumps({"chat": OWNER})))
+    forget.forget(octx(eng), s, u)
+    assert [r[0] for r in eng.db.conn.execute("SELECT ts FROM events WHERE kind='llm_fallback'")] == [u + 7200]
+
+
+def test_router_does_not_import_the_engine_or_write_events():
+    import ast
+    from pathlib import Path
+    src = (Path(__file__).resolve().parent.parent / "app" / "llm" / "router.py").read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    mods = {n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)} | \
+           {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    assert not any(m.endswith(("engine", "turn2", "db")) or m.startswith(("core", "plugins")) for m in mods)
+    assert "journal" not in src and "llm_fallback" not in src
+
+
+def test_eval_fallback_answered_is_counted_by_turns_and_reported():
+    from tools.eval.measures import judge_turn
+    from tools.eval.run import aggregate, render_md
+    two = [ev("llm_fallback", role="think"), ev("llm_fallback", role="say")]
+    assert judge_turn(["hi"], two)["fallback_answered"] is True and judge_turn(["hi"], two)["dropped"] is False
+    assert judge_turn([], two)["dropped"] is True and judge_turn([], two)["fallback_answered"] is False
+    assert judge_turn([], [*two, ev("silent", why="empty")])["dropped"] is True
+    assert judge_turn([], [*two, ev("silent", why="gate")])["dropped"] is False
+    assert judge_turn(["hi"], [ev("status")])["fallback_answered"] is False
+    one = {"turn_not_dropped": {"turns": 1, "dropped": 0, "silent_no_reason": 0, "tool_errors": 0, "deferred": 0,
+                                "deferred_undelivered": 0, "fallback_answered": 3,
+                                "errors": {k: 0 for k in ("hook_error", "llm_error", "send_error")}},
+           "heard": {k: 0 for k in ("n", "asked", "heard", "plain", "false")}, "said_not_done": {"said": 0, "not_done": 0},
+           "leaks": {"marks": 0, "found": 0, "scanner_ok": True}}
+    res = aggregate([one, one])
+    assert res["turn_not_dropped"]["fallback_answered"] == 6
+    res.update({"mode": "dry", "reps": 2, "stopped": None, "spend": {"usd": 0, "calls": 0, "estimated": False, "budget": None},
+                "per_rep": [one, one]})
+    assert "fallback_answered 6" in render_md(res)

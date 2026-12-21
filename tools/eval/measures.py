@@ -39,22 +39,28 @@ def judge_turn(sent: list[str], events: list[dict]) -> dict:
       `error` and `hook_error` are signs of a failure, `deferred` is a put-off: none of them is a reason.
       `empty` is a reason only when the turn has no event of ERRORS: with a fallback chain, a first model that failed
       and a second that returned nothing look like `llm_error` + `empty`, and that must not hide the failure.
-    - dropped = no reply, and (an event of ERRORS or a `silent` with why error / hook_error), and no real reason.
+    - A failed link of the model chain (`llm_fallback`) is a failure sign like an ERRORS event. `empty` yields to it too.
+    - dropped = no reply, and (an event of ERRORS, an `llm_fallback`, or a `silent` with why error / hook_error), and
+      no real reason.
       An error beats a put-off: `llm_error` + `silent why=deferred` is dropped; a gate that decided on silence before
       a later failure is not. `hook_error` is also counted by its own number, to see the piece-0 failures.
     - silent_no_reason = no reply, no error event, and no `silent` with a known `why` (a missing or unknown `why`
       explains nothing, so it counts as silence without a reason).
     - deferred = at least one `silent why=deferred` (two in one turn count once).
+    - fallback_answered = a link failed and a later one answered (a reply went out): not dropped, counted once per
+      turn however many calls of the model the turn made.
     - tool_errors = how many `tool_error` events the turn wrote."""
     kinds = [e["kind"] for e in events]
     errors = [k for k in kinds if k in ERRORS]
     whys = [e["data"].get("why") for e in events if e["kind"] == "silent"]
-    failed = bool(errors) or any(w in FAILURE_WHY for w in whys)
-    real = any(w in REASONS and (w != "empty" or not errors) for w in whys)
+    fell = "llm_fallback" in kinds                       # a link of the model chain failed in this turn
+    failed = bool(errors) or fell or any(w in FAILURE_WHY for w in whys)
+    real = any(w in REASONS and (w != "empty" or not (errors or fell)) for w in whys)
     known = any(w in (*REASONS, *FAILURE_WHY, DEFERRED) for w in whys)
     return {"replied": bool(sent), "dropped": not sent and failed and not real,
             "silent_no_reason": not sent and not errors and not known, "errors": errors,
-            "tool_errors": kinds.count("tool_error"), "deferred": DEFERRED in whys}
+            "tool_errors": kinds.count("tool_error"), "deferred": DEFERRED in whys,
+            "fallback_answered": fell and bool(sent)}
 
 
 def heard(rows: list[tuple[str, str, str]]) -> dict:

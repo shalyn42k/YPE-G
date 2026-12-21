@@ -174,6 +174,17 @@ def llm_error(engine, ctx, e: Exception) -> None:
     journal(engine, "llm_error", chat=ctx.chat_id, error=str(e), timeout=bool(getattr(e, "timeout", False)))
 
 
+def llm_chain(engine, ctx, role: str, steps=(), exc: Exception | None = None, result=None) -> None:
+    """Links of the model chain that failed during a call: one `llm_fallback` per link (model, error class, timeout; no
+    provider text). `steps` — the model steps of a run (each carries its own list), `exc` — a chain that failed whole,
+    `result` — one chat call. Calls outside a turn (night jobs, plugins) do not come here and write nothing."""
+    links = [(role, f) for st in steps if st.get("kind") == "model" for f in st.get("failed") or []]
+    links += [(role, f) for f in (getattr(exc, "failed", None) or []) + (getattr(result, "failed", None) or [])]
+    for r, f in links:
+        journal(engine, "llm_fallback", chat=ctx.chat_id, role=r, model=f.get("model"), error=f.get("error"),
+                timeout=bool(f.get("timeout")))
+
+
 class Phone:
     """Один телефон: печатать и отправлять — в одном чате за раз. Владелец (личка с ним) — вне очереди: ждёт только
     того, кто печатает прямо сейчас, а остальные пропускают владельца вперёд."""
@@ -560,8 +571,10 @@ class Engine:
             log.error("ход не удался: %s", e)
             ctx.report["error"] = str(e)
             llm_error(self, ctx, e)
+            llm_chain(self, ctx, role, steps, e)
             await self._turn_done(ctx)
             return []
+        llm_chain(self, ctx, role, steps)
         ctx.report["usage"] = _sum_usage(steps)
         self.db.event("turn", chat=ctx.chat_id, role=role, model=result.ref, **ctx.report["usage"])
         if self.should_rethink(ctx, added):
