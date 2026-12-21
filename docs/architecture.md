@@ -607,7 +607,13 @@ AI" are requirements for the persona; their place is in the persona files, not i
   - `usage` with `think=true` (the think step's tokens); `llm_error` with `timeout` (true when every model of the
     chain gave up waiting).
 
-  `tools/eval` counts "silent without a reason" by `silent` (`deferred`, `deferred_undelivered` — a put-off reply after which no reply went out in that chat to the end of the run — and `tool_error` are separate numbers). A turn with an error (`llm_error`, `hook_error`, `send_error`) and `silent why=deferred` counts as dropped: an error beats a put-off and "said, not done" by `media_sent`.
+  `tools/eval` counts "said, not done" by `media_sent` and "silent without a reason" by `silent`. Separate numbers:
+  `deferred`, `deferred_undelivered` (a put-off reply after which no reply went out in that chat to the end of the run),
+  `tool_error`, and `hook_error`. "Turn not dropped": a turn with no reply is dropped when it has an error event
+  (`llm_error`, `hook_error`, `send_error`) or a `silent` with `why` `error` / `hook_error`, and has no real reason for
+  silence (`thought_silence`, `gate`, `filtered`, `empty`). `error`, `hook_error` and `deferred` are not reasons: an
+  error beats a put-off (`llm_error` + `deferred` is dropped), while a gate that chose silence before a later failure
+  is not dropped.
   *(partial: `think_input`, `usage` with `think` and `silent` from the model step are v2 only; the v1 turn writes only
   the shared events: `tool`, `tool_error`, `media_sent`, `silent` from a gate, a filter or a put-off reply, `llm_error`.)*
 

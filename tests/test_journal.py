@@ -3,6 +3,8 @@ Texts are invented. Step 1 of 0.5.4."""
 import json
 import time
 
+import pytest
+
 
 from app.engine import Ctx
 from app.llm.base import ChatResult, LLMError, ToolCall
@@ -265,7 +267,7 @@ def test_eval_silent_without_reason_is_counted_by_silent_event():
     assert judge_turn([], [ev("silent", why="empty")])["silent_no_reason"] is False
     assert judge_turn([], [ev("gate", reason="x")])["silent_no_reason"] is True        # gate alone is no longer a sign
     assert judge_turn([], [ev("thought", form="silence")])["silent_no_reason"] is True
-    assert judge_turn([], [ev("llm_error"), ev("silent", why="error")])["dropped"] is False
+    assert judge_turn([], [ev("llm_error"), ev("silent", why="error")])["dropped"] is True
     assert judge_turn([], [ev("llm_error")])["dropped"] is True
 
 
@@ -344,7 +346,7 @@ def test_eval_error_beats_deferred_and_two_deferred_count_once():
     assert j["dropped"] is True and j["silent_no_reason"] is False
     j = judge_turn([], [ev("silent", why="deferred", by="unsaid"), ev("silent", why="deferred", by="carry")])
     assert j["deferred"] is True and j["dropped"] is False
-    assert judge_turn([], [ev("llm_error"), ev("silent", why="error")])["dropped"] is False
+    assert judge_turn([], [ev("llm_error"), ev("silent", why="error")])["dropped"] is True
 
 
 def _stash_in_owner_chat(monkeypatch, times):
@@ -408,3 +410,57 @@ async def test_stash_does_not_mute_a_later_filtered_silence(tmp_path):
     eng._stash(ctx, [type("B", (), {"text": "x"})()], whole=True)
     assert await eng.deliver(ctx, "привет") == []
     assert [e["why"] for e in evs(eng, "silent")] == ["deferred", "filtered"]
+
+
+# --- what counts as a dropped turn, through the engine ----------------------------------------------------
+async def _judged(eng, batch, hook_extra=None):
+    from tools.eval.measures import judge_turn
+    from tools.eval.run import events_after, last_event_id
+    last = last_event_id(eng.db)
+    sent = await eng.reply(batch)
+    if hook_extra:
+        hook_extra()
+    return judge_turn(sent, events_after(eng.db, last))
+
+
+def _failing(role_failing):
+    real_calls = []
+
+    async def chat(req, role="chat", prefer=None):
+        real_calls.append(role)
+        if role in role_failing:
+            raise LLMError("x:y: boom")
+        return thought() if role == "think" else ChatResult("", [], "x:y")
+    return chat
+
+
+@pytest.mark.parametrize("failing", [("think", "say"), ("say",)])
+async def test_failed_model_without_a_reply_is_dropped(tmp_path, failing):
+    eng, ch = make(tmp_path, [], extra=V2)
+    eng.llm.chat = _failing(failing)
+    j = await _judged(eng, [msg(OWNER, "привет")])
+    assert ch.sent == [] and j["dropped"] is True and "llm_error" in j["errors"]
+
+
+async def test_failed_safety_filter_is_dropped_and_counted_as_hook_error(tmp_path):
+    eng, ch = te.make(tmp_path, [ChatResult("привет", [], "x:y")], hooks=[Hook("outgoing", _boom, 1, "tests.boom", safety=True)])
+    j = await _judged(eng, [te.msg(te.OWNER, "хай")])
+    assert j["dropped"] is True and j["errors"].count("hook_error") == 1
+
+
+async def test_gate_then_model_error_is_not_dropped(tmp_path):
+    def sleepy(ctx, batch):
+        return te.Gate("спит")
+    eng, ch = te.make(tmp_path, [], hooks=[Hook("gate", sleepy, 1, "tests.g")])
+    j = await _judged(eng, [te.msg(te.OWNER, "хай")], hook_extra=lambda: eng.db.event("llm_error", error="late"))
+    assert j["dropped"] is False and j["errors"] == ["llm_error"]
+
+
+def test_judge_real_reasons_vs_failure_signs():
+    from tools.eval.measures import judge_turn
+    for why in ("thought_silence", "gate", "filtered", "empty"):
+        assert judge_turn([], [ev("llm_error"), ev("silent", why=why)])["dropped"] is False
+    for why in ("error", "hook_error"):
+        assert judge_turn([], [ev("silent", why=why)])["dropped"] is True       # no error event needed: the why is the sign
+    assert judge_turn([], [ev("llm_error"), ev("silent", why="deferred")])["dropped"] is True
+    assert judge_turn(["hi"], [ev("silent", why="error")])["dropped"] is False

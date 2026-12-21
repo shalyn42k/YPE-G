@@ -28,18 +28,25 @@ def said_not_done(turns: list[list[dict]]) -> dict:
     return {"said": said, "not_done": not_done}
 
 
+REASONS = ("thought_silence", "gate", "filtered", "empty")      # silence decided on purpose, before any failure
+FAILURE_WHY = ("error", "hook_error")                              # signs of a failure, not reasons
+
+
 def judge_turn(sent: list[str], events: list[dict]) -> dict:
-    """One turn. A `silent` event with a `why` other than `deferred` is a reason for having no reply.
-    - dropped = no reply, an error event, and no such reason. An error beats a put-off: a turn with `llm_error` and
-      `silent why=deferred` is dropped (the reply was put off by nothing but the failure).
-    - silent_no_reason = no reply, no error and no `silent` event at all.
-    - deferred = the turn has at least one `silent why=deferred` (two in one turn count once).
+    """One turn, no reply unless `sent`.
+    - A real reason for silence is a `silent` with `why` in REASONS (thought_silence, gate, filtered, empty).
+      `error` and `hook_error` are signs of a failure, `deferred` is a put-off: none of them is a reason.
+    - dropped = no reply, and (an event of ERRORS or a `silent` with why error / hook_error), and no real reason.
+      An error beats a put-off: `llm_error` + `silent why=deferred` is dropped; a gate that decided on silence before a later
+      failure is not. `hook_error` is also counted by its own number, to see the piece-0 failures.
+    - silent_no_reason = no reply, no error event and no `silent` event at all.
+    - deferred = at least one `silent why=deferred` (two in one turn count once).
     - tool_errors = how many `tool_error` events the turn wrote."""
     kinds = [e["kind"] for e in events]
     errors = [k for k in kinds if k in ERRORS]
     whys = [e["data"].get("why") for e in events if e["kind"] == "silent"]
-    reason = any(w != "deferred" for w in whys)
-    return {"replied": bool(sent), "dropped": not sent and bool(errors) and not reason,
+    failed = bool(errors) or any(w in FAILURE_WHY for w in whys)
+    return {"replied": bool(sent), "dropped": not sent and failed and not any(w in REASONS for w in whys),
             "silent_no_reason": not sent and not errors and not whys, "errors": errors,
             "tool_errors": kinds.count("tool_error"), "deferred": "deferred" in whys}
 
