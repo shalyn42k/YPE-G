@@ -349,18 +349,31 @@ Status: *not done*.
 
 ## 7. Time and who started
 
-Status: *partial*.
+Status: *done in the tree (step 3, 22.12)*; the dialogue number on the bench (below) is not taken yet.
 
-**As is.** Think gets the time in signals; say gets no time (`REPLACED` notes are dropped for v2). The history has no
-time marks, no "how long since", no "who wrote first today". The diary gets "who started" from the db since commit
-`9fa25b4`.
+**As is.**
+- One source of time facts: `core/chat/timeline.py`, `facts(ctx)`, only from the `messages` table (direction and
+  time): the time now for both sides, minutes since the last message in this chat, who wrote first today (by his
+  clock) and who wrote first after the last gap and how long the gap was. In a group the count is for this person and
+  the persona only. Only live messages count: his commands (`/…`), system summaries and receipts (no person behind
+  them) and engine events (`[…]` without an attachment) are nobody's start; her own message on her initiative is hers.
+  The gap is `chat.timeline.gapMin` (30 minutes, `docs/setup.md`); there is no number in the code.
+- Think: the `perception` signal takes the time and one line of facts (`since last message: 3 h; today they wrote
+  first; after the gap they wrote first`) from `facts()`; it formats no time itself (a test reads its code with `ast`).
+- Say (v2 only): the note `time_facts` (not in `REPLACED`) carries the same facts in one line. It is silent when the
+  turn is not v2, so v1 keeps its `status` note and its history unchanged.
+- The history carries a mark only on a gap: the one template `TIME_MARK` of `timeline.py`. The mark is put when the
+  request is built, by the `history.ts` column (`db.history(with_ts=True)`, off by default), for both steps; the db is
+  not changed, and the text of a mark has only the length of the gap and the hour, never who wrote. The note
+  `time_facts` computes the marks and puts them into the turn report; `app/turn2.py` only places them, so it
+  imports nothing new from `core` (§2).
+- The output filter `no_time_mark` (an ordinary filter, not a safety one: a mark in the text is ugly, not a leak) cuts
+  everything the template's regular expression matches, writes `suppressed what=time_mark`; if the filter itself fails,
+  the reply goes as it is and `_hook` writes `hook_error`.
+- After `/new` the history is empty, the facts are the same: they follow `messages`, not the session.
 
-**Target.**
-- Both steps get the facts: the time now, time since the last message in this chat, who wrote first today and after
-  the last long gap (a long gap is the same boundary, silence of 30 minutes or more).
-- The history carries a time mark only on gaps (a gap is silence of 30 minutes or more). Its form is set in code by one
-  template; the output filter knows this template and cuts it from the reply if the model copied it.
-- Test first: a time mark never reaches the reply text.
+**Not done.** The dialogue question "who wrote first today?" on two bench scenes (threshold: 5 of 6 answers right) —
+needs a paid run; the facts function itself: 8 of 8 fixed histories (`tests/data/timeline/`, invented).
 
 ---
 
@@ -710,7 +723,7 @@ gone: no caller, no setting, no prompt text), the number that shows it worked.
 |---|---|---|---|---|---|
 | 1 | **Measure** (§15) | code numbers of §15: requests-heard set wired to a command; "said, not done", "turn not dropped" from the log; the leak check; missing log fields incl. the input of the thought (§15) | each number's script on fixed inputs; log fields, incl. thought input, present after a bench turn | — | every number of §15 runs on the bench with one command *(status: partial — `tools/eval/` runs "turn not dropped", "said, not done" (as `form=photo` without `media_send`/`photo_take`, a stand-in for the log of §6), "requests heard" (only "photo") and the leak check on fixed scenes with a stub model, in CI; not done: the thought's input in the log, more intents, the bench moved to this command.)* |
 | 2 | **Layer test and docs test** | `tests/test_architecture.py` with the exception list of §2; docs claims test: numbers and lists from "as is" checked against the code; a version mark in every doc file (§17) | the tests themselves; they must fail on a planted import and on a planted number mismatch | — | exceptions only shrink; docs do not diverge from the code *(status: done in the tree, 22.12 — `tests/test_architecture.py` with 25 layer exceptions (§2) and `tests/test_docs.py`; both fail on a planted import and on a planted number, tested on a temporary copy. Not done: claims outside §2 are not counted yet.)* |
-| 3 | **Time and who started** (§7) | facts for both steps; marks on gaps | "a mark never reaches the text"; "who started" on fixed histories | the v1-only time note path, for v2 | "who started" right on fixed histories; owner complaint gone |
+| 3 | **Time and who started** (§7) | facts for both steps; marks on gaps | "a mark never reaches the text"; "who started" on fixed histories | the v1-only time note path, for v2 | "who started" right on fixed histories; owner complaint gone *(status: done in the tree, 22.12 — `core/chat/timeline.py`; the function is right on 8 of 8 fixed histories (before: no function, 0 of 8); not done: the dialogue question on two bench scenes (5 of 6 needed) and the owner's word after the release; the own time formatting of `perception` is removed, the `status` note stays for v1.)* |
 | 4 | **Safe parsing, check step, base tools** (§4, §6) | parsers never raise; check step; base tool set; `_tools` by form removed | parser on garbage input (incl. `"#29"`); decided photo, no photo → one redo; tool-as-text share on the bench | field `answer`; tools-by-form narrowing; `need` / `tools_more` once base tools cover them | "said, not done" down; tool-as-text not up |
 | 4a | **New turn by default** (decision 36) | after step 4 (safe parsing, the check step, base tools — the known v2 breakages are fixed), the default of `chat.turn` in `DEFAULTS` (`app/config.py`) becomes `v2`; before v1 is removed | a new config without `chat.turn` runs v2 | — | demo personas run on v2 on the bench with no turn errors |
 | 5 | **Intents into think + plugin contract** (§5, §12) | intent kinds declared by core and plugins; cheap pre-turn call for sleep/busy; an interview per plugin (decision 33); contract and its test for every plugin, personal plugins under the same contract; plugin errors caught | each moved intent on the real-phrase set; contract test per plugin | each word list replaced by an intent, in the same change | requests heard up, no new false positives; plugin error no longer drops a turn |

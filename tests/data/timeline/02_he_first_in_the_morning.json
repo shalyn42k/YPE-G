@@ -1,0 +1,35 @@
+{
+ "about": "evening, a long night, he writes first",
+ "owner_tz": "Europe/Warsaw",
+ "persona_tz": "Asia/Tokyo",
+ "chat": 1001,
+ "user": 1001,
+ "now": "2026-03-11T09:05:00+01:00",
+ "messages": [
+  {
+   "dir": "in",
+   "at": "2026-03-10T21:50:00+01:00",
+   "text": "x",
+   "sender": 1001
+  },
+  {
+   "dir": "out",
+   "at": "2026-03-10T22:00:00+01:00",
+   "text": "x"
+  },
+  {
+   "dir": "in",
+   "at": "2026-03-11T08:50:00+01:00",
+   "text": "x",
+   "sender": 1001
+  }
+ ],
+ "expected": {
+  "first_today": "them",
+  "first_after_gap": {
+   "who": "them",
+   "pause_min": 650
+  },
+  "since_last_min": 15
+ }
+}

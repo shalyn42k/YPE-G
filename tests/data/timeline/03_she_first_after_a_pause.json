@@ -1,0 +1,34 @@
+{
+ "about": "she writes first after three hours of silence",
+ "owner_tz": "Europe/Warsaw",
+ "persona_tz": "Asia/Tokyo",
+ "chat": 1001,
+ "user": 1001,
+ "now": "2026-03-11T15:10:00+01:00",
+ "messages": [
+  {
+   "dir": "in",
+   "at": "2026-03-11T12:00:00+01:00",
+   "text": "x",
+   "sender": 1001
+  },
+  {
+   "dir": "out",
+   "at": "2026-03-11T12:05:00+01:00",
+   "text": "x"
+  },
+  {
+   "dir": "out",
+   "at": "2026-03-11T15:00:00+01:00",
+   "text": "x"
+  }
+ ],
+ "expected": {
+  "first_today": "them",
+  "first_after_gap": {
+   "who": "you",
+   "pause_min": 175
+  },
+  "since_last_min": 10
+ }
+}

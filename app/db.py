@@ -188,10 +188,14 @@ class DB:
                           (chat_id, sid, time.time()))
         return sid
 
-    def history(self, chat_id: int, session: str | None = None) -> list[dict]:
+    def history(self, chat_id: int, session: str | None = None, with_ts: bool = False) -> list[dict]:
+        """Сообщения сессии. with_ts — в каждом словаре ещё ключ ts (когда записано); только для ставящих метки пауз
+        (v2), до отправки модели ключ убирается. По умолчанию выключено: v1 и старые вызовы не затронуты."""
         session = session or self.session(chat_id)
-        rows = self.conn.execute("SELECT msg FROM history WHERE chat_id=? AND session=? ORDER BY id",
+        rows = self.conn.execute("SELECT msg, ts FROM history WHERE chat_id=? AND session=? ORDER BY id",
                                  (chat_id, session)).fetchall()
+        if with_ts:
+            return [{**json.loads(r["msg"]), "ts": r["ts"]} for r in rows]
         return [json.loads(r["msg"]) for r in rows]
 
     def append_history(self, chat_id: int, msgs: Iterable[dict], session: str | None = None) -> None:

@@ -1,0 +1,29 @@
+{
+ "about": "his day (Auckland) differs from the UTC day",
+ "owner_tz": "Pacific/Auckland",
+ "persona_tz": "America/New_York",
+ "chat": 1001,
+ "user": 1001,
+ "now": "2026-03-10T11:40:00+00:00",
+ "messages": [
+  {
+   "dir": "out",
+   "at": "2026-03-10T10:30:00+00:00",
+   "text": "x"
+  },
+  {
+   "dir": "in",
+   "at": "2026-03-10T11:30:00+00:00",
+   "text": "x",
+   "sender": 1001
+  }
+ ],
+ "expected": {
+  "first_today": "them",
+  "first_after_gap": {
+   "who": "them",
+   "pause_min": 60
+  },
+  "since_last_min": 10
+ }
+}
