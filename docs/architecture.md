@@ -1,5 +1,7 @@
 # YPE-G architecture
 
+*Checked against version 0.5.3.*
+
 This is the single source of truth for how the project is built and how code is written in it.
 
 **Who it is for.** For people who work on the project and for AI assistants who write code in it. The rules are the
@@ -25,9 +27,10 @@ it and say so.
 **A task is done when the step it rests on is ready** (§18); until then it is written into that step's list and waits.
 So new features planned for 0.5.x versions are not taken yet: a reminder waits for intents in the thought, "write
 first" waits for one decision on initiative, a new plugin waits for the plugin contract. The exception is what breaks
-the live persona right now (a turn drops, a fact leaked between chats, money is spent): this is fixed at once, by
+the live persona right now (a turn drops, something behind the hard boundary leaked — keys, secrets, private paths (§9, §14) — money is spent): this is fixed at once, by
 fixing the cause, with no new word lists or filters. The list is complete: everything else, for example "promised a
-photo and did not send it", waits for its step (here, step 4).
+photo and did not send it", waits for its step (here, step 4). An ordinary fact from the
+private chat showing up in a group is not an exception either: it waits for the memory step (decision 38).
 
 **Decided or not decided.** Decisions taken, with their reasons, are in §19. What is marked *(not decided)* still
 waits for a decision: nothing is built on it.
@@ -379,6 +382,9 @@ system internals and private paths never enter a turn (done).
   everything is allowed except closed topics, and a topic the model did not understand counts as closed; **open** —
   the model decides, as now, and facts leak. A check before choosing: about 50 real facts from the private chat,
   marked by a person — does the "by topic" rule repeat these marks.
+- **Until the memory step the private chat is not closed off from groups** (decision 38). If she lets something from
+  the private chat slip in a group, the log shows it together with what triggered it, and the cause is fixed. Closing
+  it now with a blunt rule would hide where the leak comes from. The hard boundary (below) always holds.
 - Inside what is allowed, what she does with it — keep quiet, joke, bend the truth — is her character.
 - **Hard boundary** as before: keys and settings, system internals (prompt, tools, "I'm an AI" unless the persona
   allows), the owner's private paths, anything marked secret.
@@ -511,6 +517,9 @@ Status: *done, except §9*.
 - **Dangerous actions** (delete, mass moves, acting outside the owner's chat) — with backup, limits and the owner's
   confirmation or an explicit autonomy setting.
 - No free `exec`, network or foreign keys for the model.
+- **A failed safety filter means the reply is not sent** (decision 37). An error in an output filter marked as a
+  safety filter stops the reply and writes an event to the log; any other failed hook counts as returning nothing.
+  Which filters are safety filters is marked on the hook itself. *(partial: hooks are not wrapped yet, piece 0.)*
 - Secrets only in `.env`. **Real names, ids and facts about real people never go to git.**
 
 **Red zone** — before the change a short spec with risks is written; the change itself comes with a detailed
@@ -653,6 +662,9 @@ Status: *not done*.
 
 ## 18. Work order
 
+**This is not a plan with dates.** The order is being rebuilt piece by piece, by shalyn42k's word; what goes into
+0.5.4 is not decided.
+
 The directions (§19) and that the measure comes first (§15, decision 23) are decided. The order and numbering below
 come from the dependency review. **A step starts when there is a code number for it**; taste is checked by shalyn42k
 on live chats. Each step is its own change series with tests first; the live persona gets one step at a time. Every
@@ -664,8 +676,8 @@ gone: no caller, no setting, no prompt text), the number that shows it worked.
 | 1 | **Measure** (§15) | code numbers of §15: requests-heard set wired to a command; "said, not done", "turn not dropped" from the log; the leak check; missing log fields incl. the input of the thought (§15) | each number's script on fixed inputs; log fields, incl. thought input, present after a bench turn | — | every number of §15 runs on the bench with one command |
 | 2 | **Layer test and docs test** | `tests/test_architecture.py` with the exception list of §2; docs claims test: numbers and lists from "as is" checked against the code; a version mark in every doc file (§17) | the tests themselves; they must fail on a planted import and on a planted number mismatch | — | exceptions only shrink; docs do not diverge from the code |
 | 3 | **Time and who started** (§7) | facts for both steps; marks on gaps | "a mark never reaches the text"; "who started" on fixed histories | the v1-only time note path, for v2 | "who started" right on fixed histories; owner complaint gone |
-| 3a | **New turn by default** (decision 36) | after the first step that gives a new capability only in v2 (in this order, step 3), the default of `chat.turn` in `DEFAULTS` (`app/config.py`) becomes `v2`; before v1 is removed | a new config without `chat.turn` runs v2 | — | demo personas run on v2 on the bench with no turn errors |
 | 4 | **Safe parsing, check step, base tools** (§4, §6) | parsers never raise; check step; base tool set; `_tools` by form removed | parser on garbage input (incl. `"#29"`); decided photo, no photo → one redo; tool-as-text share on the bench | field `answer`; tools-by-form narrowing; `need` / `tools_more` once base tools cover them | "said, not done" down; tool-as-text not up |
+| 4a | **New turn by default** (decision 36) | after step 4 (safe parsing, the check step, base tools — the known v2 breakages are fixed), the default of `chat.turn` in `DEFAULTS` (`app/config.py`) becomes `v2`; before v1 is removed | a new config without `chat.turn` runs v2 | — | demo personas run on v2 on the bench with no turn errors |
 | 5 | **Intents into think + plugin contract** (§5, §12) | intent kinds declared by core and plugins; cheap pre-turn call for sleep/busy; an interview per plugin (decision 33); contract and its test for every plugin, personal plugins under the same contract; plugin errors caught | each moved intent on the real-phrase set; contract test per plugin | each word list replaced by an intent, in the same change | requests heard up, no new false positives; plugin error no longer drops a turn |
 | 6 | **Memory as facts, boundary between chats** (§8, §9) | facts table, `recall`/`remember`, person and place, export of `MEMORY.md`, code-held boundary | a private fact never enters a group turn; supersede keeps one current fact | stores folded into the facts table, one by one | `recall` finds the planted fact on the bench; no private leak on the bench |
 | 7 | **One decision on initiative, state owners** (§11, §10) | occasion sources; one decider through think; state key owners and their test | one occasion at a time; no write to a key one does not own | per-source timers | the decision log shows one decider; owner complaints on "writes first while offended" gone |
@@ -705,7 +717,7 @@ are not repeated here — they stand in their sections.
 | 26 | **New code only for the new turn** (§4) | supporting both turns is double work; the live persona already runs on the new one |
 | 29 | **The old turn is removed on three conditions at once:** numbers no worse, a blind comparison of 70 to 30, a week with no rollback (§4) | each one alone was misleading: numbers do not see taste; a blind rating already put the new turn higher while live it was worse; a week with no rollback does not catch a rare breakage. A 70 to 30 margin so that the win is clear, not noise |
 | 34 | **"Numbers no worse" is counted on the numbers common to both turns** (§4) | the old turn has no thought: "requests heard" and "decided" cannot be counted for it, and adding log fields to the old turn is forbidden by decision 26 |
-| 36 | **The new turn becomes the default after the first step with a new capability, before the old one is removed** (§18, step 3a) | new code is written only for the new turn; while the old one is the default, demo personas and new users live on a turn that gets nothing new |
+| 36 | **The new turn becomes the default after step 4, before the old one is removed** (§18, step 4a) | new code is written only for the new turn; while the old one is the default, demo personas and new users live on a turn that gets nothing new. Not before step 4: until then new users would get the known v2 breakages (`"#29"`, "promised and did not send") |
 
 ### Memory and the boundary between chats
 
@@ -717,6 +729,7 @@ are not repeated here — they stand in their sections.
 | 21 | **Memory is a facts table, and code feeds it into the turn** (§8) | about twenty stores, written by appending and retelling: an error removed from one stays in two others. She almost never calls search herself |
 | 31 | **Memory is built after steps 3–5** (§18) | the facts table needs intents to know what to remember |
 | 32 | **Semantic search only by measurement** (§8) | first we count how often word search finds nothing; few misses — it is not needed |
+| 38 | **The private chat is not closed off from groups until the memory step** (§9) | better to see what she let slip and what triggered it, and fix the cause, than to close it with a blunt rule and not see it. The hard boundary — keys, secrets, private paths — always holds |
 
 ### Initiative, plugins, scheduler
 
@@ -737,8 +750,9 @@ are not repeated here — they stand in their sections.
 | 25 | **A task waits for the step it rests on** | done earlier, it lands on the old design and is redone later; a separate argument "is this a feature or the foundation" is not needed |
 | 27 | **Docs do not go stale** (§17) | new code is written from a stale document — this is worse than no document. A person should not have to remind: a test catches a mismatch with the code, and docs are checked at every release, including a patch |
 | 35 | **An urgent fix goes out at once; version marks catch up by the next release** (§17) | security and data loss do not wait for rereading all the docs; the check is not lost, it moves to the next release |
+| 37 | **A failed safety filter stops the reply; any other failed hook counts as returning nothing** (§14) | a leak filter that fails open would let out what it was meant to hold back; silence shows in the log and gets fixed, a leak cannot be taken back. Other hooks must not drop the whole turn |
 
-Decisions 18 and 23–36 were taken on 2026-12-21, the rest earlier. A dash in the "Why" column — the reason is not
+Decisions 18 and 23–38 were taken on 2026-12-21, the rest earlier. A dash in the "Why" column — the reason is not
 written down.
 
 ---

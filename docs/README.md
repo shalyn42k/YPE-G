@@ -2,10 +2,12 @@
 
 **English** | [Русский](README.ru.md)
 
+*Checked against version 0.5.3.*
+
 A Telegram character that texts like a real person: its own personality, writing style, memory and a day outside the chat.
 Works with any model, cloud or local.
 
-Version 0.5.2, early: it runs every day with a live persona, but the plugin API and the persona format may still
+Version 0.5.3, early: it runs every day with a live persona, but the plugin API and the persona format may still
 change — breaking changes are marked in the [changelog](../CHANGELOG.md).
 
 <!-- ![A chat with the character in Telegram](../assets/preview.png) -->
@@ -43,7 +45,7 @@ In `settings.json`:
 - `models.chat` — the model (DeepSeek via OpenRouter by default). All providers: [setup guide → Models](setup.md#models).
 
 In `.env`: the model key (e.g. `OPENROUTER_API_KEY`) and Telegram access, one of two:
-- **chat bot** (`telegram.mode: "bot"`, default): `BOT_TOKEN` from @BotFather. The simplest option.
+- **chat bot** (`telegram.mode: "bot"`, as in the template): `BOT_TOKEN` from @BotFather. The simplest option.
 - **userbot** (`telegram.mode: "userbot"`) — a separate real account: shows "typing", searches GIFs and stickers, changes
   its avatar. Telegram may ban an account run by a program, so use one you don't mind losing, not your own.
   Needs `TG_API_ID`/`TG_API_HASH` from my.telegram.org and a one-time login:
@@ -88,7 +90,7 @@ With all plugins off the persona is still itself, just simpler.
 - 🖼 **Gallery**, 📸 **New photo**, 🎭 **Stickers & GIFs**, 😂 **Memes & humor**
 - 💞 **Relationship stages**, 💢 **Grudges**, 🤞 **Promises**, 💭 **Own ideas** — relationship, grudges and the persona's opinion of itself
 - 🎙 **Learning** — fine-tuning the persona's voice: rating its lines by how you answer them, and "/так" with the right answer (reply to its message)
-- ✏️ **Editor** — a second pass over the reply before sending
+- ✏️ **Editor** — a second pass over the reply before sending (turn v1)
 - 🧰 **Work** — your files and notes
 - 🔪 **Yandere mode**, 🥚 **Easter eggs**, 🎭 **Switch persona**
 
@@ -149,6 +151,8 @@ python -m tools.builder manner <persona folder>             writing-style number
 ```
 
 In Docker: `docker compose run --rm ypeg …`.
+
+In the chat (owner, private): `/menu` — the menu; `/new` — a new session; `/restart` — a new session and clean memory (with a copy); `/forget HH:MM–HH:MM [date]` — erase a period ([setup guide](setup.md#settingsjson)); `/так <right answer>` as a reply — teach the persona (Learning).
 
 ## Documentation
 
