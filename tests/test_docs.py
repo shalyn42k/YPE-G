@@ -187,7 +187,7 @@ def test_every_doc_has_a_current_version_mark():
 
 def test_daggers_stand_where_the_test_checks():
     sec = section2(ROOT)
-    for needle in ("knows six†", "imports each way)", "Layer exceptions: "):
+    for needle in ("knows six†", "imports each way)", "Layer exceptions: ", "Loaders by name: "):
         assert needle in sec, needle
     assert "checked by `tests/test_docs.py`" in sec
 

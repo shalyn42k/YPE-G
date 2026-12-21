@@ -21,6 +21,12 @@ GATE = "§2: core/* imports Gate from app.engine"
 TOOLS = "§2: core/debug/panel_build.py imports tools.builder"
 FOUND = "found by the layer test, 22.12"
 
+# Loaders by name: the module name comes from a variable, so the test cannot read it (§2). The number is in §2.
+LOADERS = {
+    ("app/plugins.py", "import_module"),    # plugins by the name in plugin.json
+    ("app/skills.py", "import_module"),     # skills and tools of a package, found by walking it
+}
+
 # (importing file, imported module) -> where it is written. The number of entries is the "layer exceptions" number
 # of §15 and is written in §2; it may only go down.
 EXCEPTIONS = {
@@ -76,6 +82,29 @@ def imports_of(rel: str, tree: ast.AST) -> list[tuple[int, str]]:
     return out
 
 
+LOADER_CALLS = ("import_module", "__import__")
+
+
+def _loader_calls(tree: ast.AST):
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Call):
+            name = getattr(n.func, "id", getattr(n.func, "attr", ""))
+            if name in LOADER_CALLS and n.args:
+                yield n, name
+
+
+def string_imports_of(tree: ast.AST) -> list[tuple[int, str]]:
+    """Modules named by a string literal in importlib.import_module("x") / __import__("x")."""
+    return [(n.lineno, n.args[0].value) for n, _ in _loader_calls(tree)
+            if isinstance(n.args[0], ast.Constant) and isinstance(n.args[0].value, str)
+            and n.args[0].value.split(".")[0] in TOP]
+
+
+def dynamic_loaders_of(rel: str, tree: ast.AST) -> set[tuple[str, str]]:
+    """(file, call) where the module name is not a literal: the test cannot see what is loaded."""
+    return {(rel, name) for n, name in _loader_calls(tree) if not isinstance(n.args[0], ast.Constant)}
+
+
 def _under(mod: str, prefixes) -> bool:
     return any(mod == p or mod.startswith(p + ".") for p in prefixes)
 
@@ -116,24 +145,38 @@ def all_imports(root: Path):
     for top in TOP:
         for p in sorted((root / top).rglob("*.py")):
             rel = p.relative_to(root).as_posix()
-            for line, mod in imports_of(rel, ast.parse(p.read_text(encoding="utf-8"))):
+            tree = ast.parse(p.read_text(encoding="utf-8"))
+            for line, mod in imports_of(rel, tree) + string_imports_of(tree):
                 if mod.startswith("tools."):    # one entry per package: tools.builder, not each of its modules
                     mod = ".".join(mod.split(".")[:2])
                 found.setdefault((rel, mod), []).append(line)
     return found
 
 
+def loaders(root: Path) -> set[tuple[str, str]]:
+    out = set()
+    for top in TOP:
+        for p in sorted((root / top).rglob("*.py")):
+            out |= dynamic_loaders_of(p.relative_to(root).as_posix(), ast.parse(p.read_text(encoding="utf-8")))
+    return out
+
+
 def violations(root: Path) -> dict[tuple[str, str], str]:
     return {k: r for k in all_imports(root) if (r := broken_rule(*k))}
 
 
-def check(root: Path, exceptions=EXCEPTIONS) -> list[str]:
+def check(root: Path, exceptions=EXCEPTIONS, known_loaders=LOADERS) -> list[str]:
     """Messages: imports that break a rule outside the list, and list entries that are not needed any more."""
     found = violations(root)
     msgs = [f"{f}: imports {m} — {r}; not in EXCEPTIONS (docs/architecture.md §2)"
             for (f, m), r in found.items() if (f, m) not in exceptions]
     msgs += [f"{f}: EXCEPTIONS entry for {m} is not needed any more — delete it and lower the number in §2"
              for (f, m) in exceptions if (f, m) not in found]
+    real = loaders(root)
+    msgs += [f"{f}: {c}() with a name that is not a literal; not in LOADERS (docs/architecture.md §2)"
+             for f, c in sorted(real - known_loaders)]
+    msgs += [f"{f}: LOADERS entry for {c} is not needed any more — delete it and lower the number in §2"
+             for f, c in sorted(known_loaders - real)]
     return msgs
 
 
@@ -147,6 +190,14 @@ def test_exceptions_count_matches_section_2():
     assert m, "docs/architecture.md §2: the line '**Layer exceptions: N**' is missing"
     assert int(m.group(1)) == len(EXCEPTIONS), (
         f"docs/architecture.md §2 says {m.group(1)} layer exceptions, tests/test_architecture.py has {len(EXCEPTIONS)}")
+
+
+def test_loaders_count_matches_section_2():
+    text = (ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
+    m = re.search(r"\*\*Loaders by name: (\d+)\b", text)
+    assert m, "docs/architecture.md §2: the line '**Loaders by name: N**' is missing"
+    assert int(m.group(1)) == len(LOADERS), (
+        f"docs/architecture.md §2 says {m.group(1)} loaders by name, tests/test_architecture.py has {len(LOADERS)}")
 
 
 def _copy_tree(tmp_path: Path) -> Path:
@@ -165,6 +216,24 @@ def test_planted_import_in_a_plugin_is_caught(tmp_path):
     target.write_text("from core.chat import facts\n" + target.read_text(encoding="utf-8"), encoding="utf-8")
     msgs = check(tree)
     assert len(msgs) == 1 and "plugins/eggs/eggs.py" in msgs[0] and "core.chat" in msgs[0], msgs
+
+
+def test_planted_string_import_in_a_plugin_is_caught(tmp_path):
+    tree = _copy_tree(tmp_path)
+    target = tree / "plugins" / "eggs" / "eggs.py"
+    target.write_text('import importlib\nimportlib.import_module("core.chat")\n' + target.read_text(encoding="utf-8"),
+                      encoding="utf-8")
+    msgs = check(tree)
+    assert len(msgs) == 1 and "plugins/eggs/eggs.py" in msgs[0] and "core.chat" in msgs[0], msgs
+
+
+def test_new_loader_by_name_is_caught(tmp_path):
+    tree = _copy_tree(tmp_path)
+    target = tree / "core" / "life" / "busy.py"
+    target.write_text("import importlib\nimportlib.import_module(NAME)\n" + target.read_text(encoding="utf-8"),
+                      encoding="utf-8")
+    msgs = check(tree)
+    assert len(msgs) == 1 and "core/life/busy.py" in msgs[0] and "LOADERS" in msgs[0], msgs
 
 
 def test_exception_that_is_not_needed_is_caught(tmp_path):
@@ -187,3 +256,4 @@ def test_rules_on_small_cases():
     assert broken_rule("app/engine.py", "app.config") is None
     assert broken_rule("app/channels/x.py", "app.engine") is not None
     assert broken_rule("app/llm/x.py", "app.llm.base") is None
+    assert string_imports_of(ast.parse('importlib.import_module("plugins.x")\n__import__("os")\nf(a)')) == [(1, "plugins.x")]

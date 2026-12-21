@@ -144,7 +144,10 @@ in `plugin.json` — never by import.
 `core/life/nightly.py`, `core/chat/flirt.py`, `core/life/grudge.py`, `core/chat/feedback.py`, `core/chat/notes.py`,
 `core/debug/panel.py`, `core/chat/gallery.py`). `core/chat` and `core/life` import each other (12† imports each way).
 The layer test `tests/test_architecture.py` reads every import in `app/`, `core/`, `plugins/` and `tools/` with `ast`
-and checks it against the table above. It fails if an import breaks a rule and is not in its exception list, and if a
+and checks it against the table above; it reads the "May import" column strictly. A module named by a string literal in
+`importlib.import_module("…")` or `__import__("…")` is checked like an import. The limit: when the name comes from a
+variable the test cannot see what is loaded, so such places are listed by hand (**Loaders by name: 2†** — `app/plugins.py`,
+`app/skills.py`). It fails if an import breaks a rule and is not in its exception list, and if a
 list entry is not needed any more. A number or list marked † in this section is checked by `tests/test_docs.py`
 (counted from the code; "~N" has a tolerance of 10 %); when that test fails, fix the number here or the code, not the
 test.
