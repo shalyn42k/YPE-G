@@ -16,6 +16,11 @@ def thought(**kw):
     return ChatResult(json.dumps({**base, **kw}, ensure_ascii=False), [], "x:y")
 
 
+def test_parse_thought_answer_with_hash():
+    """«#29» в answer не роняет ход (проверка снимала «#», int() — нет)."""
+    assert parse_thought('{"form": "text", "answer": ["#29", 30]}')["answer"] == [29, 30]
+
+
 async def test_v2_thinks_then_says(tmp_path):
     eng, ch = make(tmp_path, [thought(), ChatResult("давай давай распиши подробнее", [], "x:y")], extra=V2)
     (tmp_path / "persona" / "реакции.md").write_text("## пошлит / двусмысленность\nсмущаю его\n")

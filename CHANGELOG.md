@@ -1,6 +1,7 @@
 # Изменения
 
 ## Дальше (не выпущено)
+- Мысль с `"answer": ["#29"]` больше не роняет ход: `#` снимается и при разборе, и при `int()`.
 - Зависимости: нижние границы pytest 9.2, pytest-asyncio 1.5, pillow 13, faster-whisper 1.2.1, anthropic 2.22; в CI `actions/checkout@v7`, `actions/setup-python@v7`. Dependabot шлёт запросы в `dev`, мелкие обновления — пачкой.
 
 ## 0.5.3 — 2026-12-21

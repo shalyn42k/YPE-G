@@ -135,7 +135,7 @@ def parse_thought(text: str) -> dict:
     t = {k: raw[k] for k in THOUGHT_KEYS if k in raw}
     if t.get("form") not in FORMS:
         t["form"] = "text"
-    t["answer"] = [int(x) for x in (t.get("answer") or []) if str(x).lstrip("#").isdigit()] if isinstance(t.get("answer"), list) else []
+    t["answer"] = [int(str(x).lstrip("#")) for x in (t.get("answer") or []) if str(x).lstrip("#").isdigit()] if isinstance(t.get("answer"), list) else []
     rt = str(t.get("reply_to") or "").lstrip("#")
     t["reply_to"] = int(rt) if rt.isdigit() else None
     nd = t.get("need")
