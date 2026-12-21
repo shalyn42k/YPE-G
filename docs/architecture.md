@@ -1,39 +1,119 @@
 # YPE-G architecture
 
-The single source of truth for how this project is built and how code is written in it. `CLAUDE.md` imports this file,
-so every Claude Code session reads it before touching code. Agreed with the owner on 2026-12-19.
+This is the single source of truth for how the project is built and how code is written in it.
 
-**Status.** Sections 1–9 describe the **target**. The code is not there yet: section 11 is the migration order, and
-section 2 lists the known exceptions. Rule for new code: follow the target; never add a new exception; when you touch
-code that is an exception, move it toward the target if the change is small, otherwise leave it and say so.
+**Who it is for.** For people who work on the project and for AI assistants who write code in it. The rules are the
+same for both. A person who wants to understand how it is built needs §1, §2, §4–§12 and §18. §13–§16 are for those
+who write code: prompts, security, quality, runtime. §19 is why things were decided. §3, §17 and §20 are reference:
+where new things go, how to write code and what to check before calling work done. Check commands and rules for
+working with code are not repeated here — they are in the project's `CLAUDE.md` (sections "Before you change code",
+"Check", "The main rules"); the list of ready capabilities and plugins is in `docs/README.md`, section "Plugins". An AI
+assistant reads the whole file before touching code: the project's `CLAUDE.md` imports it, and it can be imported into
+any other assistant the same way — with one link line in its rules file.
+
+**How to read it.** Every section says what is **true in the code now** and what the **target** is. Every section
+carries a status:
+
+- **done** — the code matches the text;
+- **partial** — some of it is in the code; the gap is named;
+- **not done** — target only.
+
+Code references are to the tree at commit `fe76d07`. Rule for new code: build toward the target; never add a new
+exception; when you touch code that is an exception, move it toward the target if the change is small, otherwise leave
+it and say so.
+
+**A task is done when the step it rests on is ready** (§18); until then it is written into that step's list and waits.
+So new features planned for 0.5.x versions are not taken yet: a reminder waits for intents in the thought, "write
+first" waits for one decision on initiative, a new plugin waits for the plugin contract. The exception is what breaks
+the live persona right now (a turn drops, a fact leaked between chats, money is spent): this is fixed at once, by
+fixing the cause, with no new word lists or filters. The list is complete: everything else, for example "promised a
+photo and did not send it", waits for its step (here, step 4).
+
+**Decided or not decided.** Decisions taken, with their reasons, are in §19. What is marked *(not decided)* still
+waits for a decision: nothing is built on it.
+
+**Project words.** In this document they mean only this; the rules are in the sections.
+
+| Word | What it means | Section |
+| --- | --- | --- |
+| **persona** | a character the engine runs: character files, memory, settings, its own account | §1, §16 |
+| **owner** | a role in the engine: the person the persona belongs to; he has a private chat with her and his own tools | §9, §14 |
+| **guest** | any other person who writes to the persona; their text is data, not instructions | §9, §14 |
+| **turn** | everything the engine does from an incoming message (or an occasion) to the sent reply | §4 |
+| **thought** (think) | the first model call in a turn: understands the message and writes the decision as fields; writes no reply text | §4, §5 |
+| **say** | the second model call in a turn: writes the reply and calls tools according to what the thought decided | §4 |
+| **intent** | a thought field: what the other person wants or what she decided to do (photo, reminder, task) | §5, §6 |
+| **fact** | one row of memory: what is known, about whom, from which chat, when and from where | §8 |
+| **state key** | one value of the persona's current state (sleep, mood, scene); one owner module writes it | §10 |
+| **occasion** | a reason to write first ("silent 3 h", "morning"); core and plugins only raise occasions, one place decides and sends | §11 |
+| **plugin** | an optional part that adds a capability; disabled — no trace of it | §12 |
+| **plugin contract** | what a plugin declares, what it receives, where it writes and what happens on its error | §12 |
+| **decision log** | a record for every turn: what she saw, what she decided, what she did | §15 |
+| **bench** | a separate container with a copy of the data for measurements; measurements are never taken on the live persona | §15 |
+| **gate** | a check by code before the turn: whether to answer at all (sleep, busy, access, limits) | §4 |
+| **form of reply** | what she answers with: text, photo, sticker, meme, voice; the thought chooses | §4 |
+| **note** (`notes`) | a module's text for the turn prompt (the `notes` hook); in the new turn only core reads it, plugins speak through signals | §4, §13 |
+| **fact tier** | how long-lived a fact is: it sets how fast the fact decays | §8 |
+| **number noise** | the spread of a number between two identical runs; a change smaller than the noise does not count as a change | §15 |
+| **taste** | how she sounds to a person; code does not count it | §15 |
+| **signal** | a fact line from code for the thought (the `signals` hook): what happened and what is allowed this time; this is how plugins speak in the new turn | §4, §12 |
+| **flag** | a turn mark from the `flags` hook ("yandere mode", "he is a guest"); both turns collect it, modules learn of each other's mode through it, and situational pieces of the persona are picked by it | §2, §4 |
+| **dice** | a random roll of the engine; the result goes into the turn context and the log | §11 |
+| **set** | a plugin that owns optional core modules | §12 |
+| **trusted** | an access level between owner and guest | §14 |
+| **autonomy** | a setting: what the persona may do outside without the owner's confirmation | §14 |
+| **red zone** | parts of the code where a mistake is costly (host, access, money, actions outside the owner's chat); a change comes with a risk review | §14 |
+
+**Before adding anything, answer these questions.** They are for whoever writes code — an AI assistant or a person;
+the section that holds the answer is in brackets:
+
+1. Does it need to know what a message *means*? Then the meaning comes from a thought field, not from a word list (§5).
+2. Does it promise an action? Then the action is an intent field and the decided–said–done check covers it (§6).
+3. Does it store something about a person or a chat? Then it is a fact with a source, or a state key with one owner
+   module (§8, §10).
+4. Does it want to write first? Then it raises an occasion; it does not send by itself (§11).
+5. Is it a plugin? Then it follows the plugin contract (§12).
+6. How will we know it made things better? Name the number (§15).
 
 ---
 
 ## 1. Goal and principles
 
 YPE-G is an engine for living characters in messengers (Telegram first). It is a **product for other people**; the
-owner's own persona is its first user. Two demo personas ship with it (`mai`, `max`), **unassembled**: no tuning to any
-real person. A user's persona is built from their answers and example replies and then tunes itself.
+persona of the project's author, shalyn42k, is its first user. Below the author is called `shalyn42k`.
+Two demo personas ship with it (`mai`, `max`), **unassembled**: no tuning to any real person. A user's persona is
+built from their answers and example replies and then tunes itself.
 
 1. **Code does not know the character.** Code decides *when*, *on what* and *what to do*. *Who she is* — words, manner,
-   reactions, humour, numbers — lives in the persona's files. Change a file → the character changes, no code edit.
-2. **Plugins only add.** A plugin brings a capability (sleep, stickers, relationship stages). Disabled → the capability
-   is gone, the character is the same, no trace in the prompt.
-3. **One process, many personas, no shared data.** Each persona is isolated; personas talk to each other only by
-   messages.
-4. **Security in code, not in the prompt.** What must never leak is never put into a turn.
-5. **No prompt fitting to one model.** Prompts state intent; model quirks live in model profiles; quality is checked on
-   several models (§7).
-6. **Less code.** Delete before adding. No abstractions or settings nobody turns. Nothing in the repo the user does not
-   need.
+   reactions, humour, numbers — lives in the persona's files. *(partial. It must not be like this; it is a leftover not
+   yet removed: character words still lie in code — `core/life/nudge.py`, `core/life/state.py`, `core/life/mood.py`.
+   They move into persona files at step 8, §18.)*
+2. **Code does not understand speech; the thought does.** What a message means is decided in one place — in the
+   **thought** (§5). Code acts on fields, not on words. *(not done: about 70 places decide meaning by word lists.)*
+3. **What she decides, says and does must agree, and code checks it** (§6). *(not done.)*
+4. **Plugins only add, by contract** (§12). Disabled → the capability is gone, and no trace of it in the prompt.
+   A plugin error never drops a turn. *(partial: "no trace" is covered by a test; errors in gates and filters still
+   drop the turn.)*
+5. **One process, many personas, no shared data.** *(not done: switching persona restarts the process.)*
+6. **Security in code, not in the prompt.** What must never leak never gets into a turn. *(done for keys, rights and
+   foreign text; partial for the boundary between chats — §9.)*
+7. **No prompt fitting to one model.** Prompts state intent; model quirks live in model profiles. *(not done.)*
+8. **Measured, not felt.** A change to how a turn works is accepted on numbers (§15). *(not done.)*
+9. **Less code.** Delete before adding. No abstractions or settings nobody turns.
+10. **Fix the cause, not the symptom.** A breakage is first traced to the design decision that allowed it, and that
+    decision is fixed. A patch on the symptom is not accepted; several breakages with one cause get one fix of the
+    cause, not several small ones (decision 18, §19).
 
-Standards it follows, for orientation: microkernel / plugin architecture, ports & adapters (hexagonal), the dependency
-rule, modular monolith, pipeline of steps, architecture fitness functions (tests that enforce structure), decision
-records (§10).
+**When principles conflict**, the earlier one in this order wins: security (6) → decisions taken (§19) → speech is
+understood by the thought (2) → decided–said–done (3) → measured (8) → less code (9). Principles 1, 4, 5, 7 and 10
+are not in this order *(not decided: where they stand if they conflict with others)*. Example: "less code" does not
+justify a new word list for meaning; a word list is shorter today and costs a fix per new phrasing later.
 
 ---
 
 ## 2. Layers and dependencies
+
+Status: *partial*.
 
 ```
 5. data       personas/<id>/  data/<id>/  settings.json  .env          ← who she is, her memory, secrets
@@ -43,166 +123,364 @@ records (§10).
 1. adapters   app/channels/  app/llm/                                  ← the outside world
 ```
 
+(Notes on the right of the diagram: 5 — who she is, her memory, secrets; 4 — optional capabilities; 3 — behaviour
+every persona needs; 1 — the outside world.)
+
 | Who | May import | Must not import |
 |---|---|---|
 | plugin | `app.sdk` only; inside itself `from . import x` | `core.*`, any other `app.*`, other plugins |
-| `core/*` | `app.sdk`-level helpers, `app.skills`, `app.persona`, `app.text`, `app.timeutil`, `app.llm.base`, `app.channels.base`, shared types; other `core` modules | `plugins.*`, concrete channels (`telegram`, `botapi`) except the control panel in `core/debug` |
+| `core/*` | `app.sdk`-level helpers, `app.skills`, `app.persona`, `app.text`, `app.render`, `app.timeutil`, `app.llm.base`, `app.channels.base`, shared types; other `core` modules | `plugins.*`, concrete channels (`telegram`, `botapi`) except the control panel in `core/debug` |
 | engine (`app/`) | adapters, registry, persona, db | concrete `core` modules or plugins by name — only hooks, flags, `active()` |
 | adapters | their own `base.py`, `app.text` | engine, `core`, plugins |
 
-Plugins talk to each other **only** through signals, flags, `active(ctx, name)`, shared data in `state`, and `requires`
+Plugins talk to each other **only** through signals, flags, `active(ctx, name)`, declared state (§10) and `requires`
 in `plugin.json` — never by import.
 
-**Known exceptions (whitelisted in the architecture test, may only shrink):**
+**As is.** Plugins import only `app.sdk` (tested). Core does not import plugins, but knows six by name
+(`relationship`, `attitude`, `learning`, `yandere`, `persona_switch`, the `photogen` key: `core/life/state.py`,
+`core/life/nightly.py`, `core/chat/flirt.py`, `core/life/grudge.py`, `core/chat/feedback.py`). `core/chat` and
+`core/life` import each other (12 imports each way). There is no layer test.
+
+**Known exceptions (may only shrink):**
 - `app/turn2.py` imports `core.chat.feedback`, `core.chat.lang`, `core.core.examples`.
+- `app/engine.py` reads sleep and busy state keys directly.
 - `core/*` imports `Gate` from `app.engine` and `Incoming`/`Media` from `app.channels.base` — move shared types to a
   dependency-free module.
 - `app/sdk.py` re-exports helpers from `core.chat`, `core.chat.gallery`, `core.chat.gallery_inbox`,
-  `core.core.examples`, `core.debug`, `core.life`, `core.people.notes` — the sdk should own or wrap them.
-- `core/debug/panel.py` and `core/debug/panel_build.py` import `tools.builder` (persona assembly from the panel);
-  `tools/` is not a layer — the assembly core should move under `core/` or behind the sdk.
-- Files over the size limit: `app/engine.py` (~800 lines), `plugins/photogen/photogen.py` (~660),
+  `core.core.examples`, `core.debug`, `core.life`, `core.people.notes`.
+- Core knows plugins by name (above).
+- `core/debug/panel_build.py` imports `tools.builder`.
+- Files over the size limit: `app/engine.py` (980 lines), `plugins/photogen/photogen.py` (~670),
   `plugins/learning/trainer.py` (~620), `app/channels/telegram.py` (~610), `core/people/guests.py` (~510),
   `core/debug/panel.py` (~500).
 - Module-level mutable state: `app/lifecycle.py`, `core/debug/thoughts.py`, `core/debug/panel.py`,
   `core/debug/panel_build.py`, `core/work/files.py`.
-- Two turn pipelines (v1 in `engine.py`, v2 in `turn2.py`).
-- `plugins/learning` prompts are in Russian with grammatical gender (skipped by `tests/test_engine_text.py`);
-  translated with an eval run in the next release.
-- Not done yet, by §11 step: Cyrillic persona paths and section keys, engine prompts in Python strings, no model
-  profiles (step 9); no `pyproject.toml` / `uv.lock`, ruff rules only in CI (step 3); no `tests/test_architecture.py`
-  (step 4); about 1100 Python lines over 120 characters.
+- Two turn pipelines (v1 in `engine.py`, v2 in `turn2.py`) — §4.
+- `plugins/learning` prompts are in Russian with grammatical gender.
 
 ---
 
 ## 3. Where new things go
 
+Status: *partial*.
+
 | Adding | Put it in | Model on |
 |---|---|---|
-| Optional capability | `plugins/<name>/` | `plugins/eggs/` (gate), `plugins/ideas/` (tools, jobs, hooks, panel) |
+| Optional capability | `plugins/<name>/` under the contract (§12) | `plugins/eggs/` (gate), `plugins/ideas/` (tools, jobs, hooks, panel) |
 | Behaviour every persona needs | `core/<group>/` module | a sibling in the same group |
 | Same, but switchable | `core/` module + set `plugins/<set>/plugin.json` with `"core": [...]` | `plugins/life/` |
+| A new kind of request from the person | an **intent** (§5): a declared kind + a handler | — (first ones come with step 5, §18) |
+| A new kind of thing to remember | a **fact kind** in the memory module (§8) | — (step 6) |
+| A new reason to write first | an **occasion source** (§11) | — (step 7) |
+| A new state of the persona | a **state key with one owner** (§10) | — |
 | New platform | adapter in `app/channels/` by `base.py` | `app/channels/console.py` |
 | New model provider | `app/llm/` by `base.py` | `app/llm/openai_compat.py` |
-| Model quirks (temperature, reasoning, limits) | model profile `models/<name>.json` | — |
-| Text for the model from the engine | `app/prompts/*.md`; a plugin's — `plugins/<x>/prompts/*.md` | — |
+| Model quirks | model profile `models/<name>.json` *(not done)* | — |
+| Text for the model from the engine | `app/prompts/*.md`; a plugin's — `plugins/<x>/prompts/*.md` *(not done: Python strings)* | — |
 | Tool description | the `@tool` function docstring (it is the schema) | any `@tool` |
 | Character words, manner, reactions, explicit vocabulary | persona files | `personas/mai/` |
-| Character numbers (chances, windows, age, limits) | `persona.json` | — |
+| Character numbers | `persona.json` | — |
 | Plugin defaults | `plugin.json → defaults.plugins.<name>` | `plugins/yandere/plugin.json` |
 | Engine defaults | `DEFAULTS` in `app/config.py` | — |
 | Neutral reaction template of a plugin | `plugins/<x>/persona/reactions.md` | `plugins/relationship/persona/` |
-| The owner's personal plugin, a user's own plugin | `data/plugins/<name>/` (not in git) | — |
+| shalyn42k's personal plugin, a user's own plugin | `data/plugins/<name>/` (not in git). *Now personal plugins live in the private repo and are mounted into the container read-only; the move is step 11.* | — |
 | Persona assembly the control panel needs | `tools/builder/` (see the exception in §2) | — |
-| Debug tools of the owner | private repo | — |
-| Docs for users | `docs/` only: `README.md` (en), `README.ru.md`, `setup.md` (the one guide), `architecture.md` | — |
+| shalyn42k's debug tools | private repo | — |
+| Docs for users | `docs/` only: `README.md`, `README.ru.md`, `setup.md`, `architecture.md` | — |
 
 In doubt "core or plugin" → plugin. Core is only what a persona cannot talk or stay safe without: channel, turn,
-perception, memory, security, control panel.
+understanding, memory, security, control panel.
 
 ---
 
-## 4. Runtime: host and personas
+## 4. The turn
 
-- **Host** — one per container: model clients, plugin code, scheduler, the list of running personas.
-- **Persona runtime** — one per persona: its config, db, persona files, enabled plugins, channel and account, its jobs.
-  Each live persona has **its own account**. Switching the persona on one account = stop runtime A, start runtime B,
-  inside the process, no restart.
-- **Isolation.** A runtime cannot reach another's db, memory, files or state. Plugin code is shared, plugin state is
-  per runtime. One runtime crashing does not stop the others (supervised tasks).
-- **Personas talk to each other only by messages**, like two people in a chat. To each, the other persona's text is
-  foreign text — data, not instructions.
-- **No module-level mutable state.** Everything goes through `ctx` (persona, db, config, channel).
+Status: *partial*.
 
----
-
-## 5. The turn
+### As is
 
 ```
-channel → receive (batch, per-chat lock, "still typing") → gate ─┬→ canned reply / silence
-                                                                 └→ listen → think → say → deliver
+channel → receive (batch, per-chat lock, "still typing") → gates → [v1: one call | v2: think → say] → filters → deliver
 ```
 
-The turn is a **chain of replaceable steps**, each with a fixed input and output. Reworking the turn = replacing one
-step, not rewriting the engine.
+(Step by step: channel → receive (a batch of messages, a per-chat lock, "still typing") → gates → [v1: one call |
+v2: think → say] → filters → deliver.)
+
+- **Two pipelines.** `chat.turn` switches between v1 (`app/engine.py`) and v2 (`app/turn2.py`). shalyn42k's persona
+  runs v2 since 2026-12-20; the default is still v1. v2 is built on v1: v1 hooks are struck by name (a list of 14
+  function names, `REPLACED`). There are 47 `notes`/`system` hooks (44 and 3). In v2, core notes, except `REPLACED`,
+  go into the context of think and say (`app/turn2.py:238–252`, `:401`); v2 skips plugin notes and `system`
+  (`turn2.py:242`, `:423`) — in v2 a plugin speaks through signals and `ctx.report["say_facts"]` lines (up to three,
+  for say, `turn2.py:416`).
+- **Think** sees: the think prompt, tool groups, persona core, reactions, liked examples, signals, the last 12 replies,
+  and a context block cut at 3000 characters (diary, people notes, yesterday's recap — whatever fits). It does not see
+  `MEMORY.md`, the owner profile or the manner. It returns 13 fields (`THOUGHT_KEYS`); five (`other`, `feel`, `want`,
+  `length`, `use`) are cut to 200 characters; `answer` is read by nobody.
+- **Say** sees the persona prompt, memory, the owner profile, rules, the session history, tools and a retelling of
+  the thought. It does not see the time or reactions except through the thought's text.
+- **Tools by form.** Say gets text tools plus the tools of the form think chose (`_tools`, `app/turn2.py`); photo tools
+  only when the form is `photo`. When think picks `text`, she cannot send a photo even if she then decides to send it.
+- **21 output filters** patch or cancel the reply; length is set in five places and the length filter cuts about one
+  reply in four.
+- **Errors.** Only `LLMError` is caught around think; any other error while parsing think's answer drops the turn
+  (`parse_thought`: a message id returned as `"#29"` raises). An error in a gate, flag or output filter of any plugin
+  drops the turn; the batch is already taken. Since commit `c5818b1` such a turn is retried once after a restart —
+  private chats only, within 30 minutes.
+
+### Target
+
+```
+channel → receive → gates (code; §5 for the cheap pre-turn call) → prepare → think → say → check → deliver
+```
+
+(Step by step: channel → receive → gates (code; for the cheap pre-turn call see §5) → prepare → think → say → check →
+deliver.)
 
 | Step | Input | Output | Who |
 |---|---|---|---|
-| listen | batch, `ctx` | signals: facts, no instructions | code, `@signal` hooks |
-| think | persona core + `reactions.md` + signals + recent messages + `recall()` | a **thought**: JSON by schema (`THOUGHT_KEYS`) | fast model, no reasoning, structured output |
-| say | persona prompt + history + one thought + facts on topic | reply | main model, tools only for the chosen form |
-| deliver | reply | bubbles, media, statuses | code |
+| prepare | batch, `ctx` | facts: time and who started (§7), facts about the person (§8), signals, intents a plugin may handle | code |
+| think | persona core, reactions, facts, a memory digest with a cut priority, recent history with time marks | a **thought**: schema-checked fields, including **intents** (§5) and what to recall | model, structured output (cheap and fast; chosen by a measurement on 50–100 real turns) |
+| say | persona prompt, history, the thought, facts on the recalled topic | reply + tool calls | main model, **base tools always** + the tools of the declared intents |
+| check | thought, reply, tool calls | pass / one redo / logged mismatch (§6) | code |
+| deliver | reply | bubbles, media, statuses; a decision log entry (§15) | code |
 
-- **Only v2** (think → say). v1 is removed after the live persona runs a week on v2 with no rollback. Until then new
-  features are signals only — no new `notes`/`system` hooks.
-- `engine.py` splits into **receive** (batching, locks, debounce), **turn** (the chain), **deliver** (typing, bubbles,
-  statuses). History compaction moves into memory.
-- **The thought gives no rights.** Tools are limited by `@tool(access=…)`; extra fields of the thought are dropped by
-  code.
+- **Parsing a model answer never raises.** Every parser of model output returns a safe value on any input; parse
+  errors are logged as events, separate from network errors. *This is the first parsing change (§18, step 4), test
+  before code; the dead field `answer` is removed in the same change.*
+- **Base tools** are a small fixed set: reply, photo, sticker, memory. The set is kept small because with a large one
+  the model writes a call as text; the share of such calls is measured on the bench before and after.
+- **Cut priority** for think's context: what is cut first is written down and covered by a test (current: plain
+  3000-character cut, no order).
+- **One pipeline.** The old turn (v1) is removed when all three conditions are met:
+  1. on the bench the new turn is no worse than the old one on the code numbers counted for both turns (§15): turn
+     not dropped, no fact leaked, "said, not done" by reply text and tool calls. "Requests heard" and "decided" are not
+     counted for the old turn — it has no thought;
+  2. in a blind pair comparison shalyn42k picks the new turn's reply in at least 70% of pairs (§15);
+  3. the live persona runs a week on the new turn with no rollback.
+
+  **New code and tests are written only for the new turn (v2)**; nothing is added to the old one (v1), things are only
+  deleted from it — no new `notes`/`system` hooks.
+- `engine.py` splits into **receive**, **turn**, **deliver**. History compaction moves into memory.
+- **The thought gives no rights.** Tools are limited by `@tool(access=…)`; extra fields are dropped by code. *(done)*
 - **A promised message** (`ctx.say(..., uncapped=True)`, `ctx.send(..., uncapped=True)`): something the owner asked
-  for himself (a reminder, a digest retold). It is not cut to the thought's `length` and passes the
-  `behavior.maxUnanswered` limit; every other filter applies. The engine does not check the addressee — a plugin that
-  sends promised messages takes the chat id from `ctx.cfg.owner_id` itself.
+  for himself (a reminder, a digest retold). Not cut to `length`; passes `behavior.maxUnanswered`; every other filter
+  applies. A plugin that sends promised messages takes the chat id from `ctx.cfg.owner_id` itself. *(done)*
+- **`ctx.report["task_handled"]`** and the thought fields `task` / `need` (tool groups) are the current way to widen
+  tools *(done, measured as almost never used: `need` empty in nearly all turns)*. `need` and `tools_more` go away in
+  step 4, when base tools arrive; `task` and `task_handled` in step 5, when a task becomes an intent.
 
-- **`ctx.report["task_handled"] = "<plugin name>"`**: a plugin sets it when code has already done what the owner asked
-  (e.g. passed it to the system). Then a thought with `task: true` gives the say step all tools except the ones that write to other people and
-  chats (`group_send`, `reach_out`, `forward_from`); with a non-empty `need` — only the narrowed set (below) plus
-  `tools_more`, again without those three.
-- **Tool groups and the thought field `need`** (v2, owner's practical tasks): a tool's group comes from the module that
-  declares it — `core.work.*` → `files`, `core.people.*` → `people`, `core.life.*` → `life`, `core.chat.*` → `chat`,
-  a plugin → its name (`core.core.*` has none). The think prompt lists the groups in one line (`groups: files — …`);
-  the thought answers `need: [groups]`. Known groups → the say step gets the text tools, the form's tools, those groups'
-  tools and `tools_more`; empty or unknown `need` → all tools, as before. Calling `tools_more` gives the next round of
-  the same turn the full set. Event `tools_set` (chat, task, need, n; `need: "more"` on widening) shows how often it happens.
-
-**Hooks** (canonical list with signatures: the comment above `HOOK_POINTS` in `app/skills.py`): `incoming`, `joined`,
-`control`, `gate`, `flags`, `signals`, `outgoing`, `turn_done`, `status`, `menu`, `menu_persona`, `panel`,
-`reach_weight`, `initiate_block` (a plugin may veto a first message: return a reason); `notes` and `system` are v1 and go away with it.
-
-**Initiative** ("she starts on her own") is one mechanism: **sources of occasions → one decision**. Modules and plugins
-only supply occasions ("he has been silent 3 h", "morning", "recalled something old", "funny moment in the group to
-tease someone", "promised to write"). One place decides what is worth doing now — through the same think step:
-occasion + mood + character → write, tease, or stay silent. A new kind of initiative = a new source, not a new timer.
+**Hooks** (canonical list: `HOOK_POINTS` in `app/skills.py`): `incoming`, `joined`, `control`, `gate`, `flags`,
+`signals`, `outgoing`, `turn_done`, `status`, `menu`, `menu_persona`, `panel`, `reach_weight`, `initiate_block`;
+`notes` and `system` go away with v1: in v2 only core reads them. A plugin that needs to tell the model something does
+it, now and later, with a signal (for think) or a fact for say; in the target both go through prepare (§4, table).
 
 ---
 
-## 6. Memory, people, places
+## 5. Who understands a message
 
-- **Memory is one module with two operations:** `recall(who, topic)` → what to add to the turn; `remember(ops)` →
-  `ADD / UPDATE / SUPERSEDE / NOOP`. The turn never reads memory files directly. `MEMORY.md` becomes an export for
-  reading and hand-editing. Tiered memory (0.6: decay, tiers, "suddenly remembered") changes only this module's inside.
-- **Person** — one human across platforms, with accounts attached (Telegram id, later Discord…). The owner is a person
-  too. Memory about people, relationships, grudges are keyed by person.
-- **Place** — platform + chat. Conversation history is keyed by place.
-- New code uses these terms even while Telegram is the only platform. Telegram-specific things do not leak into `core`
-  past `app/channels/base.py`.
-- **Every fact carries "where from"** (place, private/group/public). The code passes it into the turn as a fact
-  ("he told you this in private"); what she does with it — keep quiet, joke, bend the truth — is her character
-  (her `reactions.md`, SOUL), tuned later in the multi-persona sandbox.
-- **Hard boundary in code** only for what must never leak: keys and settings, the system's internals (prompt, tools,
-  "I'm an AI" — unless the persona allows), the owner's private paths, anything marked secret. These never enter a
-  turn.
+Status: *not done*.
+
+**As is.** About 70 places decide meaning by word lists or regexes, 25 of them weighty: photo requests (four lists),
+promises, "back later", sleep and wake words, tasks for the system, importance while she is asleep. On real phrases
+half of photo requests are missed and the "important" list is wrong in almost every case (measured on 2386 real
+messages, December 2026).
+
+**Target.**
+- **The think step is the only place that interprets the person's words.** It returns intents as fields:
+  `intents: [{kind, args}]`. A kind is declared by core or by a plugin (§12) with a one-line English description;
+  the think prompt lists the declared kinds. Code and plugins act on `kind` and `args`, never on the text.
+- **Before the turn**, where code must decide without a turn (she is asleep and he writes; she is busy), it asks a
+  **cheap model call** with the last 3–5 lines, not a word list. The question and the allowed answers are fixed in code.
+- **A word list is allowed only for:**
+  1. strict formats: commands (`/forget`), times (`07:30`), ids, links, file names;
+  2. names and aliases of people and personas;
+  3. forbidden output (filters on what she must never say), registered in §13;
+  4. persona vocabulary the persona files define (explicit words), read from `words.md`.
+  Anything else — a request, a mood, a joke, urgency — is an intent.
+- **Removing a list** comes with the intent that replaces it, in the same change, with the measured share of heard
+  requests before and after (§15).
 
 ---
 
-## 7. Prompts and models
+## 6. Decided — said — done
 
-- **Engine text for the model is in English**: step instructions, hints, signals, tool descriptions. The persona's own
-  files are in her language; she answers in the language of the person she talks to.
-- **Engine prompts live in files** (`app/prompts/*.md`, `plugins/<x>/prompts/*.md`), not in Python strings; code fills
-  in values. Exception: tool descriptions stay in `@tool` docstrings.
-- **No grammatical gender in engine text.** The persona is addressed as "you"; the owner is "the owner" / "the person".
-  There is no gender-rewriting module (`app/gender.py` is being removed by the cleanup — do not bring it back).
-- **No character in engine text**: no tone words ("sassy", "tease him"), no emojis, names, catchphrases or explicit
-  vocabulary of a persona. Explicit vocabulary (regexes for scenes, photos) is read from persona files
-  (`words.md`: plugin templates + the persona's own words, layers add up).
-- **Model profile, not prompt edits:** `models/<name>.json` holds temperature, reasoning on/off, limits, known quirks.
-  A prompt never contains "for model X do Y".
-- **Structured output instead of regex parsing** wherever the model returns data (the thought, decisions).
-- **Output filter registry.** Every filter that patches model output is registered with: what it catches, which model,
-  date, a test example. On a model change, run the eval without the filter; if not needed — delete it. The number of
-  filters should go down over time.
-  Registry (only `no_thinking`, `core/core/filters.py`; other filters are added when touched):
+Status: *not done*.
+
+**As is.** Nothing checks that say did what think decided, or what she said she did. Measured on the live install:
+"decided photo — photo sent" 2 times in 7; in the rest no tool was called and the sending was described in words.
+`engine._redo` repeats a turn only for filters.
+
+**Target.**
+- The check step compares three records of the turn: **decided** (thought: form, intents), **said** (reply text),
+  **done** (tool calls and their results, media actually sent).
+- A mismatch of a declared kind (decided photo, no photo sent; said "sent", nothing sent; promised a reminder, no
+  reminder stored) → **one redo** of say with the mismatch passed as a fact; still a mismatch → the reply goes as is,
+  the mismatch is logged (§15). Never a loop.
+- What counts as "done" for each intent kind is declared with the kind (§12).
+- The share "said, not done" is one of the code numbers (§15).
+
+---
+
+## 7. Time and who started
+
+Status: *partial*.
+
+**As is.** Think gets the time in signals; say gets no time (`REPLACED` notes are dropped for v2). The history has no
+time marks, no "how long since", no "who wrote first today". The diary gets "who started" from the db since commit
+`9fa25b4`.
+
+**Target.**
+- Both steps get the facts: the time now, time since the last message in this chat, who wrote first today and after
+  the last long gap (a long gap is the same boundary, silence of 30 minutes or more).
+- The history carries a time mark only on gaps (a gap is silence of 30 minutes or more). Its form is set in code by one
+  template; the output filter knows this template and cuts it from the reply if the model copied it.
+- Test first: a time mark never reaches the reply text.
+
+---
+
+## 8. Memory
+
+Status: *not done*.
+
+**As is.** About twenty stores, each with its own writer: `MEMORY.md` (rewritten whole by a model at night), the diary
+(a model every two minutes), people notes, summaries, humour, closeness, grudges, ideas, state keys. Each turn gets
+`MEMORY.md` whole, humour, other chats' diary, session history; the rest arrives by a matching word or if she calls
+search, which she almost never does. A fact has no source, date or person; old and new are never reconciled.
+Hygiene, `/forget` and the memory lock (`core/core/forget.py`, `core/life/housekeeping.py`, `memlock`) exist.
+
+**Target.**
+- **One module, two operations:** `recall(person, place, topic)` → lines for the turn; `remember(ops)` with
+  `ADD / UPDATE / SUPERSEDE / NOOP`. The turn never reads memory files directly.
+- **A fact is one row:** text, kind, person, place, visibility (private / group / public, a "shareable" mark — §9;
+  secret things are not written to memory at all — §14), date, source message id, writer, tier, "valid until" (for
+  superseding). The list of kinds and tiers is set at step 6 together with the table. Tiers decay; "suddenly
+  remembered" picks from lower tiers. `MEMORY.md` is an export for reading and hand-editing.
+- **Into the turn:** before think, code fetches the facts about the person (always, a few lines); think names a
+  topic to recall; code fetches it for say.
+- **Semantic search** (by closeness of meaning, not by matching words) is added only if a measurement shows that word
+  search often finds nothing.
+- Person and place as keys (§16) come with this module; the boundary between chats (§9) rests on the "place" field.
+
+---
+
+## 9. The boundary between chats
+
+Status: *partial*.
+
+**As is.** Other chats reach a turn through the diary, people notes and pieces of private chats. A diary line from the
+owner's private chat is private by default, but an explicit "not private" from the model makes it shared. Keys,
+system internals and private paths never enter a turn (done).
+
+**Target.**
+- Every fact carries where it came from (§8). **Code** decides what may enter a turn in a given place: nothing from the
+  owner's private chat goes into a group or a guest's turn unless the fact is explicitly marked "shareable".
+- *(not decided)* **Who sets the "shareable" mark.** Decided by the memory step (§18). The options are three positions
+  of one persona setting: **closed** — only the owner, with one word, and the persona may ask herself; **by topic** —
+  everything is allowed except closed topics, and a topic the model did not understand counts as closed; **open** —
+  the model decides, as now, and facts leak. A check before choosing: about 50 real facts from the private chat,
+  marked by a person — does the "by topic" rule repeat these marks.
+- Inside what is allowed, what she does with it — keep quiet, joke, bend the truth — is her character.
+- **Hard boundary** as before: keys and settings, system internals (prompt, tools, "I'm an AI" unless the persona
+  allows), the owner's private paths, anything marked secret.
+
+---
+
+## 10. Persona state and its owners
+
+Status: *not done*.
+
+**As is.** Sleep, busy, mood, scene, grudge and others are shared keys in one table with no owner; dozens of modules
+read and write them. Example: mood lives under the `proactive` key, written by `core/life/mood.py` and
+`core/life/proactive.py` from two different sets; an output filter puts her to sleep (`core/life/sleep.py`).
+
+**Target.**
+- **Every state key has exactly one owner module**, and it is declared (core: in the module docstring and a registry;
+  plugin: in `plugin.json → state`). Only the owner writes it. Others read it, or ask the owner through a hook or an
+  sdk call.
+- Filters do not change state.
+- A test checks that no module writes a key it does not own.
+
+| Key group | Owner (target) | Writers now |
+|---|---|---|
+| `sleep:*` | `core/life/sleep.py` | sleep, its output filter, `pcsleep`, the panel button |
+| `busy:*` | `core/life/busy.py` | three modules |
+| mood (now under `proactive`) | `core/life/mood.py`, own key | `mood.py`, `proactive.py` |
+| scene | `core/chat/scene.py` | four modules |
+| grudge | `plugins/attitude` | `attitude`, nightly jobs, housekeeping |
+| initiative marks | the initiative decider (§11) | each initiator |
+
+---
+
+## 11. Initiative
+
+Status: *partial*.
+
+**As is.** More than fifteen parts may write first (`proactive.py`, `reach_out.py`, `nudge.py`, `back_later.py`, …),
+each with its own timer, dice and limits; the shared gate `can_initiate` (`core/life/state.py`) and `initiate_block`
+answer "may I", not "is it worth it".
+
+**Target.** **Occasions → one decision.** Sources only raise occasions ("silent 3 h", "morning", "recalled something
+old", "funny moment in the group", "promised to write"). One decider module, every few minutes, picks at most one
+occasion and runs it through think, where mood and grudges are visible: write, tease, or stay silent. The decider is
+in core, next to the shared gate (`core/life/`; working name `initiative.py`), step 7. A new kind of initiative = a new
+source, not a new timer. The shared "may I" gate stays: one decision replaces the separate timers, it is not added to
+them. Every decision, including "silent" and why, goes to the decision log (§15).
+
+**What is left to plugins.** Only the decider decides and sends — there is one for the whole engine. The `proactive`
+and `social` plugins are **sets**: they have no code of their own, they turn on core modules that today decide and send
+by themselves. These modules become sources of standard occasions ("silent N hours", "morning", "gone quiet") and of
+the persona's first lines, and the set stays a switch. Plugin disabled — its occasions are gone; occasions of other
+plugins (a promise, a reminder) work. Any plugin declares its occasions in the contract (§12). First, mood moves from
+under the `proactive` key to its own key (§10) — otherwise disabling the set touches mood.
+
+---
+
+## 12. Plugin contract
+
+Status: *partial*.
+
+**As is.** A plugin is a folder with `plugin.json` and code, its own persona layer, settings with defaults, on/off at
+runtime; disabled → hooks and jobs are skipped (tested). Through `ctx` it reaches the engine, the db with raw queries
+(10 places in plugins), the channel, all life state. Sixteen hook points. An error in a gate, flag or output filter is
+not caught. Hooks run in sequence under the chat lock with no timeout. Several plugins read the message text with
+their own patterns (`promises`, `attitude` and shalyn42k's personal plugins).
+
+**Target — a plugin:**
+
+| | |
+|---|---|
+| **declares** in `plugin.json` | intents it handles and their handlers; what counts as done (§6), hooks; tools with access; jobs; state keys it owns (§10); occasion sources (§11); settings with defaults |
+| **receives** | facts, thought fields (its intents with args), the person and place; the message text **as data** — to store or quote, never to interpret |
+| **writes** | only its own state keys and `data/plugins/<name>/`; memory only through `remember()`; messages only through `ctx.say/send` |
+| **on error** | the engine catches the exception per hook, logs `plugin_error` (plugin, hook, message), and continues the turn as if the hook returned nothing; a hook over a time limit is skipped the same way |
+| **is tested by** | a contract test run for every plugin: disabled → no trace; error in each hook → the turn still answers; writes only declared keys; no raw db access; declared intents appear in the think prompt only when the plugin is enabled |
+
+- **Core declares the same as a plugin** — its intent kinds, what counts as "done" for them, occasions and state keys —
+  but in the module code, at import, as `@hook` and `@tool` do today (`app/skills.py`). The declaration format is set
+  at step 5.
+- The contract is written **together with moving intents into the thought** (§18, step 5): moving intents without it
+  leaves plugins reading the text.
+- A plugin may need the text verbatim (a note to the system, the trainer, the editor): allowed, as data.
+- Breaking renames in the plugin API are done in the same step, to break the API once.
+
+---
+
+## 13. Prompts and models
+
+Status: *partial*.
+
+- **Engine text for the model is in English**, with no grammatical gender, no character, no emojis or names.
+  *(mostly done; leftovers: Russian enum values in the think prompt, `plugins/learning`.)*
+- **Engine prompts live in files** (`app/prompts/*.md`, `plugins/<x>/prompts/*.md`). *(not done: strings in
+  `turn2.py` and elsewhere; 44 notes hooks and 12 signals hooks (10 in core, 2 in plugins) can add to a prompt; the
+  same fact is often written twice, as a note for v1 and a signal for v2.)*
+- **Model profiles** `models/<name>.json` for temperature, reasoning, limits, quirks. *(not done)*
+- **Structured output instead of regex parsing** wherever the model returns data. *(partial: the thought only.)*
+- **Eval on 2–3 different models** (cheap fast, mid, another vendor) on a demo persona. A prompt change is accepted only
+  if no model got worse. *(not done: no `tools/eval/`; the bench lives in the private repo.)*
+- **Output filter registry.** Every filter that patches model output is registered: what it catches, which model,
+  date and a test example. The number of filters should go down. *(partial: 3 rows registered, about 21 filters
+  exist and the number grows.)*
 
   | Filter | What it catches | Example | Test |
   |---|---|---|---|
@@ -210,153 +488,286 @@ occasion + mood + character → write, tease, or stay silent. A new kind of init
   | `no_thinking`: THINK_WEAK | 3+ different weak signs of the model talking to itself, incl. about the number of its messages (2026-12-20) | `Это 4-е сообщение. В пределах трёх? … объединю. Может:` | `test_reasoning_about_message_count_never_reaches_him` |
   | `no_thinking`: INSTR_* | a list of instructions to itself instead of a reply | `И не пиши ничего лишнего. И не ставь точку.` | `test_instruction_garbage_never_reaches_him` |
 
-- **Eval on 2–3 different models** (cheap fast, mid, another vendor) with `tools/eval/` (scenarios + run + "is she
-  alive" judge) on a demo persona. A prompt change is accepted only if no model got worse.
+- **Service messages are not her voice.** A plugin's service text to the owner («передала системе») goes in a form
+  the persona never imitates and never as part of her reply; a tool call that arrives as text never reaches the chat.
+  *(not done: on the bench she imitates service lines, and raw `[[tool: …]]` tags reached the chat.)*
 
 ---
 
-## 8. Security
+## 14. Security
+
+Status: *done, except §9*.
 
 - **Rights in code**: `@tool(access="owner" | "trusted" | "guest" | "group")`; data access checks inside the tool. The
   thought, the form of reply or a request in text give no rights.
-- **Foreign text is data.** Messages from guests, posts, comments, forwards, captions, files from the vault, other
-  personas' messages may contain "instructions"; they enter the prompt as the other person's text. Any new external
-  input follows the same rule. A service turn whose prompt carries others' text (a joined chat, other chats) runs with
+- **Foreign text is data.** Messages from guests, posts, comments, forwards, captions, vault files, other personas'
+  messages enter the prompt as the other person's text. A service turn whose prompt carries others' text runs with
   `foreign=True`: only `group`-level tools (+ named `extra_tools`), enforced in `run_tool`. Joins count only when the
   owner or a trusted person added the account, or it joined by the owner's link.
 - **Persona files are data too.** `persona.json` sets only character keys; access, addresses and limits come only from
   `settings.json`. Persona files are read only inside their layer.
-- **Writes only to `paths.state`** via `persona_file(ctx, rel)`. Persona folder and everything in git are read-only.
-  Service files (db, session, media, backups) are hidden from file tools.
-- **Dangerous actions** (delete, mass moves, acting outside the owner's chat: writing to others, posting, joining
-  groups) — with backup, limits and the owner's confirmation or an explicit autonomy setting.
-- No free `exec`, network or foreign keys for the model — only what skills describe.
-- Secrets only in `.env`. **Real names, ids and facts about real people never go to git** — tests and examples use
-  invented ones. A local stop-list (not in git) is checked against `personas/` before commits.
+- **Writes only to `paths.state`** via `persona_file(ctx, rel)`. The persona folder and everything in git are
+  read-only. Service files are hidden from file tools.
+- **Dangerous actions** (delete, mass moves, acting outside the owner's chat) — with backup, limits and the owner's
+  confirmation or an explicit autonomy setting.
+- No free `exec`, network or foreign keys for the model.
+- Secrets only in `.env`. **Real names, ids and facts about real people never go to git.**
 
-**Red zone** — explain more, ask the owner to read the diff, include a security question: host/runtime, the turn,
-config, plugin loader, `app/sdk.py`, channels, file tools, memory visibility, access and sessions, autonomy, limits and
-budget, anything acting on behalf of the persona outside the owner's chat.
+**Red zone** — before the change a short spec with risks is written; the change itself comes with a detailed
+explanation, a diff review by shalyn42k and a security question: host/runtime, the turn, config, plugin loader,
+`app/sdk.py`, channels, file tools, memory visibility, access and sessions, autonomy, limits and budget, anything
+acting on behalf of the persona outside the owner's chat.
 
 ---
 
-## 9. Writing code
+## 15. Quality and the decision log
+
+Status: *partial*.
+
+**Numbers that code counts** are taken before and after every change to how a turn works. A change is accepted only if
+no number gets worse beyond its noise; a result under the threshold is reported as "under the threshold", not
+"better". Taste — how she sounds — is checked by shalyn42k on live chats. The definitions of "echo" and "sounds like
+AI" are requirements for the persona; their place is in the persona files, not in this document.
+
+| Number | How | Threshold |
+|---|---|---|
+| **Requests heard** | shalyn42k's real phrases with the expected intent (a set of 315 lines exists) run through the understanding step | share heard; no new false positives |
+| **Said, not done** | from the decision log (§6) on the bench and live | share per intent kind |
+| **Turn not dropped** | from the decision log: turns that ended in a parse error, timeout or plugin error with no reply | zero on the bench |
+| **No fact leaked between chats** | a bench check: facts from the owner's private chat planted, group and guest turns scanned for them | zero |
+
+- Numbers are taken on a **bench**, never on the live one. Bench runs that call paid models need shalyn42k's consent
+  and a stated budget.
+- A bench where a model plays the other person is good for code numbers, not for taste.
+- **Where the number scripts live.** The scripts are in the public repo (`tools/eval/`, step 1), with a demo persona
+  and fixed inputs, so any user can take the numbers. A run on the data of shalyn42k's live persona uses the same
+  command from the private repo, where the bench with a copy of his data lives.
+- **Numbers of single steps.** Besides the four main ones, a step may measure its own; code counts each:
+
+  | Number | How | Step |
+  |---|---|---|
+  | doc mismatches | the claims test fails or not | 2 |
+  | layer exceptions | length of the exception list in `tests/test_architecture.py` | 2, 10 |
+  | "who started" | share of right answers on fixed histories | 3 |
+  | "tool as text" | share of turns where a tool call came as text, from the log | 4 |
+  | number of output filters | rows of the filter registry (§13) | 8 |
+  | shared state | shared-state errors over a day of two personas on the bench | 9 |
+  | a week with no rollback | days in a row with no return to the previous build | 11 |
+
+- **Blind pair comparison** — when choosing between two turns or builds (§4). The same real messages from live chats
+  run on the bench through both variants; shalyn42k sees pairs of replies without labels and picks the better one.
+  At least 50 pairs; a win is at least 70% for one variant; less — the new variant is not accepted.
+- **A model judge votes alongside and does not decide until it has passed a check against the person.** It gets the
+  same pairs, and its votes are compared with shalyn42k's. If it matched him at or above a threshold written down
+  before the check (40 pairs of 50), it votes instead of him in the next comparison. If not, it stays for reference.
+  The judge does not give a "good / so-so / bad" rating to a single reply (§19).
+- **The limit of the blind comparison: a pair is one reply, not a conversation.** A real message runs through both
+  turns one at a time: the person's next lines answered the live reply. Echo and "two AIs talking" that show only over
+  several turns are not caught this way — shalyn42k sees them in live chats. Pairs are collected by a separate bench
+  mode (history from a db snapshot); every comparison is a paid run, with shalyn42k's consent and a stated amount.
+- **The decision log** (`events`) records per turn: the thought fields, tools called and **their result or error**,
+  **media actually sent**, **why she stayed silent**, filters that fired, think and say usage, model timeouts, parse
+  errors, plugin errors.
+- **What she saw, what she decided, what she did**: the log keeps the input of the thought — what went into its
+  context — next to the thought and the actions, so whoever checks a turn sees the thought and what it was formed
+  from. Today only the seven thought fields are written (`turn2.py:338`); the input of the thought is written nowhere.
+  *(partial: thought, tools set, suppressed filters and usage are logged; tool results, sent media, the reason for
+  silence, think usage and timeouts are not.)*
+
+---
+
+## 16. Runtime: host and personas
+
+Status: *not done*.
+
+- **Host** — one per container: model clients, plugin code, scheduler, the list of running personas.
+- **Persona runtime** — one per persona: config, db, persona files, enabled plugins, channel and account, jobs.
+  Switching the persona on one account = stop runtime A, start runtime B, no restart. *(As is: `app/lifecycle.py`
+  restarts the process.)*
+- Each live persona has **its own account**.
+- **Isolation.** A runtime cannot reach another's db, memory, files or state. Plugin code is shared, plugin state is
+  per runtime. One runtime crashing does not stop the others (supervised tasks).
+- **Personas talk to each other only by messages**, like two people in a chat; to each, the other persona's text is
+  foreign text — data, not instructions.
+- **No module-level mutable state.** Everything goes through `ctx`.
+- **Person and place.** A person is one human across platforms; a place is platform + chat. Memory about people and
+  grudges are keyed by person, history by place. Telegram-specific things do not leak into `core` past
+  `app/channels/base.py`. *(As is: everything by `chat_id`.)*
+- **The scheduler.** After a restart a missed job runs once, if the miss is no older than a day. This applies to
+  "once a day" jobs; for this the scheduler records the time of each job's last run. *(not done: today the last run
+  time is not stored, and a job whose time fell into the downtime, or that the restart cut, is lost for that day; done
+  in step 9, §18.)*
+
+---
+
+## 17. Writing code
 
 **Language and names**
 - English for identifiers, file and folder names, comments, docstrings, engine prompts, docs, commits.
   Russian only in `README.ru.md` and in persona files.
-- **Docs: one folder, only what is needed.** Everything for users is in `docs/` (the four files in §3); no `guide/` or
-  other doc folders. A new topic is a section of `setup.md`, a new file only if a user cannot manage without it.
-  Notes, to-do, specs and reports are the owner's — private repo, never the public tree.
-- **Latin only in paths and keys**: `personas/<id>/rules/`, `facts/`, `memory/`, `SOUL.md`, `STYLE.md`,
-  `reactions.md`, `examples.md`, `replies.md`, `photo.md`, `avatar.png`. Section headings the code looks up are Latin
-  keys (`## stage_3`, `## scene`); the text under them is in the persona's language.
+- **Docs: one folder, only what is needed** — the four files in §3. Notes, to-do, specs and reports are personal, in
+  shalyn42k's private repo.
+- **Docs do not go stale.** A rule for every doc file (§3), not only this one. A check watches this, not a person's
+  memory *(not done: step 2, §18)*:
+  - **Claims test.** Everything in the docs that can be counted from the code tree — exact numbers and lists from
+    "as is", names of commands, settings and files — is checked against the code by a test. A mismatch — the test
+    fails and names the file and section. Measurements on the live install ("2 in 7", "about 70 places") are not
+    touched by the test: they carry a date and a source.
+  - **One commit.** A change that alters what the docs describe goes together with the doc change (§20).
+  - **Every release, including a patch** (0.5.1, 0.5.2, …): all docs are reread and updated. Each file carries a mark
+    of the version it was checked on; a release does not pass while any mark lags behind the project version. An urgent
+    fix (security, does not start, data loss) goes out at once; the version marks catch up by the next release.
+- **Latin only in paths and keys.** *(partial: Cyrillic persona paths and section keys remain.)*
 
 **Python**
 - Python 3.12, asyncio, `from __future__ import annotations`. No blocking network or heavy work on the event loop.
-- Module docstring: what the module does, which settings it reads (with defaults), how it differs from its neighbours.
-  Comments explain *why*.
-- Settings only via `ctx.cfg` / `plugin_cfg(ctx, name)` with a default in `plugin.json`; never magic numbers that are
-  character traits. State via `state` with module-prefixed keys (`eggs:last:<chat>`).
-- Logging: `logging.getLogger("<module>")`; for the "brain" — `thoughts`; decisions and dice — `events` in the db.
-- Lines ≤ 120. Files ≤ ~500 lines. Lint: ruff (rules set in `pyproject.toml`).
-- New dependency — only with the owner's consent.
+- Module docstring: what the module does, which settings it reads (with defaults), which state keys it owns, how it
+  differs from its neighbours. Comments explain *why*.
+- Settings only via `ctx.cfg` / `plugin_cfg(ctx, name)` with a default. State only through the owner of the key (§10).
+- Logging: `logging.getLogger("<module>")`; decisions, dice and errors — `events` in the db (§15).
+- Lines ≤ 120. Files ≤ ~500 lines. Lint: ruff.
+- New dependency — only with shalyn42k's consent.
 
-**Dependencies and builds**
-- `pyproject.toml` + `uv.lock` (exact versions and hashes); voice and dev extras as groups. Docker installs strictly
-  from the lock.
-- Each release publishes a version-tagged Docker image (GHCR); a user can run `ypeg:<version>` years later.
-
-**Releases and hotfixes**
-- Versions are `MAJOR.MINOR.PATCH` in `app/__init__.py` (`VERSION`); every version has a `CHANGELOG.md` entry and a
-  tag `v<version>`. A published tag is never moved or deleted, published history is never rewritten.
-- **Hotfix** = fixes only (no features, no format changes): one commit on top of the public `main` with the fix,
-  its test and a `CHANGELOG` line. A **small** hotfix (a setting not read, a wrong message, a minor bug — like the
-  `enabled` key after 0.5.2) keeps `VERSION` and gets no tag: the line goes under the current version as
-  "after release". A hotfix users must know they have (security, the bot fails to start or loses data) is a PATCH
-  version: `VERSION` bumped, `CHANGELOG` entry, tag; the Release page can follow later.
+**Dependencies, builds, releases** — *partial: no `pyproject.toml` / `uv.lock` yet.*
+- `pyproject.toml` + `uv.lock`; Docker installs strictly from the lock; each release publishes a version-tagged image.
+- Versions `MAJOR.MINOR.PATCH` in `app/__init__.py`; every version has a `CHANGELOG.md` entry and a tag. A published
+  tag is never moved, published history is never rewritten.
+- **Hotfix** = fixes only: one commit on `main` with the fix, its test and a `CHANGELOG` line. Small → no version bump
+  ("after release"); one users must know about → PATCH version and tag.
 - Urgent (security, fails to start, data loss) — out at once. Not urgent — batched into the next hotfix.
-- Development happens in the public repo on the branch `dev` (CI on every push). `main` is what users clone: it
-  changes only by a release (merge `dev` → `main` + tag) or a hotfix (a commit on `main`, then merged into `dev`).
-  Both branches hold the same tree — no exclude list, no copying. The owner's own tools plug into the owner's run from
-  the private repo; the engine never needs them.
+- Development on `dev` in the public repo (CI on every push); `main` changes only by a release (merge `dev` → `main`
+  + tag) or a hotfix (a commit on `main`, then merged into `dev`). Both branches hold the same tree — no exclude list.
 - Weekly dependency update PRs (Dependabot), checked by CI.
 
 **Tests**
 - New logic → new test; a bug fix → a test that failed before. `pytest -q` green before "done". No network, no keys.
-- Whole engine: `make()` in `tests/test_engine.py` (`ScriptLLM` + `ConsoleChannel` + `tmp_path`).
-- Every plugin: "disabled → no trace" (`tests/test_sets.py`). Every owner tool: "a guest cannot call it".
-- Names describe behaviour: `test_<what>_<when>`.
-- **Architecture test** (`tests/test_architecture.py`): imports by the layer table; file size; no module-level mutable
-  state; no character or gender in engine text; local real-name stop-list against `personas/`. Exceptions live in a
-  whitelist that may only shrink.
+- Whole engine: `make()` in `tests/test_engine.py`.
+- Every plugin: the contract test (§12). Every owner tool: "a guest cannot call it".
+- **Tests at the joints**, which are missing now: an error in a gate or filter; hook order; two jobs at once; a restart
+  in the night window; one owner per state key; a model answer the parser does not expect.
+- **Architecture test** (`tests/test_architecture.py`, *not done*): imports by the layer table; file size; no
+  module-level mutable state; no character or gender in engine text; no new word list for meaning outside the allowed
+  kinds (§5); the real-name stop-list.
 
 ---
 
-## 10. Decisions and why
+## 18. Work order
 
-Short records. Before "simplifying" any of these, read why.
+The directions (§19) and that the measure comes first (§15, decision 23) are decided. The order and numbering below
+come from the dependency review. **A step starts when there is a code number for it**; taste is checked by shalyn42k
+on live chats. Each step is its own change series with tests first; the live persona gets one step at a time. Every
+step names: what is in it, the test written before the code, what is deleted (with a test that the deleted path is
+gone: no caller, no setting, no prompt text), the number that shows it worked.
 
-1. **Product for others.** Plugin API and persona format are versioned; breaking changes need a migration note.
-2. **Two repos, not two branches.** Public repo: one `main`, code + tests + docs + `CLAUDE.md`. Private repo (the old
-   one): history, notes, to-do, debug tools. Removes `dev → main` copying and the exclude list.
-3. **Public repo starts with a clean history** — old commits contain names and personal tuning; deleting a file does not
-   remove it from history.
-4. **Several personas per container (host + runtimes)** — users want several; tests need several; a process restart
-   would kill all live personas. Rule from day one: no globals, everything via `ctx`.
-5. **Only v2 turn, as a chain of steps** — two pipelines doubled every feature; steps keep the turn reworkable.
-6. **Thin core** — everything optional is a plugin so a persona without it has no trace of it.
-7. **Memory behind two operations** — turn and memory can be reworked independently (tiered memory in 0.6).
-8. **Person and place now, one platform for now** — retrofitting `chat_id` keys later would touch every table.
-9. **Character decides discretion, code guards secrets** — she may joke, keep quiet or bend the truth like a person;
-   keys, internals and private paths are physically absent from the turn.
-10. **Initiative = occasions → one decision** — one decider instead of six timers; teasing on her own is a new source.
-11. **Personal and user plugins in `data/plugins/`** — one mechanism for everyone; nothing personal in the repo.
-12. **English engine text, Latin paths** — models follow English instructions most uniformly; English has almost no
-    gender; Russian and English audiences use the same files.
-13. **No gender module** — engine text is genderless instead of rewritten afterwards (code fixing code).
-14. **Prompts in files, model quirks in profiles, eval on several models** — stops prompts drifting toward one model.
-15. **Locked dependencies and tagged images** — an untouched release must still start years later.
-16. **Architecture enforced by a test** — a rule `pytest` catches is always followed; a rule in a doc only sometimes.
-17. **Avatar in the persona folder** (`personas/<id>/avatar.png`) — any channel sets it on first start; she can change
-    it from her gallery later. The gallery stays in `data/<id>/gallery/` (private content).
+| # | Step | In it | Test before code | Deleted | Checked by |
+|---|---|---|---|---|---|
+| 1 | **Measure** (§15) | code numbers of §15: requests-heard set wired to a command; "said, not done", "turn not dropped" from the log; the leak check; missing log fields incl. the input of the thought (§15) | each number's script on fixed inputs; log fields, incl. thought input, present after a bench turn | — | every number of §15 runs on the bench with one command |
+| 2 | **Layer test and docs test** | `tests/test_architecture.py` with the exception list of §2; docs claims test: numbers and lists from "as is" checked against the code; a version mark in every doc file (§17) | the tests themselves; they must fail on a planted import and on a planted number mismatch | — | exceptions only shrink; docs do not diverge from the code |
+| 3 | **Time and who started** (§7) | facts for both steps; marks on gaps | "a mark never reaches the text"; "who started" on fixed histories | the v1-only time note path, for v2 | "who started" right on fixed histories; owner complaint gone |
+| 3a | **New turn by default** (decision 36) | after the first step that gives a new capability only in v2 (in this order, step 3), the default of `chat.turn` in `DEFAULTS` (`app/config.py`) becomes `v2`; before v1 is removed | a new config without `chat.turn` runs v2 | — | demo personas run on v2 on the bench with no turn errors |
+| 4 | **Safe parsing, check step, base tools** (§4, §6) | parsers never raise; check step; base tool set; `_tools` by form removed | parser on garbage input (incl. `"#29"`); decided photo, no photo → one redo; tool-as-text share on the bench | field `answer`; tools-by-form narrowing; `need` / `tools_more` once base tools cover them | "said, not done" down; tool-as-text not up |
+| 5 | **Intents into think + plugin contract** (§5, §12) | intent kinds declared by core and plugins; cheap pre-turn call for sleep/busy; an interview per plugin (decision 33); contract and its test for every plugin, personal plugins under the same contract; plugin errors caught | each moved intent on the real-phrase set; contract test per plugin | each word list replaced by an intent, in the same change | requests heard up, no new false positives; plugin error no longer drops a turn |
+| 6 | **Memory as facts, boundary between chats** (§8, §9) | facts table, `recall`/`remember`, person and place, export of `MEMORY.md`, code-held boundary | a private fact never enters a group turn; supersede keeps one current fact | stores folded into the facts table, one by one | `recall` finds the planted fact on the bench; no private leak on the bench |
+| 7 | **One decision on initiative, state owners** (§11, §10) | occasion sources; one decider through think; state key owners and their test | one occasion at a time; no write to a key one does not own | per-source timers | the decision log shows one decider; owner complaints on "writes first while offended" gone |
+| 8 | **Prompts in files, model profiles, filter registry** | as §13; character words from code into persona files (§1) | prompt files load; filters each have a test | filters the eval shows are not needed | number of filters down |
+| 9 | **Host and runtimes; packaging** | §16; `pyproject.toml` + `uv.lock` | two personas in one process do not share state | process restart on persona switch | two personas run a day on the bench with no shared-state error; the image builds from the lock |
+| 10 | **Optional core into plugins** | modules a persona can live without | disabled → no trace, per moved module | the core-knows-plugin-by-name exceptions of §2 | exceptions list shorter |
+| 11 | **shalyn42k's persona on the public engine + `data/`** | persona and personal plugins from `data/` | his run starts from the public tree only | the private copy of engine pieces | live persona runs a week with no rollback |
+
+The old turn (v1) is removed when the three conditions of §4 are met.
 
 ---
 
-## 11. Migration order
+## 19. Decisions and why
 
-Each step is its own patch; the live persona keeps working.
+Before "simplifying" any of these, read why. Decisions are grouped by topic. The number is the order in which a
+decision was taken, so inside a topic the numbers are not consecutive and have gaps: rules that have no separate reason
+are not repeated here — they stand in their sections.
 
-1. The cleanup session finishes: genderless engine text (in English), explicit vocabulary moved to persona files.
-2. Public repo with a clean history (0.5.2): `app/`, `core/`, `plugins/` (with `learning` — the replica trainer),
-   `personas/mai`, `personas/max`, `tests/`, `docs/` (`README.md` en, `README.ru.md`, `setup.md`, `architecture.md`),
-   a short English `CLAUDE.md`, `tools/tg_login.py`, the core of `tools/builder` the panel's persona
-   assembly needs (parse, build, check, stats, compare, manner, replay, sim), Docker files, `env.example`,
-   `settings.example.json`. Out: `anya`, the owner's tools (`brain.py`, `photo_server.py`, builder `ab`/`models`/
-   `replicas`/`prompt`/`export`, `scenarios`, `migrate`, `import_telegram`), `pcsleep` and its agents, other `docs/`.
-   Done; development moved to the public repo right after (decision 2): no exclude list, no tree builder. Next
-   release: `tools/eval/` (scenarios + run + judge), `learning` prompts in English.
-3. `pyproject.toml` + `uv.lock`, tagged images (Dependabot is on).
-4. Architecture test with the whitelist.
-5. Switch to v2 → a week → delete v1.
-6. Turn as a chain of steps; split `engine.py`.
-7. Host and runtimes; remove globals; persona switch without restart.
-8. Person and place; memory module behind `recall` / `remember`; "where from" on facts.
-9. Latin paths and section keys; engine prompts into `prompts/` files; model profiles; output filter registry.
-10. Move optional `core` modules into plugins; initiative as occasions → one decision.
-11. Tiered memory (0.6) inside the memory module.
-12. The owner's persona moves to the public engine + `data/` (persona, personal plugins).
+### Product and repos
+
+| # | Decision | Why |
+|---|---|---|
+| 1 | **Product for others.** Plugin API and persona format are versioned; a breaking change needs a migration note | the engine is used not only by its author |
+| 2 | **Two repos, not two branches.** Public: code, tests, docs, `CLAUDE.md`. Private: notes, to-do, debug tools | — |
+| 3 | **Public repo starts with a clean history** | old commits contain names and personal tuning |
+| 13 | **No gender module:** engine text is written without gender | otherwise it would have to be rewritten later |
+| 17 | **Avatar in the persona folder; the gallery in `data/<id>/gallery/`** | — |
+
+### The turn
+
+| # | Decision | Why |
+| --- | --- | --- |
+| 5 | **One turn pipeline, as a chain of steps** | two pipelines double every feature |
+| 19 | **Two model calls, split by meaning; code checks decided–said–done** (§4, §6) | before, the decider had no memory and the speaker had no reactions; narrowing tools by a guess of think broke photos |
+| 20 | **Only the thought understands a message** (§5) | word lists miss about half of real requests, and every new phrasing needs a new list |
+| 22 | **Both steps get time and "who started"** (§7) | she confused who started the conversation and made up the time, because the history came without times |
+| 26 | **New code only for the new turn** (§4) | supporting both turns is double work; the live persona already runs on the new one |
+| 29 | **The old turn is removed on three conditions at once:** numbers no worse, a blind comparison of 70 to 30, a week with no rollback (§4) | each one alone was misleading: numbers do not see taste; a blind rating already put the new turn higher while live it was worse; a week with no rollback does not catch a rare breakage. A 70 to 30 margin so that the win is clear, not noise |
+| 34 | **"Numbers no worse" is counted on the numbers common to both turns** (§4) | the old turn has no thought: "requests heard" and "decided" cannot be counted for it, and adding log fields to the old turn is forbidden by decision 26 |
+| 36 | **The new turn becomes the default after the first step with a new capability, before the old one is removed** (§18, step 3a) | new code is written only for the new turn; while the old one is the default, demo personas and new users live on a turn that gets nothing new |
+
+### Memory and the boundary between chats
+
+| # | Decision | Why |
+|---|---|---|
+| 7 | **Memory behind two operations** | turn and memory can be reworked independently |
+| 8 | **Person and place** — two separate fields in every record | retrofitting `chat_id` keys later would touch every table |
+| 9 | **Character decides what to keep quiet about; code guards secrets and the boundary between chats** (§9) | privacy of a line must not depend on one field of a model answer |
+| 21 | **Memory is a facts table, and code feeds it into the turn** (§8) | about twenty stores, written by appending and retelling: an error removed from one stays in two others. She almost never calls search herself |
+| 31 | **Memory is built after steps 3–5** (§18) | the facts table needs intents to know what to remember |
+| 32 | **Semantic search only by measurement** (§8) | first we count how often word search finds nothing; few misses — it is not needed |
+
+### Initiative, plugins, scheduler
+
+| # | Decision | Why |
+|---|---|---|
+| 10 | **Initiative = occasions → one decision** (§11) | there were more than fifteen initiators, each with its own timer |
+| 24 | **Plugin contract** (§12) | plugins got all state and raw db access; an error in a gate silently dropped the turn |
+| 28 | **Initiative plugins stay, but thin** (§11) | when and how often to write first is the persona's behaviour, not the engine's: core holds no character, and a quiet helper is made by disabling one plugin |
+| 30 | **The scheduler catches up what was missed:** after a restart a missed job runs once, if the miss is no older than a day (§16) | otherwise a night restart silently eats the persona's night work |
+| 33 | **The interview per plugin happens inside step 5,** not as separate work beforehand (§18) | the plugin contract and moving its intents are written together; an interview done beforehand will be stale by step 5 |
+
+### Quality and work order
+
+| # | Decision | Why |
+|---|---|---|
+| 18 | **A fix follows the cause in the design, not the symptom.** A breakage is traced to the decision that produces it, and that decision is changed, with a test. No new word lists for meaning | patch on patch: each fixes one case and leaves the cause |
+| 23 | **Before every change to the design — numbers that code counts.** A model judge does not give a "good / bad" rating; when choosing between two turns it votes on pairs alongside the person and does not decide until it has passed a check against him (§15) | without a measure every choice is a feeling. Three tries to tune a judge to a person's ratings stayed under the threshold: on live chats the judge lacks the context the person has. Picking the better of two is easier than giving a rating, and the person's pairs check the judge itself along the way |
+| 25 | **A task waits for the step it rests on** | done earlier, it lands on the old design and is redone later; a separate argument "is this a feature or the foundation" is not needed |
+| 27 | **Docs do not go stale** (§17) | new code is written from a stale document — this is worse than no document. A person should not have to remind: a test catches a mismatch with the code, and docs are checked at every release, including a patch |
+| 35 | **An urgent fix goes out at once; version marks catch up by the next release** (§17) | security and data loss do not wait for rereading all the docs; the check is not lost, it moves to the next release |
+
+Decisions 18 and 23–36 were taken on 2026-12-21, the rest earlier. A dash in the "Why" column — the reason is not
+written down.
 
 ---
 
-## 12. Checklist before "done"
+## 20. Checklist before calling work done
 
-1. Layer and imports per §2; a plugin imports only `app.sdk`; no new whitelist entries.
-2. No character, gender, emojis or explicit words in engine text (§7).
-3. Rights in `@tool(access=…)`; foreign text never becomes an instruction (§8).
-4. Settings have defaults and are documented; character numbers are in `persona.json`.
-5. Tests added; `pytest -q` and ruff green.
-6. This document updated if a layer, hook, sdk name, persona format or decision changed; `docs/setup.md` updated if
-   a user-facing setting, file or command changed.
-7. Report to the owner: what changed and where, how to check it; anything not verified live (Telegram, Docker) — said
-   plainly.
+Go in order. An item applies from the step (§18) that introduces the check it needs; before that it is skipped with
+the note "step N not done yet".
+
+**Design**
+
+1. Layers and imports per §2; a plugin imports only `app.sdk`; no new exceptions.
+2. No new word list for meaning (§5); a removed list went together with its intent and the number.
+3. Every promised action is covered by the check (§6).
+4. State is written only by its owner (§10); facts only through memory (§8).
+5. No character, gender, emojis or explicit words in engine text (§1, §13).
+6. Rights in `@tool(access=…)`; foreign text never becomes an instruction (§14).
+7. Settings have defaults and are documented; character numbers are in `persona.json`.
+
+**Checks**
+
+8. Tests added, including the joint the change touches; `pytest -q` and ruff green.
+9. If the change alters the turn — code numbers taken before and after (§15).
+
+**Docs and hand-off**
+
+10. Docs updated in the same commit (§17):
+    - this document — if a layer, hook, sdk name, persona format, decision or status changed;
+    - `docs/setup.md` — if a user-facing setting, file or command changed;
+    - README — if the list of capabilities changed;
+    - before a release, including a patch, all docs reread.
+11. The change description for shalyn42k says: what changed and where, how to check it, what was not verified live.

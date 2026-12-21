@@ -19,7 +19,7 @@ from app.skills import daily, hook, tool
 from core.debug import thoughts
 from core.life import state as S
 
-# шаблоны новых файлов памяти персоны (её язык; пути — латиницей позже, шаг 9 docs/architecture.md)
+# шаблоны новых файлов памяти персоны (её язык; пути — латиницей позже, docs/architecture.md §17)
 FILES = {"person": ("memory/друзья.md", "# Друзья и знакомые\n\nЧто я знаю о людях, с которыми общаюсь (кроме владельца — "
                                        "о нём MEMORY.md). Коротко, по пунктам, с датой.\n"),
          "group": ("memory/группы.md", "# Группы\n\nЧаты, где я есть: кто там, о чём говорят, какие там шутки и правила. "

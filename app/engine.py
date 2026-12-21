@@ -74,7 +74,7 @@ class Ctx:
 
     def tool_ok(self, tool) -> bool:
         """May this turn use the tool: by tier, and in a foreign-text turn only the lowest level (+ extra_tools).
-        Foreign text (a joined chat, others' messages) must not reach owner tools through the model (§8)."""
+        Foreign text (a joined chat, others' messages) must not reach owner tools through the model (docs/architecture.md §14)."""
         if self.foreign:
             return tool.allowed("group") or tool.name in self.extra_tools
         return tool.allowed(self.tier)

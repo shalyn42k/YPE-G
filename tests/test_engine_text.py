@@ -1,4 +1,4 @@
-"""Engine text for the model is English and genderless (docs/architecture.md §7).
+"""Engine text for the model is English and genderless (docs/architecture.md §13).
 
 Scans the string constants of `app/`, `core/` and `plugins/` the model can see: prompts, notes, signals, tool returns,
 `@tool` docstrings and parameter descriptions. Not scanned: ordinary docstrings and comments, logs, `raise`, the brain

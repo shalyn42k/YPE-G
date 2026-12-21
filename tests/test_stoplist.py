@@ -1,4 +1,4 @@
-"""Real names never reach personas/ (docs/architecture.md §8, §9): a local stop-list, kept outside git, against every
+"""Real names never reach personas/ (docs/architecture.md §14, §17): a local stop-list, kept outside git, against every
 persona file. The list: one name per line, `#` starts a comment; path from YPEG_STOPLIST, default
 ~/.config/ypeg/stoplist.txt. No list — the test is skipped (CI and other machines have none)."""
 from __future__ import annotations

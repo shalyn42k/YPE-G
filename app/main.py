@@ -40,7 +40,7 @@ def check_keys(cfg: Config, llm: LLM) -> None:
 
 def check_state(cfg: Config) -> None:
     """Warn when paths.state is the persona folder itself: everything the bot writes (memory, media, backups) lands among
-    the persona's own files, and that folder stops being read-only (docs/architecture.md §8). A warning, not a stop:
+    the persona's own files, and that folder stops being read-only (docs/architecture.md §14). A warning, not a stop:
     a live persona set up this way must still start until it is moved."""
     state, root = cfg.get("paths.state"), cfg.get("persona.dir")
     if state and root and Path(state).resolve() == Path(root).resolve():
