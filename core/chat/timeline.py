@@ -37,23 +37,28 @@ def fmt_dur(minutes: float) -> str:
     return f"{d} d" + (f" {h} h" if h else "")
 
 
-def _live(ctx, r) -> bool:
+MEDIA_PLACEHOLDER = re.compile(r"\[(photo|video|voice|video_note|sticker|document|audio)\]")   # Media.kind (app/channels/base.py)
+
+
+def _live(ctx, r, whole: bool = False) -> bool:
     """Живое сообщение людей в этом чате. Не считаются: его команды (/…), сводки системы и квитанции (нет человека за
-    отправителем), события движка («[…]» без вложения). Её сообщения — все (в том числе по её инициативе)."""
+    отправителем), события движка («[…]» без вложения; «[photo]» и прочее по виду вложения — его сообщение, так история
+    при вступлении пишет фото). Её сообщения — все (в том числе по её инициативе). В группе «кто начал» — только этот
+    человек и она; whole=True (паузы для меток) — весь чат, чтобы история не менялась со сменой автора."""
     if r["direction"] == "out":
         return True
-    text = (r["text"] or "").lstrip()
+    text = (r["text"] or "").strip()
     if not r["sender_id"] or text.startswith("/"):
         return False
-    if ctx.is_group and ctx.user_id is not None and r["sender_id"] != ctx.user_id:
-        return False                # в группе — только этот человек и она
-    return not (text.startswith("[") and not r["media"])
+    if not whole and ctx.is_group and ctx.user_id is not None and r["sender_id"] != ctx.user_id:
+        return False
+    return not (text.startswith("[") and not r["media"] and not MEDIA_PLACEHOLDER.fullmatch(text))
 
 
-def _rows(ctx) -> list:
+def _rows(ctx, whole: bool = False) -> list:
     rows = ctx.db.conn.execute("SELECT direction, sender_id, text, media, tg_id, ts FROM messages WHERE chat_id=? "
                                "ORDER BY ts DESC, id DESC LIMIT ?", (ctx.chat_id, LOOKBACK)).fetchall()[::-1]
-    return [r for r in rows if _live(ctx, r)]
+    return [r for r in rows if _live(ctx, r, whole)]
 
 
 def _who(r) -> str:
@@ -97,7 +102,7 @@ def pause_marks(ctx) -> list[tuple[float, str]]:
     стоит метка в истории — решает app/turn2.py: перед первой записью, чьё `history.ts` не раньше этого времени."""
     tzh, gap = ctx.cfg.get("owner.tz"), gap_min(ctx) * 60
     start = ctx.db.session_started(ctx.chat_id)
-    rows = _rows(ctx)
+    rows = _rows(ctx, whole=True)
     return [(b["ts"], TIME_MARK.format(dur=fmt_dur((b["ts"] - a["ts"]) // 60), hm=timeutil.hm(tzh, b["ts"])))
             for a, b in zip(rows, rows[1:]) if b["ts"] - a["ts"] >= gap and b["ts"] >= start]
 

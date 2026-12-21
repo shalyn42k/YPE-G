@@ -234,7 +234,7 @@ v2: think → say] → filters → deliver.)
 
 - **Two pipelines.** `chat.turn` switches between v1 (`app/engine.py`) and v2 (`app/turn2.py`). shalyn42k's persona
   runs v2 since 2026-12-20; the default is still v1. v2 is built on v1: v1 hooks are struck by name (a list of 14
-  function names, `REPLACED`). There are 48 `notes`/`system` hooks (45† and 3). In v2, core notes, except `REPLACED`,
+  function names, `REPLACED`). There are 48† `notes`/`system` hooks (45† and 3†). In v2, core notes, except `REPLACED`,
   go into the context of think and say (`app/turn2.py:238–252`, `:401`); v2 skips plugin notes and `system`
   (`turn2.py:242`, `:423`) — in v2 a plugin speaks through signals and `ctx.report["say_facts"]` lines (up to three,
   for say, `turn2.py:416`).
@@ -371,7 +371,10 @@ Status: *done in the tree (step 3, 22.12)*; the dialogue number on the bench (be
   history row with text whose `ts` is not earlier than that message (a row is written at the end of a turn and a
   silent turn writes none; a row with no text, a tool call, passes the mark on). It is put when the request is built,
   for both steps; the db is not changed. The pause right before the message being answered has no history row yet;
-  the fact line carries it. The note `time_facts` computes the marks and puts them into the turn report as
+  the fact line carries it. In a group the pauses for marks are counted over the whole chat (the history must not
+  change with the author of the current message); "who started" stays per person. Known limit: a history row is
+  written at the end of a turn, so if a turn was still running when the message after a pause arrived, the mark
+  stands before that running turn's rows (pinned by a test). The note `time_facts` computes the marks and puts them into the turn report as
   `ctx.report["pause_marks"]` (a list of `(time, text)`); `app/turn2.py` only places them, so it imports nothing new
   from `core` (§2). The clock helpers (`hm`, `weekday`, `at`) live once, in `app/timeutil.py`; `core/life/state.py`
   keeps thin names over them.
@@ -533,7 +536,7 @@ Status: *partial*.
 - **Eval on 2–3 different models** (cheap fast, mid, another vendor) on a demo persona. A prompt change is accepted only
   if no model got worse. *(partial: `tools/eval/` exists and runs one model, a stub or the settings' own; several models in one run — not done; the bench with real data lives in the private repo.)*
 - **Output filter registry.** Every filter that patches model output is registered: what it catches, which model,
-  date and a test example. The number of filters should go down. *(partial: 3 rows registered, about 22 filters
+  date and a test example. The number of filters should go down. *(partial: 3 rows registered, about 22† filters
   exist and the number grows.)*
 
   | Filter | What it catches | Example | Test |

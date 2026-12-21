@@ -192,6 +192,16 @@ def claim_hook_counts(root: Path) -> list[str]:
         if not found:
             msgs.append(f"{DOC}: '<N>† {what}' is missing")
         msgs += [f"{DOC} says {m} {what}, the code has {real.get(point, 0)}" for m in found if int(m) != real.get(point, 0)]
+    for pat, n, what in ((r"about (\d+)† filters", real.get("outgoing", 0), "filters"),):
+        found = re.findall(pat, text)
+        msgs += [f"{DOC}: '<N>† {what}' is missing"] if not found else []
+        msgs += [f"{DOC} says about {m} {what}, the code has {n}" for m in found if int(m) != n]
+    m = re.search(r"There are (\d+)† `notes`/`system` hooks \((\d+)† and (\d+)†\)", text)
+    want = (real.get("notes", 0) + real.get("system", 0), real.get("notes", 0), real.get("system", 0))
+    if not m:
+        msgs.append(f"{DOC}: 'There are N† `notes`/`system` hooks (N† and N†)' is missing")
+    elif tuple(map(int, m.groups())) != want:
+        msgs.append(f"{DOC} says {m.groups()} notes/system hooks, the code has {want}")
     return msgs
 
 

@@ -337,16 +337,13 @@ def test_a_mark_waits_for_the_next_row_with_content(tmp_path):
     assert all("ts" not in m for m in h)
 
 
-async def test_joined_history_photo_counts_as_his_message(tmp_path, monkeypatch):
-    """A photo imported with the chat history is written with its media, so `[photo]` is not taken for an engine event."""
-    from app.channels.base import Incoming, Media
-    eng, _ = make(tmp_path, extra={"owner": {"tz": "Europe/Warsaw"}})
-    chat = -2001
-    await eng.on_joined(chat, "чат", "группа", [Incoming(chat, USER, "", msg_id=5, ts=NOW - 600, media=[Media("photo")])],
-                        added_by=100)
-    add(eng, chat, "out", NOW - 300, "о")
-    monkeypatch.setattr("app.timeutil.clock", lambda: NOW)
-    assert facts_of(eng, ctx_for(eng, chat, USER))["first_today"] == "them"
+def test_his_media_placeholder_without_media_column_is_his_message(tmp_path, monkeypatch):
+    """History imported on joining a chat writes `[photo]` with no media column; with a sender it is his message,
+    while an engine event in brackets is nobody's."""
+    f = _who_started(tmp_path, monkeypatch, [("in", 0, "[photo]", {}), ("out", 5, "о", {})])
+    assert f["first_today"] == "them"
+    f = _who_started(tmp_path / "e", monkeypatch, [("in", 0, "[Событие: он вернулся]", {}), ("out", 5, "о", {})])
+    assert f["first_today"] == "you"
 
 
 # --- one implementation of the clock, one place for the docs ---------------------------------------------------------
@@ -373,3 +370,89 @@ def test_a_pause_before_the_session_started_is_not_marked(tmp_path):
     eng.db.session(PRIVATE)                                          # the session starts now (as after /new)
     add(eng, PRIVATE, "in", now - 10, "после", USER)
     assert timeline.pause_marks(ctx_for(eng)) == []
+
+
+# --- review 2 -------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("fn", ["at", "hm", "weekday"])
+def test_zero_and_none_timestamps_both_mean_now(monkeypatch, fn):
+    """The old behaviour of state.hm / weekday: a falsy ts (0 or None) is "now", not 1970."""
+    from app import timeutil
+    from core.life import state as S
+    monkeypatch.setattr("app.timeutil.clock", lambda: ts_of("2026-03-11T10:00:00+00:00"))
+    tz = "Europe/Warsaw"
+    f = getattr(timeutil, fn)
+    assert f(tz, 0) == f(tz, None) == f(tz)
+    if fn != "at":
+        assert getattr(S, fn)(tz, 0) == getattr(S, fn)(tz, None) == f(tz, None)
+    assert f(tz, None).year == 2026 if fn == "at" else True
+
+
+def test_group_marks_do_not_depend_on_who_is_writing(tmp_path):
+    """Marks use the whole chat; "who started" in a group stays per person (spec)."""
+    from core.chat import timeline
+    eng, _ = make(tmp_path, extra={"owner": {"tz": "Europe/Warsaw"}})
+    chat = -2001
+    t0 = ts_of("2026-03-11T08:00:00+01:00")
+    add(eng, chat, "in", t0, "a", USER)
+    add(eng, chat, "in", t0 + 40 * 60, "b", OTHER)            # the chat went on with the other author
+    add(eng, chat, "in", t0 + 80 * 60, "c", USER)             # 40 min after the other one: a pause by the whole chat
+    add(eng, chat, "in", t0 + 400 * 60, "d", OTHER)           # 320 min later
+    eng.db.session(chat)
+    eng.db.conn.execute("UPDATE sessions SET started=0 WHERE chat_id=?", (chat,))
+    by_user = timeline.pause_marks(ctx_for(eng, chat, USER))
+    assert by_user == timeline.pause_marks(ctx_for(eng, chat, OTHER)) == timeline.pause_marks(ctx_for(eng, chat, None))
+    assert [m[0] for m in by_user] == [t0 + 40 * 60, t0 + 80 * 60, t0 + 400 * 60]
+    # no pause where the chat went on with the other one: 10 minutes after the other author's message, none
+    add(eng, chat, "in", t0 + 410 * 60, "e", USER)
+    assert len(timeline.pause_marks(ctx_for(eng, chat, USER))) == 3
+    # while "who wrote first after the gap" stays per person
+    assert timeline.facts(ctx_for(eng, chat, USER))["first_after_gap"]["who"] == "them"
+
+
+def _history(eng, rows, chat=PRIVATE):
+    eng.db.session(chat)
+    sid = eng.db.session(chat)
+    eng.db.conn.execute("UPDATE sessions SET started=0 WHERE chat_id=?", (chat,))
+    for at, role, text in rows:
+        eng.db.conn.execute("INSERT INTO history(chat_id, session, msg, ts) VALUES (?,?,?,?)",
+                            (chat, sid, json.dumps({"role": role, "content": text}), at))
+
+
+def test_a_long_running_turn_pins_the_mark_to_its_rows_known_limit(tmp_path):
+    """Known limit (§7): a history row is written at the END of a turn. If a turn was still running when the message
+    after a pause arrived, its rows are not earlier than that message, so the mark stands before them."""
+    from app.turn2 import with_marks
+    eng, _ = make(tmp_path)
+    ctx = ctx_for(eng)
+    _history(eng, [(1000.0, "user", "медленный"), (1000.0, "assistant", "ответ"), (2000.0, "user", "после паузы")])
+    ctx.report["pause_marks"] = [(900.0, "⟪pause 3 h · 09:00⟫")]       # the message came at 900, while turn 1 was running
+    h = with_marks(eng, ctx)
+    assert h[0]["content"].startswith("⟪pause 3 h")                   # on the running turn's first row, not on the third
+
+
+def test_a_batch_in_one_history_row_gets_one_mark(tmp_path):
+    from app.turn2 import with_marks
+    eng, _ = make(tmp_path)
+    ctx = ctx_for(eng)
+    _history(eng, [(100.0, "user", "#1 раз"), (100.0, "assistant", "ага"), (9000.0, "user", "#2 два\n#3 три\n#4 четыре"),
+                   (9000.0, "assistant", "ок")])
+    ctx.report["pause_marks"] = [(8000.0, "⟪pause 2 h · 10:00⟫"), (8010.0, "⟪pause 1 h · 10:10⟫")]   # two pauses, one row
+    h = with_marks(eng, ctx)
+    assert [m["content"].count("⟪") for m in h] == [0, 0, 2, 0]
+    assert h[2]["content"].endswith("#2 два\n#3 три\n#4 четыре") and h[3]["content"] == "ок"
+
+
+def test_window_cut_never_shows_a_mark_of_a_dropped_row_and_does_not_shift_it(tmp_path):
+    from app.turn2 import say_history
+    eng, _ = make(tmp_path, extra={"chat": {"v2SayHistory": 2}})
+    ctx = ctx_for(eng)
+    _history(eng, [(100.0, "user", "a"), (100.0, "assistant", "b"), (9000.0, "user", "c"), (9000.0, "assistant", "d")])
+    ctx.report["pause_marks"] = [(8000.0, "⟪pause 2 h · 10:00⟫")]       # on row "c"
+    h = say_history(eng, ctx)                                          # window of 2 starts at "c"
+    assert [m["content"].split("\n")[-1] for m in h] == ["c", "d"] and "⟪" in h[0]["content"]
+    _history(eng, [(100.0, "user", "a"), (100.0, "assistant", "b"), (9000.0, "user", "c"), (9000.0, "assistant", "d"),
+                   (9100.0, "user", "e"), (9100.0, "assistant", "f")], chat=PRIVATE + 1)
+    ctx2 = ctx_for(eng, PRIVATE + 1)
+    ctx2.report["pause_marks"] = [(8000.0, "⟪pause 2 h · 10:00⟫")]     # the marked row "c" is outside the window of 2
+    h = say_history(eng, ctx2)
+    assert [m["content"] for m in h] == ["e", "f"]                      # no mark moved onto "e"

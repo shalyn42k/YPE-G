@@ -374,7 +374,7 @@ class Engine:
                 if m.sender_id and m.sender_name and self.cfg.learn_name(m.sender_id, m.sender_name):
                     self.db.set("names", self.cfg.names)
                 self.db.add_message(chat_id, "in", m.text or (f"[{m.media[0].kind}]" if m.media else ""), tg_id=m.msg_id,
-                                    sender_id=m.sender_id, media=[x.__dict__ for x in m.media] or None, ts=m.ts)
+                                    sender_id=m.sender_id, ts=m.ts)
         self.db.event("joined", chat=chat_id, title=title, type=kind, n=len(history))
         ctx = Ctx(self, chat_id, self.tier_of(chat_id) or "guest", None, [])
         info = {"chat": chat_id, "title": title, "kind": kind, "history": history, "old": old}

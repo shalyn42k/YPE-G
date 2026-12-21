@@ -18,8 +18,9 @@ WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", 
 
 
 def at(tz: str, ts: float | None = None) -> dt.datetime:
-    """Момент ts (по умолчанию «сейчас» по часам персоны) в поясе tz — единственное место, где время превращается в местное."""
-    return dt.datetime.fromtimestamp(clock() if ts is None else ts, ZoneInfo(tz))
+    """Момент ts в поясе tz; пустое ts (None или 0) — «сейчас» по часам персоны, как всегда было в core/life/state.py.
+    Единственное место, где время превращается в местное."""
+    return dt.datetime.fromtimestamp(ts or clock(), ZoneInfo(tz))
 
 
 def hm(tz: str, ts: float | None = None) -> str:
