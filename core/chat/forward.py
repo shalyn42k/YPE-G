@@ -59,12 +59,13 @@ async def forward_from(ctx,
 
     async def say(t: str) -> None:
         mid = await ctx.channel.send_text(ctx.chat_id, t)
-        ctx.db.add_message(ctx.chat_id, "out", t, tg_id=mid)
+        ctx.db.add_message(ctx.chat_id, "out", t, tg_id=mid, relay=ctx.relay)
 
     if comment and comment_first:
         await say(comment)
     mid = await ctx.channel.forward(ctx.chat_id, r["tg_id"], from_chat=r["chat_id"])
-    ctx.db.add_message(ctx.chat_id, "out", f"[переслано: сообщение {name}{where}: «{(r['text'] or '')[:200]}»]", tg_id=mid)
+    ctx.db.add_message(ctx.chat_id, "out", f"[переслано: сообщение {name}{where}: «{(r['text'] or '')[:200]}»]", tg_id=mid,
+                          relay=ctx.relay)
     if comment and not comment_first:
         await say(comment)
     sent.add(key)

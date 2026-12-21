@@ -120,16 +120,6 @@ def test_who_started_his_command_does_not_count(tmp_path, monkeypatch):
     assert f["first_today"] == "you" and f["first_after_gap"] is None
 
 
-def test_who_started_system_summary_and_receipt_do_not_count(tmp_path, monkeypatch):
-    eng, _ = make(tmp_path, extra={"owner": {"tz": "Europe/Warsaw"}})
-    add(eng, PRIVATE, "in", NOW - 3600, "сводка за вчера", None)            # no person behind it
-    add(eng, PRIVATE, "in", NOW - 3500, "ok", 0)
-    add(eng, PRIVATE, "out", NOW - 1000, "привет")
-    monkeypatch.setattr("app.timeutil.clock", lambda: NOW)
-    f = facts_of(eng, ctx_for(eng))
-    assert f["first_today"] == "you" and f["since_last_min"] == 16
-
-
 def test_who_started_event_message_does_not_count(tmp_path, monkeypatch):
     f = _who_started(tmp_path, monkeypatch, [("in", 0, "[Событие: он вернулся]", {}), ("out", 5, "привет", {})])
     assert f["first_today"] == "you"
@@ -456,3 +446,143 @@ def test_window_cut_never_shows_a_mark_of_a_dropped_row_and_does_not_shift_it(tm
     ctx2.report["pause_marks"] = [(8000.0, "⟪pause 2 h · 10:00⟫")]     # the marked row "c" is outside the window of 2
     h = say_history(eng, ctx2)
     assert [m["content"] for m in h] == ["e", "f"]                      # no mark moved onto "e"
+
+
+# --- a retelling is nobody's start (relay) ----------------------------------------------------------------------------
+import inspect  # noqa: E402
+
+from app.llm.base import ToolCall  # noqa: E402
+from tests.test_skills import OWNER  # noqa: E402
+
+
+def relay_of(eng, chat=OWNER):
+    return [(r["direction"], r["relay"]) for r in eng.db.conn.execute(
+        "SELECT direction, relay FROM messages WHERE chat_id=? ORDER BY id", (chat,))]
+
+
+async def test_service_turn_with_relay_writes_relay_and_is_nobodys_start(tmp_path):
+    eng, ch = make(tmp_path, [ChatResult("вот сводка", [], "x:y")])
+    await eng.service_turn(OWNER, "перескажи сводку", relay=True)
+    assert relay_of(eng) == [("out", 1)]
+    f = facts_of(eng, ctx_for(eng, OWNER, OWNER))
+    assert f["first_today"] is None and f["since_last_min"] is None and f["first_after_gap"] is None
+
+
+async def test_service_turn_without_relay_is_her_start(tmp_path):
+    """The way reach_out / proactive go: her own initiative."""
+    eng, ch = make(tmp_path, [ChatResult("ты где", [], "x:y")])
+    await eng.service_turn(OWNER, "напиши первой")
+    assert relay_of(eng) == [("out", 0)]
+    assert facts_of(eng, ctx_for(eng, OWNER, OWNER))["first_today"] == "you"
+
+
+async def test_ctx_say_passes_relay_and_by_default_nothing(tmp_path):
+    assert "relay" in inspect.signature(Ctx.say).parameters
+    eng, ch = make(tmp_path, [ChatResult("а", [], "x:y"), ChatResult("б", [], "x:y")])
+    await ctx_for(eng, OWNER, OWNER).say("пересказ", relay=True)
+    await ctx_for(eng, OWNER, OWNER).say("инициатива")
+    assert relay_of(eng) == [("out", 1), ("out", 0)]
+
+
+async def test_tool_inside_a_relay_turn_is_relay_too(tmp_path):
+    eng, ch = make(tmp_path, [ChatResult("", [ToolCall("1", "sticker_send", {"about": "кот"})], "x:y"),
+                              ChatResult("глянь", [], "x:y")])
+    eng.db.set("stickers", {"packs": {"p": {"title": "p", "stickers": [{"emoji": "😺", "desc": "добрый кот"}]}}})
+    await eng.service_turn(OWNER, "перескажи", relay=True)
+    rows = relay_of(eng)
+    assert len(rows) == 2 and all(r == ("out", 1) for r in rows)
+
+
+async def test_redo_inside_a_relay_turn_is_relay_too(tmp_path):
+    eng, ch = make(tmp_path, [ChatResult("<function_calls>x</function_calls>", [], "x:y"), ChatResult("вот сводка", [], "x:y")])
+    await eng.service_turn(OWNER, "перескажи", relay=True)
+    assert [t for _, t in ch.sent] == ["вот сводка"] and relay_of(eng) == [("out", 1)]
+
+
+def test_a_relay_row_inside_a_pause_leaves_mark_and_fact_line_agreeing(tmp_path, monkeypatch):
+    from core.chat import timeline
+    eng, _ = make(tmp_path, extra={"owner": {"tz": "Europe/Warsaw"}})
+    t0 = ts_of("2026-03-11T08:00:00+01:00")
+    add(eng, PRIVATE, "in", t0, "a", USER)
+    add(eng, PRIVATE, "out", t0, "b")
+    add(eng, PRIVATE, "out", t0 + 2 * 3600, "сводка", relay=True)           # a digest in the middle of the silence
+    add(eng, PRIVATE, "in", t0 + 3 * 3600, "вернулся", USER)
+    monkeypatch.setattr("app.timeutil.clock", lambda: t0 + 3 * 3600 + 60)
+    eng.db.session(PRIVATE)
+    eng.db.conn.execute("UPDATE sessions SET started=0 WHERE chat_id=?", (PRIVATE,))
+    ctx = ctx_for(eng)
+    f = facts_of(eng, ctx)
+    marks = timeline.pause_marks(ctx)
+    assert f["first_after_gap"] == {"who": "them", "pause_min": 180} and f["first_today"] == "them"
+    assert marks == [(t0 + 3 * 3600, "⟪pause 3 h · 11:00⟫")]                   # the pause is whole
+
+
+def test_add_message_writes_relay_only_for_out(tmp_path):
+    eng, _ = make(tmp_path)
+    eng.db.add_message(PRIVATE, "in", "x", sender_id=USER, relay=True)
+    eng.db.add_message(PRIVATE, "out", "y", relay=True)
+    eng.db.add_message(PRIVATE, "out", "z")
+    assert [r["relay"] for r in eng.db.conn.execute("SELECT relay FROM messages ORDER BY id")] == [0, 1, 0]
+
+
+def test_migration_3_adds_relay_and_the_old_code_still_opens_and_writes(tmp_path, monkeypatch):
+    import app.db as D
+    assert len(D.MIGRATIONS) >= 3 and "relay" in D.MIGRATIONS[2]
+    path = tmp_path / "m.db"
+    db = D.DB(path)
+    db.add_message(1, "out", "новое", relay=True)
+    assert db.conn.execute("PRAGMA user_version").fetchone()[0] == len(D.MIGRATIONS)
+    db.close()
+    monkeypatch.setattr(D, "MIGRATIONS", D.MIGRATIONS[:2])                 # the previous build: two migrations
+    old = D.DB(path)                                                       # opens a base already at version 3
+    old.conn.execute("INSERT INTO messages(chat_id, tg_id, direction, sender_id, text, media, reply_to, ts) "
+                     "VALUES (?,?,?,?,?,?,?,?)", (1, None, "out", None, "старое", None, None, time.time() + 5))   # its own INSERT
+    assert [(r["text"], r["relay"]) for r in old.conn.execute("SELECT * FROM messages ORDER BY id")] == [("новое", 1), ("старое", 0)]
+    assert old.recent_messages(1)[-1]["text"] == "старое"
+    old.close()
+
+
+def _out_writes():
+    for top in ("app", "core"):
+        for p in (ROOT / top).rglob("*.py"):
+            for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+                if (isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "add_message" and len(n.args) > 1
+                        and isinstance(n.args[1], ast.Constant) and n.args[1].value == "out"):
+                    yield p.relative_to(ROOT), n
+
+
+def test_every_out_message_write_passes_relay():
+    """Completeness: each add_message(..., "out", ...) in app/ and core/ names relay (nothing is left to a ContextVar)."""
+    writes = list(_out_writes())
+    assert len(writes) == 8                                                # the test sees the eight places of her outgoing
+    assert [f"{p}:{n.lineno}" for p, n in writes if "relay" not in {k.arg for k in n.keywords}] == []
+
+
+def test_only_the_joined_chat_summary_is_a_relay_in_core():
+    """guests.py: "вход в чат" retells others' words (relay); "про гостя" is her impression (not)."""
+    tree = ast.parse((ROOT / "core" / "people" / "guests.py").read_text(encoding="utf-8"))
+    seen = {}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "say":
+            label = next((k.value for k in n.keywords if k.arg == "label"), None)
+            text = ast.unparse(label) if label is not None else ""
+            relay = next((k.value for k in n.keywords if k.arg == "relay"), None)
+            seen[text] = relay is not None and getattr(relay, "value", None) is True
+    assert any("вход в" in t and r for t, r in seen.items())
+    assert not any("про" in t and r for t, r in seen.items() if "вход в" not in t)
+
+
+def test_media_placeholder_kinds_come_from_one_list_that_covers_the_channels():
+    from app.channels.base import MEDIA_KINDS
+    from core.chat import timeline
+    for kind in MEDIA_KINDS:
+        assert timeline.MEDIA_PLACEHOLDER.fullmatch(f"[{kind}]")
+    made = set()
+    for p in (ROOT / "app" / "channels").glob("*.py"):
+        for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+            if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "Media" and n.args:
+                if isinstance(n.args[0], ast.Constant):
+                    made.add(n.args[0].value)
+            if isinstance(n, ast.Constant) and n.value in ("voice", "video_note", "video"):
+                made.add(n.value)
+    assert made and made <= set(MEDIA_KINDS), made - set(MEDIA_KINDS)

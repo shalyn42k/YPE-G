@@ -480,7 +480,8 @@ async def tell_owner_about_join(ctx, info):
     thoughts.decision(ctx, "join", "write", f"осмотр «{info['title']}»")
     said = await ctx.say(text + "\nIf you want — tell the owner briefly in your own words (what chat it is, first impression). "
                   "Only what is visible above, no inventions. Not interesting — answer exactly NO_REPLY.",
-                  label=f"🚪 вход в «{info['title']}»", foreign=True)   # title and messages are written by others
+                  label=f"🚪 вход в «{info['title']}»", foreign=True,
+                  relay=True)   # title and messages are written by others
     if said:
         S.record_initiate(ctx, ctx.cfg.owner_id, "join")
 

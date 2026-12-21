@@ -223,7 +223,8 @@ async def send_media(ctx, kind: str = "", query: str = "", id: str = "", caption
             if i["id"] == item["id"]:
                 i["lastSent"] = dt.datetime.now().isoformat()
         ctx.db.set("gallery", g2)
-        ctx.db.add_message(ctx.chat_id, "out", f"[фото: {item['description']}]" + (f" {strip_tags(caption)}" if caption else ""))
+        ctx.db.add_message(ctx.chat_id, "out", f"[фото: {item['description']}]" + (f" {strip_tags(caption)}" if caption else ""),
+                          relay=ctx.relay)
         return None
 
     if queued is not None:   # ответ владельцу: фото уходит ПОСЛЕ текста персоны этого хода («ладно, держи одно» → фото), а не до

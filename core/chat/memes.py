@@ -228,7 +228,7 @@ async def send_pic(ctx, query: str, memes: bool, pid: int = 0, caption: str = ""
     ctx.db.conn.execute("INSERT INTO pic_sent(pic_id, chat_id, ts) VALUES (?,?,?)", (r["id"], ctx.chat_id, time.time()))
     label = "мем" if memes else "картинка"
     ctx.db.add_message(ctx.chat_id, "out", f"[{label}: {r['description']}" + (f" — «{r['text']}»" if r["text"] else "") + "]"
-                       + (f" {strip_tags(caption)}" if caption else ""))
+                       + (f" {strip_tags(caption)}" if caption else ""), relay=ctx.relay)
     return f"Sent ({how}): {r['description']}" + (f" (joke: {r['joke']})" if r["joke"] else "") + \
         ". If there is nothing to add — NO_REPLY."
 

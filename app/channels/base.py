@@ -6,9 +6,13 @@ from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Protocol
 
 
+# виды вложений, которые создают каналы (тест сверяет каналы с этим списком); по ним же timeline узнаёт «[photo]»
+MEDIA_KINDS = ("photo", "video", "voice", "video_note", "sticker", "document", "audio", "animation")
+
+
 @dataclass
 class Media:
-    kind: str                 # photo | video | voice | video_note | sticker | document | audio
+    kind: str                 # один из MEDIA_KINDS
     path: str | None = None   # локальный файл (уже скачан)
     mime: str | None = None
     caption: str | None = None

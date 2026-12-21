@@ -73,7 +73,7 @@ async def voice_send(ctx, text: Annotated[str, "what to say — as spoken aloud,
         return "The voice message failed — just answer in text, do not mention it."
     finally:
         rec.cancel()
-    ctx.db.add_message(ctx.chat_id, "out", f"[голосовое] {clean}", tg_id=mid)
+    ctx.db.add_message(ctx.chat_id, "out", f"[голосовое] {clean}", tg_id=mid, relay=ctx.relay)
     return "The voice message was sent (this is your answer; then NO_REPLY)."
 
 

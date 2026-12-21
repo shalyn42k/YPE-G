@@ -174,7 +174,7 @@ were not written here before the test existed.
   control panel). The table lists no such import for core.
 - Found by the layer test, 22.12: the adapters `app/channels/telegram.py` and `app/channels/bot.py` import
   `app.config` and `app.persona`, which are engine modules.
-- Files over the size limit: `app/engine.py` (992† lines), `plugins/photogen/photogen.py` (~670†),
+- Files over the size limit: `app/engine.py` (999† lines), `plugins/photogen/photogen.py` (~670†),
   `plugins/attitude/attitude.py` (~630†), `plugins/learning/trainer.py` (~620†), `app/channels/telegram.py` (~610†),
   `core/core/forget.py` (~600†), `core/work/files.py` (~520†), `core/people/guests.py` (~510†),
   `core/debug/panel.py` (~500†). `attitude.py`, `forget.py` and `files.py` were not in this list before the test existed.
@@ -291,6 +291,11 @@ deliver.)
 - **A promised message** (`ctx.say(..., uncapped=True)`, `ctx.send(..., uncapped=True)`): something the owner asked
   for himself (a reminder, a digest retold). Not cut to `length`; passes `behavior.maxUnanswered`; every other filter
   applies. A plugin that sends promised messages takes the chat id from `ctx.cfg.owner_id` itself. *(done)*
+- **A retelling** (`ctx.say(..., relay=True)`, default `False`): the turn passes on what neither the owner nor she
+  wrote (a digest, others' messages of a joined chat). Her messages of that turn (text, sticker, photo, a redo) are
+  written with `relay=1` and are nobody's start in the time facts (§7). Her own initiative (writing first, a nudge) is
+  not a retelling: leave `relay` out. A plugin must ask first whether the engine knows `relay`
+  (`inspect.signature(ctx.say)`): an older engine raises `TypeError`. *(done)*
 - **`ctx.report["pause_marks"]`** — pause marks for the history, a list of `(time, text)` put by the `time_facts` note
   and read by `with_marks` in `app/turn2.py` (§7).
 - **`ctx.report["task_handled"]`** and the thought fields `task` / `need` (tool groups) are the current way to widen
@@ -357,8 +362,12 @@ Status: *done in the tree (step 3, 22.12)*; the dialogue number on the bench (be
 - One source of time facts: `core/chat/timeline.py`, `facts(ctx)`, only from the `messages` table (direction and
   time): the time now for both sides, minutes since the last message in this chat, who wrote first today (by his
   clock) and who wrote first after the last gap and how long the gap was. In a group the count is for this person and
-  the persona only. Only live messages count: his commands (`/…`), system summaries and receipts (no person behind
-  them) and engine events (`[…]` without an attachment) are nobody's start; her own message on her initiative is hers.
+  the persona only. Only live messages count: his commands (`/…`) and engine events (`[…]` without an attachment) are
+  nobody's start; her own message on her initiative is hers. Her retelling of what others wrote (a digest, a joined
+  chat; `ctx.say(..., relay=True)`, column `messages.relay`, migration 3) is not live: nobody's start, it does not
+  reset "how long since" and it does not break a pause (marks are counted as if it were not there). Known limit:
+  rows written before 0.5.4 have `relay = 0`, so an old digest counts as her start. Back up the live db before the
+  first start with migration 3 (an older build opens such a db and writes to it; the column stays unused).
   The gap is `chat.timeline.gapMin` (30 minutes, `docs/setup.md`); there is no number in the code.
 - Think: the `perception` signal takes the time and one line of facts (`since last message: 3 h; today they wrote
   first; after the gap they wrote first`) from `facts()`; it formats no time itself (a test reads its code with `ast`).
@@ -374,9 +383,9 @@ Status: *done in the tree (step 3, 22.12)*; the dialogue number on the bench (be
   the fact line carries it. In a group the pauses for marks are counted over the whole chat (the history must not
   change with the author of the current message); "who started" stays per person. Known limit: a history row is
   written at the end of a turn, so if a turn was still running when the message after a pause arrived, the mark
-  stands before that running turn's rows (pinned by a test). The note `time_facts` computes the marks and puts them into the turn report as
-  `ctx.report["pause_marks"]` (a list of `(time, text)`); `app/turn2.py` only places them, so it imports nothing new
-  from `core` (§2). The clock helpers (`hm`, `weekday`, `at`) live once, in `app/timeutil.py`; `core/life/state.py`
+  stands before that running turn's rows (pinned by a test). The note `time_facts` computes the marks and puts them
+  into the turn report as `ctx.report["pause_marks"]` (a list of `(time, text)`); `app/turn2.py` only places them, so
+  it imports nothing new from `core` (§2). The clock helpers (`hm`, `weekday`, `at`) live once, in `app/timeutil.py`; `core/life/state.py`
   keeps thin names over them.
 - The output filter `no_time_mark` (an ordinary filter, not a safety one: a mark in the text is ugly, not a leak) cuts
   everything the template's regular expression matches, writes `suppressed what=time_mark`; if the filter itself fails,
