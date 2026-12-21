@@ -690,18 +690,19 @@ Status: *not done*.
 
 ## 18. Work order
 
-**This is not a plan with dates.** The order is being rebuilt piece by piece, by shalyn42k's word; what goes into
-0.5.4 is not decided.
+**This is not a plan with dates.** The order is being rebuilt piece by piece, by shalyn42k's word; 0.5.4 holds
+steps 1–3 (shalyn42k, 21.12); a patch ships every 2–3 days.
 
 The directions (§19) and that the measure comes first (§15, decision 23) are decided. The order and numbering below
 come from the dependency review. **A step starts when there is a code number for it**; taste is checked by shalyn42k
-on live chats. Each step is its own change series with tests first; the live persona gets one step at a time. Every
+on live chats. Each step is its own change series with tests first; the live persona gets a whole patch, by shalyn42k's
+word (an important step may go out on its own); each step's number is taken on the bench before the release. Every
 step names: what is in it, the test written before the code, what is deleted (with a test that the deleted path is
 gone: no caller, no setting, no prompt text), the number that shows it worked.
 
 | # | Step | In it | Test before code | Deleted | Checked by |
 |---|---|---|---|---|---|
-| 1 | **Measure** (§15) | code numbers of §15: requests-heard set wired to a command; "said, not done", "turn not dropped" from the log; the leak check; missing log fields incl. the input of the thought (§15) | each number's script on fixed inputs; log fields, incl. thought input, present after a bench turn | — | every number of §15 runs on the bench with one command *(status: partial — all eight log fields of §15 are written (thought input, tool `ok`/`out_len`, sent media, reason for silence, think usage, timeouts); `tools/eval/` runs "turn not dropped" ("silent without a reason" by the `silent` event), "said, not done" (by `media_sent`), "requests heard" (only "photo") and the leak check on fixed scenes with a stub model, in CI; not done: more intents, the bench moved to this command.)*
+| 1 | **Measure** (§15) | code numbers of §15: requests-heard set wired to a command; "said, not done", "turn not dropped" from the log; the leak check; missing log fields incl. the input of the thought (§15) | each number's script on fixed inputs; log fields, incl. thought input, present after a bench turn | — | every number of §15 runs on the bench with one command *(status: partial — all eight log fields of §15 are written (thought input, tool `ok`/`out_len`, sent media, reason for silence, think usage, timeouts); `tools/eval/` runs "turn not dropped" ("silent without a reason" by the `silent` event), "said, not done" (by `media_sent`), "requests heard" (only "photo") and the leak check on fixed scenes with a stub model, in CI; not done: more intents, the bench moved to this command.)* |
 | 2 | **Layer test and docs test** | `tests/test_architecture.py` with the exception list of §2; docs claims test: numbers and lists from "as is" checked against the code; a version mark in every doc file (§17) | the tests themselves; they must fail on a planted import and on a planted number mismatch | — | exceptions only shrink; docs do not diverge from the code |
 | 3 | **Time and who started** (§7) | facts for both steps; marks on gaps | "a mark never reaches the text"; "who started" on fixed histories | the v1-only time note path, for v2 | "who started" right on fixed histories; owner complaint gone |
 | 4 | **Safe parsing, check step, base tools** (§4, §6) | parsers never raise; check step; base tool set; `_tools` by form removed | parser on garbage input (incl. `"#29"`); decided photo, no photo → one redo; tool-as-text share on the bench | field `answer`; tools-by-form narrowing; `need` / `tools_more` once base tools cover them | "said, not done" down; tool-as-text not up |
