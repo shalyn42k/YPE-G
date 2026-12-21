@@ -646,7 +646,7 @@ Status: *not done*.
 - Urgent (security, fails to start, data loss) — out at once. Not urgent — batched into the next hotfix.
 - Development on `dev` in the public repo (CI on every push); `main` changes only by a release (merge `dev` → `main`
   + tag) or a hotfix (a commit on `main`, then merged into `dev`). Both branches hold the same tree — no exclude list.
-- Weekly dependency update PRs (Dependabot), checked by CI.
+- Weekly dependency update PRs (Dependabot) into `dev`, minor and patch updates grouped, checked by CI; they reach `main` with a release.
 
 **Tests**
 - New logic → new test; a bug fix → a test that failed before. `pytest -q` green before "done". No network, no keys.
