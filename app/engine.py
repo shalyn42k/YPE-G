@@ -601,12 +601,15 @@ class Engine:
             {"role": "user", "content": f"[hidden note: this was not sent — {why}. Write the reply again, in your own "
                                         "words. Do not mention this note.]"}]})
         self.db.event("redo", chat=ctx.chat_id, why=why)
+        steps: list[dict] = []
         try:
-            res2, _ = await self.llm.run(retry, lambda c: self.run_tool(ctx, c), role=role, max_rounds=1)
+            res2, _ = await self.llm.run(retry, lambda c: self.run_tool(ctx, c), role=role, max_rounds=1, on_step=steps.append)
         except LLMError as e:
             log.warning("повтор ответа не удался: %s", e)
+            llm_chain(self, ctx, role, steps, e)
             self._redo_silent(ctx)
             return result, added, []
+        llm_chain(self, ctx, role, steps)
         sent = await self.deliver(ctx, prep(res2.text) if prep else res2.text)     # prep: v2 готовит текст, как обычный ответ
         if sent:
             added = [*[m for m in added if m.get("role") != "assistant" or m.get("tool_calls")],

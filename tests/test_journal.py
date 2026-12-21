@@ -475,22 +475,46 @@ def test_unknown_why_is_silence_without_a_reason():
     assert judge_turn([], [ev("silent")])["silent_no_reason"] is True            # no why at all
 
 
-def test_every_why_the_code_writes_is_in_exactly_one_list():
+def _whys_written(paths) -> set[str]:
+    """Every `why` next to a "silent" event in the given files. It must be a string constant or a choice (`a if c else b`)
+    of constants; a variable or any other expression fails: the list check could not see what it holds."""
     import ast
-    from pathlib import Path
 
-    from tools.eval.measures import DEFERRED, FAILURE_WHY, REASONS
-    root = Path(__file__).resolve().parent.parent
+    def values(node):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return {node.value}
+        if isinstance(node, ast.IfExp):
+            return values(node.body) | values(node.orelse)
+        raise AssertionError(f"why is not a constant or a choice of constants: {ast.dump(node)}")
     found: set[str] = set()
-    for p in [*(root / "app").rglob("*.py"), *(root / "core").rglob("*.py")]:
+    for p in paths:
         for node in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Call) and any(isinstance(a, ast.Constant) and a.value == "silent" for a in node.args):
                 for kw in node.keywords:
                     if kw.arg == "why":
-                        found |= {c.value for c in ast.walk(kw.value) if isinstance(c, ast.Constant) and isinstance(c.value, str)}
+                        found |= values(kw.value)
+    return found
+
+
+def test_every_why_the_code_writes_is_in_exactly_one_list():
+    from pathlib import Path
+
+    from tools.eval.measures import DEFERRED, FAILURE_WHY, REASONS
+    root = Path(__file__).resolve().parent.parent
+    found = _whys_written([*(root / "app").rglob("*.py"), *(root / "core").rglob("*.py")])
     assert found >= {"thought_silence", "gate", "filtered", "hook_error", "empty", "error", "deferred"}
     for w in found:
         assert [w in REASONS, w in FAILURE_WHY, w == DEFERRED].count(True) == 1, w
+
+
+def test_why_check_rejects_a_variable_and_accepts_a_choice(tmp_path):
+    bad = tmp_path / "bad.py"
+    bad.write_text('def f(e, w):\n    journal(e, "silent", why=w)\n')
+    with pytest.raises(AssertionError):
+        _whys_written([bad])
+    ok = tmp_path / "ok.py"
+    ok.write_text('def f(e, c):\n    journal(e, "silent", why="gate" if c else "empty")\n')
+    assert _whys_written([ok]) == {"gate", "empty"}
 
 
 def test_empty_with_an_error_event_is_dropped():
@@ -576,6 +600,8 @@ async def test_fallback_both_down_is_llm_error_with_two_links(tmp_path):
     assert evs(eng, "llm_error") and j["dropped"] is True
     say = [e for e in evs(eng, "llm_fallback") if e["role"] == "say"]
     assert [e["model"] for e in say] == ["a:m1", "b:m2"]
+    assert "SECRET-PROVIDER-TEXT" not in json.dumps(e.value.failed) and "user said hello" not in json.dumps(e.value.failed)
+    assert all("SECRET-PROVIDER-TEXT" not in json.dumps(x) and "user said hello" not in json.dumps(x) for x in evs(eng, "llm_fallback"))
 
 
 def test_forget_erases_llm_fallback_too(tmp_path):
@@ -620,3 +646,28 @@ def test_eval_fallback_answered_is_counted_by_turns_and_reported():
     res.update({"mode": "dry", "reps": 2, "stopped": None, "spend": {"usd": 0, "calls": 0, "estimated": False, "budget": None},
                 "per_rep": [one, one]})
     assert "fallback_answered 6" in render_md(res)
+
+
+def test_llm_error_failed_list_is_not_shared_between_instances():
+    a, b = LLMError("x"), LLMError("y")
+    a.failed.append({"model": "m"})
+    assert b.failed == [] and LLMError("z").failed == [] and a.failed == [{"model": "m"}]
+
+
+async def test_redo_writes_the_failed_link_too(tmp_path):
+    """The filter eats the first reply and asks for a redo: the redo call is inside the turn, its failed link is written."""
+    calls = {"n": 0}
+
+    def eat_once(ctx, text):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            ctx.report["redo"] = "wrong language"
+            return ""
+        return text
+    eng, ch = make(tmp_path, [], extra=V2)
+    eng.reg.hooks["outgoing"] = [Hook("outgoing", eat_once, 1, "tests.eat")]
+    _chain(eng, _Up())
+    await eng.reply([msg(OWNER, "привет")])
+    assert [t for _, t in ch.sent] == ["ну привет"] and calls["n"] == 2
+    say = [e for e in evs(eng, "llm_fallback") if e["role"] == "say"]
+    assert len(say) == 2                                                       # the turn's own call and the redo

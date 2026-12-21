@@ -65,7 +65,10 @@ class ChatResult:
 class LLMError(Exception):
     timeout = False         # the provider gave up waiting (journal: llm_error timeout)
     cause_name = ""         # class name of the provider exception under it (never its text)
-    failed: list = []       # the links of the chain that failed: [{"model", "error", "timeout"}], no provider text
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.failed: list = []       # the links of the chain that failed: [{"model", "error", "timeout"}], no provider text
 
 
 def raise_llm(msg: str, cause: Exception) -> "LLMError":
