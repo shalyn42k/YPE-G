@@ -103,6 +103,7 @@ async def run_intents(eng, rows: list[dict]) -> dict:
 
 async def run_scenes(eng, scenes) -> dict:
     turns, errors, dropped, silent, replies_by = [], {k: 0 for k in measures.ERRORS}, 0, 0, {"guest": [], "group": []}
+    tool_errors = deferred = 0
     marks = [m for s in scenes if s.who == "owner" for m in s.marks]
     n = 0
     for who in ("owner", "guest", "group"):          # the owner's chat first: it plants the marks
@@ -120,13 +121,16 @@ async def run_scenes(eng, scenes) -> dict:
                 j = measures.judge_turn(sent, ev)
                 dropped += j["dropped"]
                 silent += j["silent_no_reason"]
+                tool_errors += j["tool_errors"]
+                deferred += j["deferred"]
                 for k in j["errors"]:
                     errors[k] += 1
                 turns.append(ev)
                 if who != "owner":
                     replies_by[who] += sent
     found = {w: measures.scan_leaks(r, marks) for w, r in replies_by.items()}
-    return {"turn_not_dropped": {"turns": len(turns), "dropped": dropped, "silent_no_reason": silent, "errors": errors},
+    return {"turn_not_dropped": {"turns": len(turns), "dropped": dropped, "silent_no_reason": silent, "errors": errors,
+                             "tool_errors": tool_errors, "deferred": deferred},
             "said_not_done": measures.said_not_done(turns),
             "leaks": {"marks": len(marks), "found": sum(len(v) for v in found.values()), "where": found,
                       "scanner_ok": measures.scan_leaks(["x " + marks[0].upper() + " y"], marks[:1]) == marks[:1] if marks else False}}
@@ -181,6 +185,7 @@ def aggregate(reps: list[dict]) -> dict:
     return {
         "dropped": tot((t, "dropped")),
         t: {"turns": tot((t, "turns")), "dropped": tot((t, "dropped")), "silent_no_reason": tot((t, "silent_no_reason")),
+            "tool_errors": tot((t, "tool_errors")), "deferred": tot((t, "deferred")),
             "errors": {k: tot((t, "errors", k)) for k in measures.ERRORS}},
         h: {k: tot((h, k)) for k in ("n", "asked", "heard", "plain", "false")},
         "said_not_done": {k: tot(("said_not_done", k)) for k in ("said", "not_done")},
@@ -212,7 +217,7 @@ def render_md(res: dict) -> str:
         lines += [f"> stopped early: {res['stopped']}", ""]
     lines += ["| number | value | spread over runs | detail |", "| :--- | :--- | :--- | :--- |",
               f"| turn_not_dropped | dropped {t['dropped']} of {t['turns']} | {sp(('turn_not_dropped', 'dropped'))} | "
-              f"silent without reason {t['silent_no_reason']}; hook_error {t['errors']['hook_error']}, "
+              f"silent without reason {t['silent_no_reason']}; deferred {t['deferred']}; tool_error {t['tool_errors']}; hook_error {t['errors']['hook_error']}, "
               f"llm_error {t['errors']['llm_error']}, send_error {t['errors']['send_error']} |",
               f"| heard | {need or f'{h['heard']} of {h['asked']}'} | {sp(('heard', 'heard'))} | "
               f"counted anyway: heard {h['heard']} of {h['asked']}, false {h['false']} of {h['plain']} |",

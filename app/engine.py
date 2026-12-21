@@ -837,6 +837,7 @@ class Engine:
         if not t or t.done():                                    # собеседник печатает, но ещё не отправил — некому подобрать пачку
             self._timers[chat] = asyncio.create_task(self._flush_later(chat))
         self.db.event("carry", chat=chat, n=len(ctx.batch))
+        journal(self, "silent", chat=chat, why="deferred", by="carry")
         return True
 
     def _interrupted(self, ctx: Ctx, since: float) -> bool:
@@ -853,6 +854,9 @@ class Engine:
         rest = [b.text for b in bubbles]
         self.db.set(f"unsaid:{ctx.chat_id}", {"parts": rest, "ts": time.time()})
         self.db.event("unsaid", chat=ctx.chat_id, text=" / ".join(rest)[:200])
+        if whole:                                               # nothing went out: put off, not silence without a reason
+            journal(self, "silent", chat=ctx.chat_id, why="deferred", by="unsaid")
+            ctx.report["silent_logged"] = True
 
     async def _turn_done(self, ctx: Ctx) -> None:
         for h in self.reg.hooks_for("turn_done"):

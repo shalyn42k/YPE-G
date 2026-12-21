@@ -285,3 +285,53 @@ def test_eval_has_no_list_of_indirect_signs():
     src = inspect.getsource(measures)
     for old in ("worth_skip", "unsaid", "suppressed", "PHOTO_DONE", "chose"):
         assert old not in src
+
+
+# --- review fixes -----------------------------------------------------------------------------------------
+def test_eval_counts_tool_error_as_its_own_number():
+    from tools.eval.measures import judge_turn
+    from tools.eval.run import aggregate, render_md
+    assert judge_turn(["hi"], [ev("tool_error", tool="x"), ev("tool_error", tool="y")])["tool_errors"] == 2
+    one = {"turn_not_dropped": {"turns": 1, "dropped": 0, "silent_no_reason": 0, "tool_errors": 2, "deferred": 1,
+                                "errors": {k: 0 for k in ("hook_error", "llm_error", "send_error")}},
+           "heard": {k: 0 for k in ("n", "asked", "heard", "plain", "false")}, "said_not_done": {"said": 0, "not_done": 0},
+           "leaks": {"marks": 0, "found": 0, "scanner_ok": True}}
+    res = aggregate([one, one])
+    assert res["turn_not_dropped"]["tool_errors"] == 4 and res["turn_not_dropped"]["deferred"] == 2
+    res.update({"mode": "dry", "reps": 2, "stopped": None, "spend": {"usd": 0, "calls": 0, "estimated": False, "budget": None},
+                "per_rep": [one, one]})
+    assert "tool_error 4" in render_md(res)
+
+
+def test_eval_deferred_is_a_reason_and_counted():
+    from tools.eval.measures import judge_turn
+    j = judge_turn([], [ev("silent", why="deferred")])
+    assert j["silent_no_reason"] is False and j["dropped"] is False and j["deferred"] is True
+    assert judge_turn([], [ev("silent", why="empty")])["deferred"] is False
+
+
+async def test_deferred_reply_writes_silent_deferred(tmp_path):
+    eng, ch = te.make(tmp_path, [])
+    ctx = Ctx(eng, te.OWNER, "owner", te.OWNER, [te.msg(te.OWNER, "хай")])
+    from app.channels.base import Incoming
+    from app.text import split_bubbles
+    eng._stash(ctx, split_bubbles("привет", max_parts=3), whole=True)
+    eng._pending[te.OWNER] = [Incoming(chat_id=te.OWNER, sender_id=te.OWNER, text="ещё", msg_id=9)]
+    ctx.report["unsent_whole"] = True
+    assert eng.carry(ctx, [], []) is True
+    assert [e["why"] for e in evs(eng, "silent")] == ["deferred", "deferred"]
+    assert [e["by"] for e in evs(eng, "silent")] == ["unsaid", "carry"]
+
+
+async def test_forwarded_meme_writes_media_sent(tmp_path):
+    from core.chat import memes
+    from tests.test_skills import OPEN, STRANGER, octx
+    eng, ch = make(tmp_path, extra={**OPEN, "behavior": {"memes": {"forward": 1.0}}})
+    f = tmp_path / "b.jpg"
+    f.write_bytes(b"b" * 11)
+    pid, _ = memes.add_pic(octx(eng), str(f), source_chat=-1001, source_msg=9, is_meme=True)
+    eng.db.conn.execute("UPDATE pics SET status='ok', description='пес', tags='пес' WHERE id=?", (pid,))
+    await memes.send_pic(Ctx(eng, STRANGER, "guest", STRANGER, []), "пес", True)
+    assert ch.forwards == [(STRANGER, -1001, 9)]
+    kind = eng.db.conn.execute("SELECT kind FROM pics WHERE id=?", (pid,)).fetchone()[0]
+    assert evs(eng, "media_sent") == [{"chat": STRANGER, "media": kind, "id": pid}]

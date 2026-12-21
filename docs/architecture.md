@@ -598,18 +598,18 @@ AI" are requirements for the persona; their place is in the persona files, not i
     `debug.thinkInputDb` (default on) and `debug.thinkInputDays` (7), cleaned in `core/debug/thoughts.py`; "forget a
     period" erases it with every other event.
   - `tool`: `ok` and `out_len` only; the text of a tool's answer is written for no tool (it holds memory and other
-    people's words). A tool that raises writes `tool_error` (name, error class) and the model gets "Tool failed".
-  - `media_sent`: `media` (photo, video, animation…) and `id`, only where the channel took the file.
+    people's words). A tool that raises writes `tool_error` (name, error class) and the model gets "Tool failed" without the text of the exception (the catch moved into `run_tool`).
+  - `media_sent`: `media` (photo, video, animation…) and `id`, only where the channel took the file or the forward of a meme.
   - `silent`: the turn ended with no reply; `why` is `thought_silence`, `gate` (with `gate` and `reason`), `filtered`
     (the output filter ate it, also when the redo failed), `hook_error` (a safety hook failed: a gate or an output
     filter with `safety=True`), `empty` (the model returned nothing or NO_REPLY and no tool answered) or `error`.
-    A turn put off (`unsaid`, `carry`, `rethink`) is not silence and writes no `silent`.
+    A reply put off (`unsaid` with nothing sent, `carry`) writes `silent` with `why=deferred`; a `rethink` writes none (the turn is thought again).
   - `usage` with `think=true` (the think step's tokens); `llm_error` with `timeout` (true when every model of the
     chain gave up waiting).
 
-  `tools/eval` counts "silent without a reason" by `silent` and "said, not done" by `media_sent`.
+  `tools/eval` counts "silent without a reason" by `silent` (`deferred` and `tool_error` are separate numbers) and "said, not done" by `media_sent`.
   *(partial: `think_input`, `usage` with `think` and `silent` from the model step are v2 only; the v1 turn writes only
-  the shared events: `tool`, `tool_error`, `media_sent`, `silent` from a gate or a filter, `llm_error`.)*
+  the shared events: `tool`, `tool_error`, `media_sent`, `silent` from a gate, a filter or a put-off reply, `llm_error`.)*
 
 ---
 

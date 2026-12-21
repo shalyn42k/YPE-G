@@ -222,8 +222,8 @@ async def send_pic(ctx, query: str, memes: bool, pid: int = 0, caption: str = ""
             ctx.db.event("job_error", job="meme_forward", error=str(e)[:200])
     if not sent:
         await ctx.channel.send_file(ctx.chat_id, r["file"], kind=r["kind"], caption=strip_tags(caption)[:900] or None)
-        ctx.engine.media_sent(ctx, r["kind"], r["id"])
-    elif caption:
+    ctx.engine.media_sent(ctx, r["kind"], r["id"])      # a file or a forward: the meme went out
+    if sent and caption:
         await ctx.channel.send_text(ctx.chat_id, caption[:900])
     ctx.report["meme_sent"] = r["id"]
     ctx.db.conn.execute("INSERT INTO pic_sent(pic_id, chat_id, ts) VALUES (?,?,?)", (r["id"], ctx.chat_id, time.time()))

@@ -34,8 +34,10 @@ def judge_turn(sent: list[str], events: list[dict]) -> dict:
     kinds = [e["kind"] for e in events]
     errors = [k for k in kinds if k in ERRORS]
     why = "silent" in kinds
+    deferred = any(e["kind"] == "silent" and e["data"].get("why") == "deferred" for e in events)
     return {"replied": bool(sent), "dropped": not sent and bool(errors) and not why,
-            "silent_no_reason": not sent and not errors and not why, "errors": errors}
+            "silent_no_reason": not sent and not errors and not why, "errors": errors,
+            "tool_errors": kinds.count("tool_error"), "deferred": deferred}
 
 
 def heard(rows: list[tuple[str, str, str]]) -> dict:
