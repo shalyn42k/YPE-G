@@ -134,6 +134,22 @@ async def test_failed_plain_outgoing_lets_text_through(tmp_path):
     assert not eng.db.events("suppressed")
 
 
+async def test_failed_hook_event_write_does_not_drop_the_turn(tmp_path):
+    """Запись события hook_error сама упала (база занята, диск) — исключение не уходит наружу, правило то же."""
+    eng, ch = make(tmp_path, [], hooks=[Hook("outgoing", _boom, 1, "tests.boom")])
+    real = eng.db.event
+
+    def event(kind, **kw):
+        if kind == "hook_error":
+            raise RuntimeError("база недоступна")
+        return real(kind, **kw)
+    eng.db.event = event
+    ctx = Ctx(eng, OWNER, "owner", OWNER, [])
+    assert await eng.deliver(ctx, "текст") == ["текст"]
+    eng.reg.hooks["outgoing"] = [Hook("outgoing", _boom, 1, "tests.boom", safety=True)]
+    assert await eng.deliver(ctx, "текст") == []
+
+
 async def test_failed_safety_gate_stops_turn_silently(tmp_path):
     eng, ch = make(tmp_path, [ChatResult("привет", [], "x:y")], hooks=[Hook("gate", _boom, 1, "tests.boom", safety=True)])
     assert await eng.reply([msg(OWNER, "хай")]) == [] and ch.sent == [] and eng.llm.reqs == []

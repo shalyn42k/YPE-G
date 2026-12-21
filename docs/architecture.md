@@ -447,10 +447,13 @@ Status: *partial*.
 
 **As is.** A plugin is a folder with `plugin.json` and code, its own persona layer, settings with defaults, on/off at
 runtime; disabled → hooks and jobs are skipped (tested). Through `ctx` it reaches the engine, the db with raw queries
-(10 places in plugins), the channel, all life state. Sixteen hook points. Every hook error is caught by one
+(10 places in plugins), the channel, all life state. Sixteen hook points. An error in a hook of the turn (`incoming`,
+`gate`, `flags`, `signals`, `notes`, `system`, `outgoing`, `turn_done`, and `joined`, `control`) is caught by one
 function, `_hook` (`app/engine.py`), and written as a `hook_error` event; a failed safety hook (`safety=True`, only
-`gate` and `outgoing`) stops the turn or the reply, any other counts as returning nothing. Hooks run in sequence
-under the chat lock with no timeout. Several plugins read the message text with their own patterns (`promises`, `attitude` and shalyn42k's personal plugins).
+`gate` and `outgoing`) stops the turn or the reply, any other counts as returning nothing. The hooks `status`, `menu`,
+`menu_persona`, `panel`, `reach_weight`, `initiate_block` are called outside the turn and are not wrapped yet. Hooks run
+in sequence under the chat lock with no timeout. Several plugins read the message text with their own patterns
+(`promises`, `attitude` and shalyn42k's personal plugins).
 
 **Target — a plugin:**
 

@@ -290,7 +290,7 @@ plugins this one needs. `flags` — for persona rules (`when: <flag>`). Third-pa
 | Name | What |
 |---|---|
 | `tool(access="owner" \| "trusted" \| "guest" \| "group")` | a tool for the model; its docstring is the description |
-| `hook(point, order=…, safety=False)`, `every`, `daily` | a pipeline hook (`incoming`, `gate`, `flags`, `signals`, `outgoing`, `turn_done`, `status`, `menu`, `panel`, `reach_weight`, `initiate_block` — `(ctx, chat, reason)` → a reason string closes the chat for her own first messages…), background jobs. A failed hook writes a `hook_error` event and counts as returning nothing; `safety=True` (only `gate` and `outgoing`) — if it fails, the turn stops or the reply is not sent |
+| `hook(point, order=…, safety=False)`, `every`, `daily` | a pipeline hook (`incoming`, `gate`, `flags`, `signals`, `outgoing`, `turn_done`, `status`, `menu`, `menu_persona`, `panel`, `reach_weight`, `initiate_block` — `(ctx, chat, reason)` → a reason string closes the chat for her own first messages…), background jobs. A failed hook of the turn (not `status`, `menu`, `menu_persona`, `panel`, `reach_weight`, `initiate_block`) writes a `hook_error` event and counts as returning nothing; `safety=True` (only `gate` and `outgoing`) — if it fails, the turn stops or the reply is not sent |
 | `signal(order=…)` | a fact for turn v2 ("stage 3", "asleep until 9:00"); how to react is in the persona's `реакции.md` |
 | `Gate` | from a `gate` hook: stop the turn and optionally reply with a ready line |
 | `state`, `thoughts`, `examples`, `quoted` | persona state (sleep, busy, mood); the "brain" log; phrases from `примеры.md` |

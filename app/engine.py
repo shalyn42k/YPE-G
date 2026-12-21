@@ -153,8 +153,11 @@ async def _hook(ctx, h, *args, fail=None):
         return await _call(h.func, ctx, *args)
     except Exception as e:
         log.exception("хук %s %s.%s", h.point, h.module, h.func.__name__)
-        ctx.engine.db.event("hook_error", chat=ctx.chat_id, point=h.point, module=h.module, func=h.func.__name__,
-                            error=type(e).__name__, safety=h.safety)
+        try:                                             # запись события не должна сама уронить ход
+            ctx.engine.db.event("hook_error", chat=ctx.chat_id, point=h.point, module=h.module, func=h.func.__name__,
+                                error=type(e).__name__, safety=h.safety)
+        except Exception:
+            log.exception("hook_error не записан")
         return SAFETY_FAIL if h.safety and h.point in ("gate", "outgoing") else fail
 
 
