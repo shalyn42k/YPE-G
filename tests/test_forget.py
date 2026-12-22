@@ -221,6 +221,132 @@ async def test_forget_command_needs_confirmation_and_owner(tmp_path):
 
 
 
+# --- 6б. один план на подтверждение и на стирание; вход мысли после окна -----------------------------------------
+
+def _ev(eng, kind, ts, chat=OWNER):
+    eng.db.conn.execute("INSERT INTO events(ts, kind, data) VALUES (?, ?, ?)", (ts, kind, json.dumps({"chat": chat})))
+
+
+def _kinds(eng, *kinds):
+    return sorted((r["kind"], round(r["ts"])) for r in eng.db.conn.execute(
+        f"SELECT kind, ts FROM events WHERE kind IN ({','.join('?' * len(kinds))})", kinds))
+
+
+def test_forget_erases_think_input_and_brain_from_window_start_in_every_chat(tmp_path):
+    from core.core import forget
+    eng, _ = make(tmp_path, extra=OPEN)
+    s, u = _window(eng)
+    for kind in ("think_input", "brain", "thought"):
+        _ev(eng, kind, s - 600, OWNER)            # before the window — stays
+        _ev(eng, kind, s + 600, GROUP)            # in the window of another chat
+        _ev(eng, kind, u + 7200, GROUP)           # after the window, other chat — a snapshot may carry window lines
+    forget.forget(octx(eng), s, u, chats=[OWNER])
+    assert _kinds(eng, "think_input") == [("think_input", round(s - 600))]
+    assert _kinds(eng, "brain") == [("brain", round(s - 600))]
+    # `thought` (R69): as before — only in the window and in the chosen chat; after the window it stays
+    assert _kinds(eng, "thought") == [("thought", round(s - 600)), ("thought", round(s + 600)), ("thought", round(u + 7200))]
+    forget.forget(octx(eng), s, u)
+    assert _kinds(eng, "thought") == [("thought", round(s - 600)), ("thought", round(u + 7200))]
+
+
+def _sow_all(eng, s, u):
+    _fill(eng, s, u, None)
+    eng.db.conn.execute("INSERT INTO pic_sent(pic_id, chat_id, ts) VALUES (1, ?, ?)", (OWNER, s + 5))
+    eng.db.conn.execute("INSERT INTO pic_sent(pic_id, chat_id, ts) VALUES (2, ?, ?)", (OWNER, u + 5))
+    eng.db.conn.execute("UPDATE sessions SET started=? WHERE chat_id=?", (s + 30, OWNER))
+    for kind in ("think_input", "brain", "thought", "tool_error"):
+        for ts in (s - 60, s + 60, u + 600):
+            _ev(eng, kind, ts, GROUP if ts > u else OWNER)
+
+
+def test_plan_equals_what_the_erasing_removes_for_every_kind(tmp_path):
+    from core.core import forget
+    from core.core.forget_plan import forget_plan
+    from core.life import state as S
+    eng, _ = make(tmp_path, extra={**OPEN, "paths": {"state": str(tmp_path / "st")}})
+    s, u = _window(eng)
+    _sow_all(eng, s, u)
+    plan = forget_plan(eng.db, (s, u), tz=S.his_tz(octx(eng)))
+    want = dict(plan.counts)
+    assert all(want[k] > 0 for k in ("messages", "history", "events", "pic_sent", "summaries", "sessions", "think_input", "brain")), want
+    rep = forget.forget(octx(eng), s, u)
+    for k, n in want.items():
+        assert rep[k] == n, (k, want, rep)
+    assert want["think_input"] == 2 and want["brain"] == 2          # in the window and after it, not before
+
+
+async def test_confirmation_lists_every_kind_and_says_the_brain_chat_is_not_erased(tmp_path):
+    from core.core import forget
+    from core.life import state as S
+    eng, ch, s, u = _cmd_env(tmp_path)
+    _sow_all(eng, s, u)
+    tz = S.his_tz(octx(eng))
+    await forget.forget_cmd(octx(eng), msg(OWNER, f"/забыть {S.hm(tz, s)}–{S.hm(tz, u)} {S.day(tz, s)}"))
+    text = ch.sent[-1][1]
+    for word in ("now:", "pic_sent 1", "summaries 1", "sessions 1", "think_input 2", "brain 2", "messages "):
+        assert word in text, (word, text)
+    assert "Telegram" in text and "not erased" in text
+    assert "Also cleared for this period: the day journal, state keys, memory files (not counted above)." in text
+
+
+async def test_yes_reports_what_appeared_since_the_confirmation(tmp_path):
+    from core.core import forget
+    from core.life import state as S
+    eng, ch, s, u = _cmd_env(tmp_path)
+    _sow_all(eng, s, u)
+    tz = S.his_tz(octx(eng))
+    await forget.forget_cmd(octx(eng), msg(OWNER, f"/забыть {S.hm(tz, s)}–{S.hm(tz, u)} {S.day(tz, s)}"))
+    _ev(eng, "think_input", u + 900, GROUP)                         # during the wait
+    await forget.forget_cmd(octx(eng), msg(OWNER, "/забыть да"))
+    text = ch.sent[-1][1]
+    assert "added since the confirmation: think_input +1" in text and "LESS" not in text
+    assert _kinds(eng, "think_input") == [("think_input", round(s - 60))]
+
+
+async def test_yes_says_so_when_less_is_erased_than_the_confirmation_promised(tmp_path):
+    from core.core import forget
+    eng, ch, s, u = _cmd_env(tmp_path)
+    eng.db.add_message(OWNER, "in", "внутри", sender_id=OWNER, ts=s + 10)
+    eng.db.set(forget.PENDING, {"since": s, "until": u, "at": time.time(), "plan": {"messages": 3}})
+    await forget.forget_cmd(octx(eng), msg(OWNER, "/забыть да"))
+    text = ch.sent[-1][1]
+    assert "LESS" in text and "messages 3" in text and "forget-" in text
+
+
+def test_plain_forget_leaves_other_chats_and_other_event_kinds_outside_the_window(tmp_path):
+    from core.core import forget
+    eng, _ = make(tmp_path, extra=OPEN)
+    s, u = _window(eng)
+    for ts in (s - 600, u + 600):
+        eng.db.add_message(GROUP, "in", "чужой чат", sender_id=GUEST, ts=ts)
+        for kind in ("tool_error", "usage", "thought"):
+            _ev(eng, kind, ts, GROUP)
+    forget.forget(octx(eng), s, u)
+    assert eng.db.conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 2
+    assert eng.db.conn.execute("SELECT COUNT(*) FROM events WHERE kind IN ('tool_error','usage','thought')").fetchone()[0] == 6
+
+
+def test_failure_inside_the_plan_rolls_the_whole_database_back(tmp_path, monkeypatch):
+    import pytest
+    from core.core import forget, forget_plan
+    eng, _ = make(tmp_path, extra={**OPEN, "paths": {"state": str(tmp_path / "st")}})
+    s, u = _window(eng)
+    _sow_all(eng, s, u)
+    tables = ("messages", "history", "summaries", "events", "sessions", "pic_sent", "state")
+    count = lambda: {t: [tuple(r) for r in eng.db.conn.execute(f"SELECT * FROM {t} ORDER BY 1,2,3")] for t in tables}
+    before = count()
+    real = forget_plan.Plan.erase
+
+    def half(self, db):
+        real(self, db)                               # some deletions already done ...
+        raise RuntimeError("boom")                   # ... then it fails
+    monkeypatch.setattr(forget_plan.Plan, "erase", half)
+    with pytest.raises(forget.ForgetError):
+        forget.forget(octx(eng), s, u)
+    after = count()
+    assert {t: len(v) for t, v in after.items()} == {t: len(v) for t, v in before.items()} and after == before
+
+
 # --- 6а. защита окна, края, сводки, review, атомарность ------------------------------------------------------
 
 def _snapshot(eng):
