@@ -1,10 +1,11 @@
-"""Факты времени чата — одно место (docs/architecture.md §7). Всё про «кто, когда, сколько прошло» — только из таблицы
-`messages`; метки пауз в истории — по колонке `history.ts`, и в метке нет ни слова о том, кто писал.
+"""Time facts of a chat — one place (docs/architecture.md §7). Everything about "who, when, how long ago" comes only
+from the `messages` table; the pause marks in the history are placed by the `history.ts` column, and a mark says
+nothing about who wrote.
 
-- `facts(ctx)` — словарь фактов; `line(f)` — они же одной строкой; из них `perception` («подумать») и пометка
-  `time_facts` («сказать», только v2).
-- `TIME_MARK` — единственный шаблон метки паузы; фильтр `no_time_mark` вырезает из ответа всё, что на него похоже.
-- Порог паузы — `chat.timeline.gapMin`."""
+- `facts(ctx)` — a dict of facts; `line(f)` — the same in one line; used by `perception` (think) and by the
+  `time_facts` note (say, v2 only).
+- `TIME_MARK` — the one template of a pause mark; the `no_time_mark` filter cuts from the reply whatever looks like it.
+- The pause threshold is `chat.timeline.gapMin`."""
 from __future__ import annotations
 
 import re
@@ -14,9 +15,9 @@ from app.channels.base import MEDIA_KINDS
 from app.skills import hook
 
 TIME_MARK = "⟪pause {dur} · {hm}⟫"
-# регулярное выражение — из того же шаблона: куски между {…} как есть, на месте {…} — любой текст без ⟫ и переноса
+# the regex comes from the same template: the pieces between {…} as they are, any text without ⟫ or a newline in place of {…}
 MARK_RX = re.compile("[^⟫\n]*?".join(re.escape(p) for p in re.split(r"\{\w+\}", TIME_MARK)))
-LOOKBACK = 400                      # сколько последних сообщений чата читать
+LOOKBACK = 400                      # how many of the chat's last messages to read
 
 
 def _clock_text(tz: str, ts: float) -> str:
@@ -38,16 +39,17 @@ def fmt_dur(minutes: float) -> str:
     return f"{d} d" + (f" {h} h" if h else "")
 
 
-MEDIA_PLACEHOLDER = re.compile(r"\[(" + "|".join(MEDIA_KINDS) + r")\]")        # виды вложений — один список в app/channels/base.py
+MEDIA_PLACEHOLDER = re.compile(r"\[(" + "|".join(MEDIA_KINDS) + r")\]")        # attachment kinds: one list, in app/channels/base.py
 
 
 def _live(ctx, r, whole: bool = False) -> bool:
-    """Живое сообщение людей в этом чате. Не считаются: её пересказ чужого (relay=1: сводка, вход в чат), его команды
-    (/…), события движка («[…]» без вложения; «[photo]» и прочее по виду вложения — его сообщение, так история
-    при вступлении пишет фото). Её сообщения — все (в том числе по её инициативе). В группе «кто начал» — только этот
-    человек и она; whole=True (паузы для меток) — весь чат, чтобы история не менялась со сменой автора."""
+    """A live message of people in this chat. Not counted: her retelling of what others wrote (relay=1: a digest, joining
+    a chat), his commands (/…), engine events ("[…]" with no attachment; "[photo]" and the like, by attachment kind, is
+    his message — that is how the history of a joined chat writes a photo). All of her messages count (also those on her
+    own initiative). In a group "who started" counts only this person and her; whole=True (pauses for marks) takes the
+    whole chat, so the history does not change when the author changes."""
     if r["relay"]:
-        return False                # её пересказ чужого: ничьё начало, не «последнее сообщение», пауза через него цела
+        return False                # her retelling of what others wrote: nobody's start, not the "last message", a pause across it stays whole
     if r["direction"] == "out":
         return True
     text = (r["text"] or "").strip()
@@ -73,7 +75,7 @@ def facts(ctx) -> dict:
     now = timeutil.clock()
     rows = _rows(ctx)
     new = {m.msg_id for m in ctx.batch if m.msg_id}
-    ref = min((m.ts for m in ctx.batch), default=now)           # с чем сравниваем: первое новое сообщение или сейчас
+    ref = min((m.ts for m in ctx.batch), default=now)           # what to compare with: the first new message, or now
     old = [r for r in rows if not (r["direction"] == "in" and r["tg_id"] in new)]
     since = int(max(0.0, ref - old[-1]["ts"]) // 60) if old else None
     today = next((_who(r) for r in rows if timeutil.at(tzh, r["ts"]).date() == timeutil.at(tzh, ref).date()), None)
@@ -100,9 +102,10 @@ def line(f: dict) -> str:
 
 
 def pause_marks(ctx) -> list[tuple[float, str]]:
-    """Метки пауз — (время сообщения после паузы, текст), по тем же живым сообщениям `messages`, что и `facts()`: метка
-    никогда не спорит со строкой фактов. Только паузы внутри текущей сессии (после /new старое не метится). Где
-    стоит метка в истории — решает app/turn2.py: перед первой записью, чьё `history.ts` не раньше этого времени."""
+    """Pause marks — (time of the message after the pause, text), from the same live `messages` as `facts()`: a mark
+    never disagrees with the facts line. Only pauses inside the current session (after /new the old part is not
+    marked). Where a mark stands in the history is decided by app/turn2.py: before the first record whose `history.ts`
+    is not earlier than that time."""
     tzh, gap = ctx.cfg.get("owner.tz"), gap_min(ctx) * 60
     start = ctx.db.session_started(ctx.chat_id)
     rows = _rows(ctx, whole=True)
@@ -112,8 +115,8 @@ def pause_marks(ctx) -> list[tuple[float, str]]:
 
 @hook("notes", order=6)
 def time_facts(ctx, topic):
-    """«Сказать» (только ход v2): те же факты, что видит «подумать». Побочно кладёт в отчёт метки пауз — по ним
-    app/turn2.py расставляет их в истории обоих шагов. В v1 пометки нет: там время говорит `status`."""
+    """Say (v2 turn only): the same facts that think sees. As a side effect puts the pause marks in the report —
+    app/turn2.py places them in the history of both steps. v1 has no such note: there `status` tells the time."""
     if not ctx.report.get("v2"):
         return None
     ctx.report["pause_marks"] = pause_marks(ctx)
@@ -123,7 +126,8 @@ def time_facts(ctx, topic):
 
 @hook("outgoing", order=9)
 def no_time_mark(ctx, text: str) -> str:
-    """Метка паузы из истории попала в ответ (модель переняла вид): вырезается. Не фильтр безопасности — не утечка."""
+    """A pause mark from the history got into the reply (the model copied its look): it is cut out. Not a safety filter
+    — it is not a leak."""
     if not text:
         return text
     out = MARK_RX.sub("", text)
