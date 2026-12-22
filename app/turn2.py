@@ -185,13 +185,13 @@ def unworthy(ctx, t: dict) -> bool:
 ACTION_LINE = re.compile(r"^\s*\*[^*\n]+\*\s*$")
 
 
-def cap_lines(text: str | None, length: str) -> tuple[str | None, int]:
-    """Не больше сообщений, чем решила мысль (верхняя граница «length» + 1 запаса). Ремарки в звёздочках — действия
+def cap_lines(text: str | None, length: str, extra: int = 1) -> tuple[str | None, int]:
+    """Не больше сообщений, чем решила мысль (верхняя граница «length» + extra запаса). Ремарки в звёздочках — действия
     в ролевой, не реплики: не считаются, но всего строк — не больше вдвое. Режется хвост. → (текст, сколько срезано)."""
     nums = [int(x) for x in re.findall(r"\d+", length or "")]
     if not text or not nums:
         return text, 0
-    allow = max(nums) + 1
+    allow = max(nums) + (extra if type(extra) is int and 0 <= extra <= 3 else 1)   # из settings.json — любое значение
     lines = text.split("\n")
     kept, said, total = [], 0, 0
     for i, ln in enumerate(lines):
@@ -423,8 +423,8 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
     ctx.report["flags"] = sorted(flags)
     sig = await signals(engine, ctx)
     named = await _named_notes(engine, ctx, topic)
-    ctxn = [n for name, n in named if name != "time_facts"]   # «мысль» видит пометки как раньше (по словам) — так и замерено;
-    #                                                         время ей даёт сигнал perception, второй раз не нужно
+    ctxn = [ctx.report.get("think_notes", {}).get(n0, n) for n0, n in named if n0 != "time_facts"]
+    # «мысль» видит пометки как раньше (так и замерено); время ей даёт сигнал perception, второй раз не нужно
     t = await think(engine, ctx, sig, ctxn)
     # hot() для шага «сказать» берёт это поле; в служебном ходе его сообщения нет — там по словам (None)
     ctx.report["scene"] = None if ctx.service else t.get("scene")
@@ -484,7 +484,7 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
     def prep(raw: str) -> str:                                # служебное прочь, длина по «мысли», цитата — и для повтора
         text, cut = drop_meta(raw), 0
         if not ctx.report.get("uncapped"):                   # обещанное сообщение длиной «мысли» не режется
-            text, cut = cap_lines(text, t.get("length", ""))
+            text, cut = cap_lines(text, t.get("length", ""), engine.cfg.get("behavior.voice.extraMessages", 1))
         if cut:
             engine.db.event("suppressed", what="over_length", chat=ctx.chat_id, length=t.get("length"), lines=cut)
         if t.get("reply_to") and text and "[[reply_to:" not in text:

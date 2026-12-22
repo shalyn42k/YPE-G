@@ -119,15 +119,19 @@ def real_lines(ctx, topic):
         return None
     lines = [("them: " + i["his"] + " → " if i["his"] else "(you first) ") + "you: " + i["she"] for i in got]
     nm = norms(ctx)
-    size = ""
+    size = qs = ""
     if nm:
         near = sorted(_n(i["she"]) for i in got[:max(1, len(got) // 2)])
         want = near[len(near) // 2] if near else nm["med"]
         size = (f"\nLength — like yours: to this you usually answer with {want} message{'' if want == 1 else 's'} "
-                f"(almost never more than {max(want, nm['p75'])}); you end about {round(nm['q'] * 100)}% of replies with "
-                "a question — when you really want to ask, not out of habit and not to dodge.")
-    return ("[How you really write — your real replies (manner, length, words; do not repeat verbatim):\n"
-            + "\n".join(lines) + size + "]")
+                f"(almost never more than {max(want, nm['p75'])}); ")
+        qs = (f"you end about {round(nm['q'] * 100)}% of replies with "
+              "a question — when you really want to ask, not out of habit and not to dodge.")
+    head = "[How you really write — your real replies (manner, length, words; do not repeat verbatim):\n" + "\n".join(lines)
+    if ctx.report.get("v2") and size:        # v2: the length is the thought's; the thought itself still sees the full note
+        ctx.report.setdefault("think_notes", {})["real_lines"] = head + size + qs + "]"
+        return head + "\n" + qs[0].upper() + qs[1:] + "]"
+    return head + size + qs + "]"
 
 
 @hook("outgoing", order=62)

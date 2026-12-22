@@ -3729,6 +3729,10 @@ def test_replica_norms_and_question_habit(tmp_path):
     nm = replicas.norms(c)
     assert nm["med"] == 2 and round(nm["q"], 1) == 0.1
     assert "usually answer with 2 messages" in replicas.real_lines(c, "")
+    c.report["v2"] = True                                      # ход v2: фразы длины нет, полная — в think_notes
+    assert "usually answer with" not in replicas.real_lines(c, "")
+    assert "usually answer with 2 messages" in c.report["think_notes"]["real_lines"]
+    del c.report["v2"]
     eng.db.set(f"qhabit:{OWNER}", [1, 1, 1, 1, 1])
     assert replicas.question_habit(c, "ну да\n\nа ты что делаешь?") == "ну да"
     assert replicas.question_habit(c, "что делаешь?") == "что делаешь?"      # единственное — не трогаем

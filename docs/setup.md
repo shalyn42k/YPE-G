@@ -194,7 +194,7 @@ private), `галерея/флирт` (only you, while flirting). See Photos in 
 | `style.catchphrases`, `style.anchors` | signature jokes (at most once a day); topics the model likes to repeat (flagged after 3 times) |
 | `style.gifs`, `style.replace`, `style.editor`, `style.jealousOf` | GIF taste; regex replacements; the reply editor; words that make the persona jealous |
 | `style.temperature` | `{"private": 0.8, "group": 1.0}` — own model temperature per place; not set → `llm.temperature` |
-| `behavior.*` | `dayPlan`, `sleep` (incl. `allowedHours`), `voice` (`tinyReply`, `mat`), `media` (`nsfwStickers`), `flirt.initiateP`, `scene.picChance`, `reactions`, `teaseChance`, `groupWorthMin` (v2 turn: in a group nobody asked, a reply goes out only if the persona rated it at least this, 0–10; chatty — low, reserved — high; not set — no filter) |
+| `behavior.*` | `dayPlan`, `sleep` (incl. `allowedHours`), `voice` (`tinyReply`, `mat`, `extraMessages` — how many replies over the upper bound of the thought's `length` she may send; integer 0–3, default 1; anything else is dropped with a log line and 1 applies), `media` (`nsfwStickers`), `flirt.initiateP`, `scene.picChance`, `reactions`, `teaseChance`, `groupWorthMin` (v2 turn: in a group nobody asked, a reply goes out only if the persona rated it at least this, 0–10; chatty — low, reserved — high; not set — no filter) |
 | `voice.speakerWav` | a voice sample for TTS |
 | `plugins.recommended`, `plugins.<name>` | plugins to enable when `settings.json` has no `plugins.enabled`; content for a plugin (Easter eggs, trainer settings) |
 
