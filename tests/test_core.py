@@ -273,7 +273,7 @@ def test_find_persona_and_roots(tmp_path):
 async def test_empty_answer_retried_without_reasoning():
     """Модель «продумала» весь лимит и вернула пустоту — повтор без размышлений (так сломалась ночная память)."""
     from app.llm.base import ChatRequest
-    llm = LLM({}, {"chat": "a:m1"}, {"reasoning": {"service": "low"}})
+    llm = LLM({}, {"chat": "a:m1"})
     p = llm._providers["a"] = FakeProvider("a", [ChatResult("", [], "a:m1", reasoning="думаю…"), ChatResult("{}", [], "a:m1")])
     res = await llm.chat(ChatRequest(system="s", messages=[{"role": "user", "content": "x"}], reasoning="low"), role="service")
     assert res.text == "{}" and [c.reasoning for c in p.calls] == ["low", "none"]

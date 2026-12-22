@@ -53,10 +53,9 @@ def split_ref(ref: str) -> tuple[str, str]:
 ROLE_PARENT = {"media": ("vision",)}
 
 class LLM:
-    def __init__(self, providers_cfg: dict[str, dict], models_cfg: dict[str, Any], defaults: dict[str, Any] | None = None):
+    def __init__(self, providers_cfg: dict[str, dict], models_cfg: dict[str, Any]):
         self.providers_cfg = providers_cfg or {}
         self.models_cfg = models_cfg or {}
-        self.defaults = defaults or {}
         self._providers: dict[str, Provider] = {}
         self.on_event: Callable[..., None] | None = None   # (kind, **data) — движок подключает запись в базу
 
@@ -97,10 +96,6 @@ class LLM:
 
     async def chat(self, req: ChatRequest, role: str = "chat", prefer: str | None = None) -> ChatResult:
         errors, timeouts, failed = [], [], []
-        if req.reasoning is None:   # llm.reasoning: {"chat": "medium", "service": "low", "vision": "low"}
-            r = (self.defaults.get("reasoning") or {}).get(role)
-            if r:
-                req = dataclasses.replace(req, reasoning=r)
         chain = self.refs(role)
         if prefer in chain:   # внутри хода держимся модели, которая уже ответила
             chain = [prefer] + [r for r in chain if r != prefer]
