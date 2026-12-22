@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("turn2")
 
-THOUGHT_KEYS = ("other", "answer", "reply_to", "feel", "want", "form", "length", "use", "serious", "task", "need", "worth", "scene")
+THOUGHT_KEYS = ("other", "answer", "reply_to", "feel", "want", "form", "length", "use", "serious", "task", "need", "worth", "scene", "facts")
 FORMS = ("text", "sticker", "photo", "gif", "meme", "voice", "reaction", "silence")
 FORM_TOOLS = {"sticker": ["sticker_send", "sticker_find"], "photo": ["media_send", "photo_take"],   # photo_take — новый кадр (photogen)
               "gif": ["gif_send"],
@@ -61,6 +61,7 @@ Return ONLY JSON, no explanations:
  "serious": true/false — a serious conversation (they feel bad, something important) — then no games,
  "task": true/false — they ask you to do something practical (notes, files, find something),
  "scene": "нет | флирт | сцена" — сцена: an intimate scene/sexting/role-play is going on NOW or he is clearly starting one (or agrees to yours); флирт: playful flirting without a scene; нет: everything else (everyday talk, work, project, code, agents, swearing as emotion) — by the meaning of his LAST message, not by single words,
+ "facts": which numbered time facts (F0, F1, F2) your reply relies on, if they ask who wrote first, when, or how long it has been; [] if time is not part of the reply. Pick the one that answers their question — not two that disagree,
  "worth": 0–10 — how much this reply is worth sending at all (0 — empty filler, 10 — you really have something to say)}
 A form other than text — only if it is listed in "allowed this time" (or they ask for a photo/sticker themselves)."""
 
@@ -143,6 +144,27 @@ def scene_value(v) -> str | None:
     return sc if sc in ("сцена", "флирт", "нет") else "нет"
 
 
+def fact_ids(v) -> list[str]:
+    """Поле facts мысли → ["F1", …]. Принимается "F1", "f1", 1, "1", одно значение или список, "F1, F2" и "F1 F2";
+    ненужное в значении (вложенные списки, дроби, bool, слова) отбрасывается. Непустое значение, из которого не вышло ни
+    одного номера, возвращается одной строкой-мусором — think() запишет её как `thought_bad_fact`, а не промолчит.
+    Есть ли такой номер в этом ходе, тоже решает think()."""
+    items = v if isinstance(v, list) else re.split(r"[,;\s]+", v) if isinstance(v, str) else [v]
+    out = []
+    for x in items:
+        m = re.fullmatch(r"[Ff]?(\d+)", x.strip()) if isinstance(x, str) else None
+        n = int(m.group(1)) if m else x if isinstance(x, int) and not isinstance(x, bool) and x >= 0 else None
+        if n is not None and f"F{n}" not in out:
+            out.append(f"F{n}")
+    empty = v is None or (isinstance(v, (str, list)) and not any(str(x).strip() for x in (v if isinstance(v, list) else [v])))
+    return out or ([] if empty else [str(v)[:30]])
+
+
+def known_facts(report: dict) -> set[str]:
+    """Номера строк времени в этом ходе: те, что положил time_facts; без него (tools/eval) — F0–F2."""
+    return {n for n, _ in report["time_lines"]} if "time_lines" in report else {"F0", "F1", "F2"}
+
+
 def parse_thought(text: str) -> dict:
     """JSON мысли → только известные поля нужных типов. Не разобралось — пустая мысль (ответит просто текстом)."""
     m = re.search(r"\{.*\}", text or "", re.S)
@@ -170,6 +192,11 @@ def parse_thought(text: str) -> dict:
     w = str(t.get("worth", "")).strip()
     t["worth"] = max(0, min(10, int(float(w)))) if re.fullmatch(r"\d+(\.\d+)?", w) else None
     t["scene"] = scene_value(raw.get("scene"))   # «идёт сцена» по смыслу (читает hot()); None — hot() работает по словам
+    try:
+        t["facts"] = fact_ids(raw.get("facts"))
+    except Exception:                              # поле второстепенное: сбой в нём не роняет ход
+        log.warning("мысль: поле facts не разобралось: %r", raw.get("facts"))
+        t["facts"] = []
     return t
 
 
@@ -272,16 +299,19 @@ async def context_notes(engine: Engine, ctx: Ctx, topic: str) -> list[str]:
     return [n for _, n in await _named_notes(engine, ctx, topic)]
 
 
-async def scene_by_thought(engine: Engine, ctx: Ctx, topic: str, named: list[tuple[str, str]]) -> list[str]:
-    """Пометки для шага «сказать» с учётом поля scene мысли (уже в ctx.report): «нет»/«флирт» — пометку сцены убрать;
-    «сцена», а пометки не было — собрать её один раз (тот вызов вернул None, побочных действий не было). None — как было."""
+async def notes_by_thought(engine: Engine, ctx: Ctx, topic: str, named: list[tuple[str, str]]) -> list[str]:
+    """Пометки для шага «сказать» с учётом мысли (уже в ctx.report). Поле scene: «нет»/«флирт» — пометку сцены убрать;
+    «сцена», а пометки не было — собрать её один раз (тот вызов вернул None, побочных действий не было). None — как было.
+    Поле facts: выбранные F1/F2 (строки уже в ctx.report["time_lines"]) идут внутрь скобок пометки time_facts."""
     scene = ctx.report.get("scene")
     has = any(name == "scene_note" for name, _ in named)
     if scene is not None and scene != "сцена":
         named = [(name, n) for name, n in named if name != "scene_note"]
     elif scene == "сцена" and not has:
         named = named + await _named_notes(engine, ctx, topic, only="scene_note")
-    return [n for _, n in named]
+    pick = [text for num, text in ctx.report.get("time_lines") or [] if num in (ctx.report.get("thought") or {}).get("facts", [])
+            and num != "F0"]
+    return [f"{n[:-2]}; {'; '.join(pick)}.]" if pick and name == "time_facts" and n.endswith(".]") else n for name, n in named]
 
 
 def tool_group(module: str) -> str | None:
@@ -358,8 +388,11 @@ async def think(engine: Engine, ctx: Ctx, sig: list[str], extra: list[str] | Non
     if ctx.is_owner and t.get("need"):                  # только известные группы; неизвестное — как «пусто»
         known = tool_groups(engine, ctx)
         t["need"] = [g for g in t["need"] if g in known]
+    for x in (x for x in t["facts"] if x not in known_facts(ctx.report)):      # номера, которых нет в этом ходе
+        engine.db.event("thought_bad_fact", chat=ctx.chat_id, fact=x)
+    t["facts"] = [x for x in t["facts"] if x in known_facts(ctx.report)]
     ctx.report["thought"] = t
-    engine.db.event("thought", chat=ctx.chat_id, **{k: t.get(k) for k in ("other", "feel", "want", "form", "length", "reply_to", "need")})
+    engine.db.event("thought", chat=ctx.chat_id, **{k: t.get(k) for k in ("other", "feel", "want", "form", "length", "reply_to", "need", "facts")})
     return t
 
 
@@ -428,7 +461,7 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
     t = await think(engine, ctx, sig, ctxn)
     # hot() для шага «сказать» берёт это поле; в служебном ходе его сообщения нет — там по словам (None)
     ctx.report["scene"] = None if ctx.service else t.get("scene")
-    ctxn = await scene_by_thought(engine, ctx, topic, named)
+    ctxn = await notes_by_thought(engine, ctx, topic, named)
     if t["form"] == "silence" and ctx.service and "NO_REPLY" not in str(ctx.service):
         t["form"] = "text"                              # служебный ход без права промолчать (напомнить, передать) — пишем
     if unworthy(ctx, t):

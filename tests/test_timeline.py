@@ -176,15 +176,15 @@ async def test_v2_say_and_think_get_time_facts_and_marks_v1_gets_none(tmp_path):
     put_history(eng, PRIVATE, mark_rows(now, 180))
     await eng.reply([msg(PRIVATE, "привет")])
     think, say = eng.llm.reqs
-    assert "since last message" in say.messages[-1]["content"]
-    assert "since last message" in think.messages[0]["content"]
+    assert "F0: since the last message in this chat" in say.messages[-1]["content"]
+    assert "F0: since the last message in this chat" in think.messages[0]["content"]
     assert MARK_RE.search(think.messages[0]["content"])                  # `_chat()` of the think step marks the pause too
-    assert think.messages[0]["content"].count("since last message") == 1
+    assert think.messages[0]["content"].count("since the last message in this chat") == 1
     eng1, _ = make(tmp_path / "v1", [ChatResult("ну давай", [], "x:y")])
     put_history(eng1, PRIVATE, mark_rows(now, 180))
     await eng1.reply([msg(PRIVATE, "привет")])
     r = eng1.llm.reqs[0]
-    assert "since last message" not in req_text(r) + r.system and "⟪" not in req_text(r) + r.system
+    assert "since the last message" not in req_text(r) + r.system and "⟪" not in req_text(r) + r.system
 
 
 def test_db_history_with_ts_is_off_by_default(tmp_path):
@@ -247,7 +247,8 @@ def test_perception_line_comes_from_facts(tmp_path, monkeypatch):
     s, eng, ctx = load_story(tmp_path, path, monkeypatch)
     out = perception(ctx)
     assert any(line.startswith("time: theirs ") for line in out)
-    assert any("since last message: 15 min; today they wrote first; after the gap they wrote first" in line for line in out)
+    assert any("F0: since the last message in this chat: 15 min; F1: today's first message (before this one) — theirs, 08:50; "
+               "F2: after the last pause of 10 h 50 min the chat was resumed by them at 08:50" in line for line in out)
 
 
 def test_time_facts_hook_is_a_plain_note_not_replaced(tmp_path):
@@ -295,10 +296,11 @@ def test_no_pause_in_messages_means_no_mark_whatever_history_says(tmp_path):
 
 
 @pytest.mark.parametrize("minutes,marked", [(29, False), (30, True), (31, True)])
-def test_mark_threshold_edges_follow_messages(tmp_path, minutes, marked):
+def test_mark_threshold_edges_follow_messages(tmp_path, monkeypatch, minutes, marked):
     from core.chat import timeline
     eng, _ = make(tmp_path)
     t0 = ts_of("2026-03-11T08:00:00+01:00")
+    monkeypatch.setattr("app.timeutil.clock", lambda: t0 + 3600)       # F2 is the last 16 hours: the clock must be near the rows
     add(eng, PRIVATE, "in", t0, "x", USER)
     add(eng, PRIVATE, "in", t0 + 60 * minutes, "y", USER)
     eng.db.session(PRIVATE)
@@ -377,12 +379,13 @@ def test_zero_and_none_timestamps_both_mean_now(monkeypatch, fn):
     assert f(tz, None).year == 2026 if fn == "at" else True
 
 
-def test_group_marks_do_not_depend_on_who_is_writing(tmp_path):
+def test_group_marks_do_not_depend_on_who_is_writing(tmp_path, monkeypatch):
     """Marks use the whole chat; "who started" in a group stays per person (spec)."""
     from core.chat import timeline
     eng, _ = make(tmp_path, extra={"owner": {"tz": "Europe/Warsaw"}})
     chat = -2001
     t0 = ts_of("2026-03-11T08:00:00+01:00")
+    monkeypatch.setattr("app.timeutil.clock", lambda: t0 + 8 * 3600)
     add(eng, chat, "in", t0, "a", USER)
     add(eng, chat, "in", t0 + 40 * 60, "b", OTHER)            # the chat went on with the other author
     add(eng, chat, "in", t0 + 80 * 60, "c", USER)             # 40 min after the other one: a pause by the whole chat
@@ -621,3 +624,201 @@ def test_media_placeholder_kinds_come_from_one_list_that_covers_the_channels():
             if isinstance(n, ast.Constant) and n.value in ("voice", "video_note", "video"):
                 made.add(n.value)
     assert made and made <= set(MEDIA_KINDS), made - set(MEDIA_KINDS)
+
+
+# --- step 3, device A: numbered lines F0/F1/F2 (docs/architecture.md §7) --------------------------------------------------
+def lines_of(ctx):
+    from core.chat import timeline
+    return dict(timeline.lines(timeline.facts(ctx)))
+
+
+def batch_ctx(eng, at, text="x", chat=PRIVATE, user=USER, mid=900):
+    """A context whose current batch is one message of his, already written to `messages` as the engine does it."""
+    from app.channels.base import Incoming
+    add(eng, chat, "in", at, text, user, tg_id=mid)
+    return Ctx(eng, chat, "owner", user, [Incoming(chat_id=chat, sender_id=user, text=text, msg_id=mid, ts=at)])
+
+
+def at_clock(monkeypatch, iso):
+    monkeypatch.setattr("app.timeutil.clock", lambda: ts_of(iso))
+
+
+def new_eng(tmp_path, tz="Europe/Warsaw"):
+    eng, _ = make(tmp_path, extra={"owner": {"tz": tz}})
+    return eng
+
+
+F0 = "F0: since the last message in this chat: {}"
+F1 = "F1: today's first message (before this one) — {}"
+F2 = "F2: after the last pause of {} the chat was resumed by {} at {}"
+EXPECTED_LINES = {
+    "01_night_midnight": (F0.format("15 min"), F1.format("yours, 00:05"), F2.format("1 h 28 min", "them", "23:30")),
+    "02_he_first_in_the_morning": (F0.format("15 min"), F1.format("theirs, 08:50"), F2.format("10 h 50 min", "them", "08:50")),
+    "03_she_first_after_a_pause": (F0.format("10 min"), F1.format("theirs, 12:00"), F2.format("2 h 55 min", "you", "15:00")),
+    "05_time_zones": (F0.format("10 min"), F1.format("theirs, 00:30"), F2.format("1 h", "them", "00:30")),   # his day is Auckland's
+    "08_only_hers": (F0.format("5 min"), F1.format("yours, 08:00"), F2.format("5 h 50 min", "you", "14:00")),
+}
+
+
+@pytest.mark.parametrize("name", sorted(EXPECTED_LINES))
+def test_lines_on_a_story(tmp_path, monkeypatch, name):
+    s, eng, ctx = load_story(tmp_path, next(p for p in STORIES if p.stem == name), monkeypatch)
+    assert lines_of(ctx) == dict(zip(("F0", "F1", "F2"), EXPECTED_LINES[name]))
+
+
+def test_empty_chat_has_only_f0_and_no_earlier_messages(tmp_path, monkeypatch):
+    s, eng, ctx = load_story(tmp_path, next(p for p in STORIES if p.stem.startswith("07_")), monkeypatch)
+    assert list(lines_of(ctx)) == ["F0"] and "no earlier messages" in lines_of(ctx)["F0"]
+
+
+def test_group_gets_only_f0(tmp_path, monkeypatch):
+    """F1/F2 are per person and the marks are over the whole chat: in a group the persona sees F0 only."""
+    from core.chat import timeline
+    s, eng, ctx = load_story(tmp_path, next(p for p in STORIES if p.stem.startswith("06_")), monkeypatch)
+    f = timeline.facts(ctx)
+    assert f["first_today"] == "you" and f["first_after_gap"]["pause_min"] == 53          # facts() itself is unchanged
+    assert list(lines_of(ctx)) == ["F0"] and lines_of(ctx)["F0"] == F0.format("5 min")
+    assert "F1" not in timeline.line(f) and "F2" not in timeline.line(f)
+
+
+def test_line_is_the_numbered_lines_joined(tmp_path, monkeypatch):
+    from core.chat import timeline
+    s, eng, ctx = load_story(tmp_path, next(p for p in STORIES if p.stem.startswith("03_")), monkeypatch)
+    f = timeline.facts(ctx)
+    got = timeline.lines(f)
+    assert [n for n, _ in got] == ["F0", "F1", "F2"] and all(text.startswith(n + ": ") for n, text in got)
+    assert timeline.line(f) == "; ".join(text for _, text in got)
+
+
+def test_resuming_with_the_current_message_is_not_the_previous_resumption(tmp_path, monkeypatch):
+    """Cause 1: the batch is already in `messages`; F1/F2 count rows before it, F2 says 'this message'."""
+    from core.chat import timeline
+    eng = new_eng(tmp_path)
+    for hm, d in (("09:10", "in"), ("09:12", "out"), ("12:00", "in"), ("12:05", "out")):
+        add(eng, PRIVATE, d, ts_of(f"2026-03-11T{hm}:00+01:00"), "x", USER)
+    ctx = batch_ctx(eng, ts_of("2026-03-11T18:00:00+01:00"))
+    at_clock(monkeypatch, "2026-03-11T18:00:30+01:00")
+    f = timeline.facts(ctx)
+    assert f["first_after_gap"] == {"who": "them", "pause_min": 168}                    # the resumption at 12:00, not this one
+    assert lines_of(ctx) == {"F0": F0.format("5 h 55 min"), "F1": F1.format("theirs, 09:10"),
+                             "F2": "F2: after a pause of 5 h 55 min the chat was resumed by them with this message"}
+
+
+def test_without_a_pause_before_the_batch_f2_is_the_last_resumption(tmp_path, monkeypatch):
+    eng = new_eng(tmp_path)
+    for hm, d in (("09:10", "in"), ("09:12", "out"), ("12:00", "in"), ("12:05", "out")):
+        add(eng, PRIVATE, d, ts_of(f"2026-03-11T{hm}:00+01:00"), "x", USER)
+    ctx = batch_ctx(eng, ts_of("2026-03-11T12:10:00+01:00"))
+    at_clock(monkeypatch, "2026-03-11T12:10:30+01:00")
+    assert lines_of(ctx)["F2"] == F2.format("2 h 48 min", "them", "12:00")
+
+
+def test_first_message_of_the_day_is_this_message_and_has_no_f1(tmp_path, monkeypatch):
+    eng = new_eng(tmp_path)
+    for hm, d in (("22:00", "in"), ("22:05", "out")):
+        add(eng, PRIVATE, d, ts_of(f"2026-03-10T{hm}:00+01:00"), "x", USER)
+    ctx = batch_ctx(eng, ts_of("2026-03-11T09:00:00+01:00"))
+    at_clock(monkeypatch, "2026-03-11T09:00:30+01:00")
+    got = lines_of(ctx)
+    assert "F1" not in got
+    assert got["F2"] == "F2: after a pause of 10 h 55 min the chat was resumed by them with this message"
+
+
+def test_f2_is_the_last_16_hours_through_midnight(tmp_path, monkeypatch):
+    eng = new_eng(tmp_path)
+    for hm, d in (("20:00", "in"), ("20:05", "out"), ("23:40", "in")):
+        add(eng, PRIVATE, d, ts_of(f"2026-03-10T{hm}:00+01:00"), "x", USER)
+    ctx = ctx_for(eng)
+    at_clock(monkeypatch, "2026-03-11T00:10:00+01:00")                   # the day changed after the return
+    got = lines_of(ctx)
+    assert got["F2"] == F2.format("3 h 35 min", "them", "23:40") and "F1" not in got   # F1 by his calendar: 00:10 is a new day
+    at_clock(monkeypatch, "2026-03-11T15:30:00+01:00")                   # 15 h 50 min after the return: still in
+    assert "F2" in lines_of(ctx)
+    at_clock(monkeypatch, "2026-03-11T16:00:00+01:00")                   # 16 h 20 min: gone
+    assert "F2" not in lines_of(ctx)
+
+
+def test_f2_is_counted_from_the_batch_not_from_the_clock(tmp_path, monkeypatch):
+    """With a batch the window is measured from its first message (a turn can run late)."""
+    eng = new_eng(tmp_path)
+    for hm, d in (("08:00", "in"), ("08:05", "out"), ("10:00", "in"), ("10:05", "out")):
+        add(eng, PRIVATE, d, ts_of(f"2026-03-11T{hm}:00+01:00"), "x", USER)
+    ctx = batch_ctx(eng, ts_of("2026-03-11T10:10:00+01:00"))
+    at_clock(monkeypatch, "2026-03-12T10:00:00+01:00")                   # the clock is a day later
+    assert lines_of(ctx)["F2"] == F2.format("1 h 55 min", "them", "10:00")
+
+
+def test_one_rounding_for_marks_f2_and_f0(tmp_path, monkeypatch):
+    """89.5 minutes is '1 h 29 min' in the mark, in F2 and in F0 — one `// 60`, never `round()`."""
+    from core.chat import timeline
+    eng = new_eng(tmp_path)
+    t0 = ts_of("2026-03-11T08:00:00+01:00")
+    add(eng, PRIVATE, "in", t0, "x", USER)
+    add(eng, PRIVATE, "in", t0 + 5370, "y", USER)                       # 89.5 minutes later
+    eng.db.session(PRIVATE)
+    eng.db.conn.execute("UPDATE sessions SET started=0 WHERE chat_id=?", (PRIVATE,))
+    ctx = ctx_for(eng)
+    at_clock(monkeypatch, "2026-03-11T11:00:00+01:00")
+    assert timeline.facts(ctx)["first_after_gap"]["pause_min"] == 89
+    assert timeline.pause_marks(ctx)[-1][1] == "⟪pause 1 h 29 min · 09:29⟫"
+    assert lines_of(ctx)["F2"] == F2.format("1 h 29 min", "them", "09:29")
+    at_clock(monkeypatch, "2026-03-11T10:59:00+01:00")                  # 89.5 minutes after the last message
+    assert lines_of(ctx)["F0"] == F0.format("1 h 29 min")
+
+
+def _time_of(text):
+    m = re.search(r"(\d+ d(?: \d+ h)?|\d+ h(?: \d+ min)?|\d+ min)(?: · | the chat was resumed by \w+ at )(\d\d:\d\d)", text)
+    return m.groups()
+
+
+def test_the_mark_in_the_history_is_the_f2_before_the_batch(tmp_path, monkeypatch):
+    from core.chat import timeline
+    eng = new_eng(tmp_path)
+    t0 = ts_of("2026-03-11T08:00:00+01:00")
+    add(eng, PRIVATE, "in", t0, "x", USER)
+    add(eng, PRIVATE, "out", t0 + 300, "y")
+    add(eng, PRIVATE, "in", t0 + 300 + 187 * 60, "z", USER)             # he returns after 3 h 7 min
+    eng.db.session(PRIVATE)
+    eng.db.conn.execute("UPDATE sessions SET started=0 WHERE chat_id=?", (PRIVATE,))
+    ctx = ctx_for(eng)
+    at_clock(monkeypatch, "2026-03-11T12:00:00+01:00")
+    assert _time_of(timeline.pause_marks(ctx)[-1][1]) == _time_of(lines_of(ctx)["F2"]) == ("3 h 7 min", "11:12")
+
+
+def test_the_mark_before_the_batch_is_the_this_message_pause(tmp_path, monkeypatch):
+    from core.chat import timeline
+    eng = new_eng(tmp_path)
+    t0 = ts_of("2026-03-11T08:00:00+01:00")
+    add(eng, PRIVATE, "in", t0, "x", USER)
+    add(eng, PRIVATE, "out", t0 + 300, "y")
+    ctx = batch_ctx(eng, t0 + 300 + 187 * 60)
+    eng.db.session(PRIVATE)
+    eng.db.conn.execute("UPDATE sessions SET started=0 WHERE chat_id=?", (PRIVATE,))
+    at_clock(monkeypatch, "2026-03-11T11:13:00+01:00")
+    assert timeline.pause_marks(ctx)[-1][1].startswith("⟪pause 3 h 7 min · ")
+    assert lines_of(ctx)["F2"] == "F2: after a pause of 3 h 7 min the chat was resumed by them with this message"
+
+
+def test_after_new_there_is_no_mark_and_f2_stays(tmp_path, monkeypatch):
+    from core.chat import timeline
+    path = next(p for p in STORIES if p.stem.startswith("03_"))
+    s, eng, ctx = load_story(tmp_path, path, monkeypatch)
+    eng.db.session(PRIVATE)
+    eng.db.conn.execute("UPDATE sessions SET started=0 WHERE chat_id=?", (PRIVATE,))
+    assert timeline.pause_marks(ctx) != []
+    before = lines_of(ctx)
+    eng.db.new_session(PRIVATE)
+    assert timeline.pause_marks(ctx) == []                              # the new session starts without the old pause
+    assert lines_of(ctx) == before and "F2" in before                   # the facts follow `messages`, as written in §7
+
+
+def test_time_facts_puts_the_lines_in_the_report_and_returns_clock_and_f0(tmp_path, monkeypatch):
+    from core.chat import timeline
+    s, eng, ctx = load_story(tmp_path, next(p for p in STORIES if p.stem.startswith("03_")), monkeypatch)
+    ctx.report["v2"] = True
+    note = timeline.time_facts(ctx, "")
+    assert [n for n, _ in ctx.report["time_lines"]] == ["F0", "F1", "F2"]
+    assert note.startswith("[Time: for them ") and note.endswith(".]")
+    assert F0.format("10 min") in note and "F1:" not in note and "F2:" not in note
+    ctx2 = ctx_for(eng)                                                 # v1: no note, no lines
+    assert timeline.time_facts(ctx2, "") is None and "time_lines" not in ctx2.report

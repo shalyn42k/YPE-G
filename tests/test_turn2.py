@@ -323,12 +323,12 @@ async def test_say_scene_note_follows_thought_field(tmp_path, monkeypatch):
 def _spy_scene(monkeypatch):
     seen = []
     import app.turn2 as t2
-    orig = t2.scene_by_thought
+    orig = t2.notes_by_thought
 
     async def spy(engine, ctx, topic, named):
         seen.append(ctx.report.get("scene"))
         return await orig(engine, ctx, topic, named)
-    monkeypatch.setattr(t2, "scene_by_thought", spy)
+    monkeypatch.setattr(t2, "notes_by_thought", spy)
     return seen
 
 
@@ -633,3 +633,108 @@ async def test_v2_failed_flags_and_signals_hooks_do_not_break_turn(tmp_path):
     assert [t for _, t in ch.sent] == ["ну привет"]
     points = {json.loads(r["data"])["point"] for r in eng.db.events("hook_error")}
     assert {"flags", "signals"} <= points
+
+
+# --- the thought field `facts` (step 3, device A; docs/architecture.md §4, §7) -------------------------------------------
+def test_think_prompt_describes_the_facts_field():
+    from app.turn2 import THINK, THOUGHT_KEYS
+    assert "facts" in THOUGHT_KEYS and len(THOUGHT_KEYS) == 14
+    assert '"facts": which numbered time facts (F0, F1, F2) your reply relies on' in THINK
+    assert "not two that disagree" in THINK
+
+
+@pytest.mark.parametrize("raw,want", [("F1", ["F1"]), ("f1", ["F1"]), (1, ["F1"]), ("1", ["F1"]), (" f 2 ", ["F2"]),
+                                      (["F1", "f2", 2], ["F1", "F2"]), ("F1, F2", ["F1", "F2"]), ("F1 F2", ["F1", "F2"]), ([], []), (None, []), ("", []),
+                                      ([["F1"]], ["[['F1']]"]), ({"a": 1}, ["{'a': 1}"]), (True, ["True"]), ("abc", ["abc"]),
+                                      (1.5, ["1.5"]), ("F9", ["F9"])])
+def test_parse_thought_facts_is_tolerant(raw, want):
+    assert parse_thought(json.dumps({"form": "text", "facts": raw}))["facts"] == want
+
+
+def test_parse_thought_without_facts_has_an_empty_list_and_a_failure_in_the_field_is_not_fatal(monkeypatch, caplog):
+    import app.turn2 as t2
+    assert parse_thought('{"form": "text"}')["facts"] == []
+    monkeypatch.setattr(t2, "fact_ids", lambda v: 1 / 0)
+    with caplog.at_level("WARNING", logger="turn2"):
+        t = parse_thought('{"form": "text", "facts": ["F1"], "want": "x"}')
+    assert t["facts"] == [] and t["want"] == "x" and "facts" in caplog.text
+
+
+def _when(hm):
+    import datetime as dt
+    return dt.datetime.fromisoformat(f"2026-03-11T{hm}:00+01:00").timestamp()
+
+
+def _day(tmp_path, monkeypatch, facts, chat=OWNER):
+    """Her first message 09:10, a pause of 9 h 25 min, he resumed at 18:40, now he asks at 18:50: F1 = hers, F2 = his."""
+    eng, ch = make(tmp_path, [thought(facts=facts), ChatResult("ну", [], "x:y")], extra=V2)
+    for d, hm in (("out", "09:10"), ("in", "09:12"), ("out", "09:15"), ("in", "18:40"), ("out", "18:41")):
+        eng.db.add_message(chat, d, "x", sender_id=chat if d == "in" else None, ts=_when(hm))
+    monkeypatch.setattr("app.timeutil.clock", lambda: _when("18:51"))
+    return eng, ch, msg(chat, "кто сегодня первый написал?", mid=5, ts=_when("18:50"))
+
+
+F1_TEXT = "F1: today's first message (before this one) — yours, 09:10"
+F2_TEXT = "F2: after the last pause of 9 h 25 min the chat was resumed by them at 18:40"
+
+
+def _say(eng):
+    return eng.llm.reqs[1].messages[-1]["content"]
+
+
+@pytest.mark.parametrize("facts,f1,f2", [(["F2"], False, True), ("F2", False, True), (["F1"], True, False), ("f1", True, False),
+                                         (1, True, False), ("1", True, False), (["F1", "F2"], True, True), ([], False, False),
+                                         (["F0"], False, False)])
+async def test_say_gets_the_facts_the_thought_chose(tmp_path, monkeypatch, facts, f1, f2):
+    eng, ch, m = _day(tmp_path, monkeypatch, facts)
+    await eng.reply([m])
+    say = _say(eng)
+    assert "F0: since the last message in this chat: 9 min" in say                 # the clock and F0 are always there
+    assert (F1_TEXT in say) is f1 and (F2_TEXT in say) is f2
+    assert [t for _, t in ch.sent] == ["ну"]
+    note = next(line for line in say.splitlines() if line.startswith("[Time:"))      # chosen lines stand inside the same brackets
+    assert note.endswith("]") and (F2_TEXT in note) is f2
+
+
+@pytest.mark.parametrize("junk", [[["F1"]], None, "банан", {"a": 1}, True, 7.5, ["F9"], "F9", 9, "F3", ["", None, []]])
+async def test_junk_in_facts_does_not_break_the_turn(tmp_path, monkeypatch, junk):
+    eng, ch, m = _day(tmp_path, monkeypatch, junk)
+    await eng.reply([m])
+    say = _say(eng)
+    assert F1_TEXT not in say and F2_TEXT not in say and "F0: since" in say
+    assert [t for _, t in ch.sent] == ["ну"]
+    bad = [json.loads(r["data"]) for r in eng.db.events("thought_bad_fact")]
+    if junk in (["F9"], "F9", 9, "F3"):                                             # a number that this turn does not have
+        assert [b["fact"] for b in bad] == ["F" + str(junk[0] if isinstance(junk, list) else junk).lstrip("F")]
+    elif junk is None:
+        assert bad == []
+    else:                                                                           # a non-empty value that gave no number
+        assert len(bad) == 1
+
+
+async def test_thought_event_has_the_facts_and_f9_is_an_event(tmp_path, monkeypatch):
+    eng, ch, m = _day(tmp_path, monkeypatch, ["F2", "F9"])
+    await eng.reply([m])
+    assert [json.loads(r["data"])["facts"] for r in eng.db.events("thought")] == [["F2"]]
+    assert [json.loads(r["data"])["fact"] for r in eng.db.events("thought_bad_fact")] == ["F9"]
+    assert F2_TEXT in _say(eng) and F1_TEXT not in _say(eng)
+
+
+async def test_a_fact_that_this_turn_does_not_have_is_dropped_in_a_group(tmp_path, monkeypatch):
+    """A group sees F0 only (§7): the thought's F1 names a line that is not there — event, nothing added."""
+    eng, ch = make(tmp_path, [thought(facts=["F1", "F2"], form="text"), ChatResult("ну", [], "x:y")], extra=V2)
+    from tests.test_skills import GROUP
+    eng.db.add_message(GROUP, "in", "x", sender_id=OWNER, ts=_when("09:10"))
+    monkeypatch.setattr("app.timeutil.clock", lambda: _when("18:51"))
+    await eng.reply([msg(GROUP, "кто первый?", sender=OWNER, mid=5, ts=_when("18:50"), mentioned=True)])
+    assert len(eng.llm.reqs) >= 2
+    say = _say(eng)
+    assert "F0: since" in say and "F1:" not in say and "F2:" not in say
+    assert sorted(json.loads(r["data"])["fact"] for r in eng.db.events("thought_bad_fact")) == ["F1", "F2"]
+
+
+async def test_without_time_lines_the_facts_field_is_parsed_and_gets_no_lines():
+    """tools/eval calls think() without the time hook: no report["time_lines"] — the field is read, F0..F2 are valid names."""
+    import app.turn2 as t2
+    assert t2.known_facts({}) == {"F0", "F1", "F2"}
+    assert t2.known_facts({"time_lines": [("F0", "F0: x"), ("F1", "F1: y")]}) == {"F0", "F1"}

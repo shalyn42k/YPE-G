@@ -177,7 +177,7 @@ were not written here before the test existed.
 - Files over the size limit: `app/engine.py` (1058† lines), `plugins/photogen/photogen.py` (~670†),
   `plugins/attitude/attitude.py` (~630†), `plugins/learning/trainer.py` (~620†), `app/channels/telegram.py` (~610†),
   `core/core/forget.py` (~600†), `core/work/files.py` (~520†), `core/people/guests.py` (~510†),
-  `core/debug/panel.py` (~500†), `app/turn2.py` (~510†). `attitude.py`, `forget.py`
+  `core/debug/panel.py` (~500†), `app/turn2.py` (~540†). `attitude.py`, `forget.py`
   and `files.py` were not in this list before the test existed; `turn2.py` went over the limit with step 3.
 - Module-level mutable state†: `app/lifecycle.py`, `app/turn2.py`, `core/chat/voice.py`, `core/debug/thoughts.py`,
   `core/debug/panel.py`, `core/debug/panel_build.py`, `core/life/memlock.py`, `core/work/files.py`,
@@ -241,10 +241,10 @@ v2: think → say] → filters → deliver.)
   for say, `turn2.py:416`).
 - **Think** sees: the think prompt, tool groups, persona core, reactions, liked examples, signals, the last 12 replies,
   and a context block cut at 3000 characters (diary, people notes, yesterday's recap — whatever fits). It does not see
-  `MEMORY.md`, the owner profile or the manner. It returns 13 fields (`THOUGHT_KEYS`); five (`other`, `feel`, `want`,
-  `length`, `use`) are cut to 200 characters; `answer` is read by nobody.
+  `MEMORY.md`, the owner profile or the manner. It returns 14† fields (`THOUGHT_KEYS`), the last of them `facts` (which numbered
+  time lines the reply relies on, §7); five (`other`, `feel`, `want`, `length`, `use`) are cut to 200 characters; `answer` is read by nobody.
 - **Say** sees the persona prompt, memory, the owner profile, rules, the session history, tools and a retelling of
-  the thought. It does not see the time or reactions except through the thought's text.
+  the thought. It sees the clocks and F0 (and the time lines the thought chose, §7); reactions it knows only through the thought's text.
 - **Tools by form.** Say gets text tools plus the tools of the form think chose (`_tools`, `app/turn2.py`); photo tools
   only when the form is `photo`. When think picks `text`, she cannot send a photo even if she then decides to send it.
 - **22† output filters** patch or cancel the reply; length is set in five places and the length filter cuts about one
@@ -370,12 +370,31 @@ Status: *done in the tree (step 3, 22.12)*; the dialogue number on the bench (be
   rows written before 0.5.4 have `relay = 0`, so an old digest counts as her start. Back up the live db before the
   first start with migration 3 (an older build opens such a db and writes to it; the column stays unused).
   The gap is `chat.timeline.gapMin` (30 minutes, `docs/setup.md`); there is no number in the code.
-- Think: the `perception` signal takes the time and one line of facts (`since last message: 3 h; today they wrote
-  first; after the gap they wrote first`) from `facts()`; it formats no time itself (a test reads its code with `ast`).
-- Say (v2 only): the note `time_facts` (not in `REPLACED`) carries the same facts in one line. It is silent when the
-  turn is not v2, so v1 keeps its `status` note and its history unchanged.
+- The facts are numbered lines, `lines(f)` in `timeline.py` (`line(f)` joins them with `; `), one rounding for all of
+  them (whole minutes, `// 60`; the marks use it too):
+  `F0: since the last message in this chat: 3 h` (from the last message of either of them; always there),
+  `F1: today's first message (before this one) — yours|theirs, 09:10` (by his clock),
+  `F2: after the last pause of 5 h the chat was resumed by you|them at 18:40` (the last resumption within the last 16
+  hours, not the calendar day, so a return at 23:40 is still there at 00:10) or, when the message being answered itself
+  came after a pause of `gapMin` or more, `F2: after a pause of 5 h the chat was resumed by them with this message`.
+  F1 and F2 count the rows before the current batch (`old`): the batch is already in `messages`, and counted in it
+  would be the "first after the pause" itself. Only in a private chat: **a group sees F0 only**, since "who wrote
+  first" there is per person while the marks run over the whole chat (a change of behaviour in groups).
+  Besides the old keys `facts()` returns `tz` (his time zone) and `group` (read by `lines()` to cut F1/F2 in a group),
+  `first_today_ts` and `resumed_ts` (the times that `lines()` turns into `hh:mm`) and `resumed_now_min` (the pause before the
+  current message, or `None`; `lines()` reads it for "with this message"); nobody else reads them.
+- Think: the `perception` signal takes the time and the joined lines from `facts()`; it formats no time itself (a test
+  reads its code with `ast`). The thought field `facts` (`["F1"]`; read tolerantly: `"f1"`, `1`, `"1"`, one value or a
+  list; anything else is dropped) names the lines the reply relies on. A number the turn does not have (`F9`, `F1` in a
+  group) is dropped and written as the event `thought_bad_fact`; a non-empty value that gives no number at all (`"abc"`) is the same event, not silence; a failure while reading the field gives `[]` and a
+  log warning. The field is also in the `thought` event.
+- Say (v2 only): the note `time_facts` (not in `REPLACED`) carries both clocks and F0 always; the lines F1/F2 that the
+  thought named in `facts` are added inside the same brackets (`notes_by_thought` in `app/turn2.py`, after the thought;
+  the lines are computed once, by `time_facts`, and kept in `ctx.report["time_lines"]`). No thought or an empty field —
+  clocks and F0 only. `tools/eval` calls `think` without `time_facts`, so there the field is read but gets no lines.
+  The note is silent when the turn is not v2, so v1 keeps its `status` note and its history unchanged.
 - The history carries a mark only on a gap: the one template `TIME_MARK` of `timeline.py`. The pauses are found in
-  `messages` by the same live messages as the facts, so a mark never disagrees with the fact line (no pause in
+  `messages` by the same live messages as the facts, so in a private chat a mark never disagrees with F2 (no pause in
   `messages` — no mark; the text has only the length of the gap and the hour of the message after it, never who
   wrote). `history.ts` (`db.history(with_ts=True)`, off by default) only says where to put it: before the first
   history row with text whose `ts` is not earlier than that message (a row is written at the end of a turn and a
@@ -657,6 +676,7 @@ AI" are requirements for the persona; their place is in the persona files, not i
     The chat text is not stored: it is in `messages`, restored by `batch` and `history`. Kept like `brain`:
     `debug.thinkInputDb` (default on) and `debug.thinkInputDays` (7), cleaned in `core/debug/thoughts.py`; "forget a
     period" erases it with every other event.
+  - `thought_bad_fact`: `chat`, `fact` — the thought named a time line (`F9`, or `F1` in a group) that this turn does not have; it is dropped.
   - `tool`: `ok` and `out_len` only; the text of a tool's answer is written for no tool (it holds memory and other
     people's words). A tool that raises writes `tool_error` (name, error class) and the model gets "Tool failed" without the text of the exception (the catch moved into `run_tool`).
   - `media_sent`: `media` (photo, video, animation…) and `id`, only where the channel took the file or the forward of a meme.
