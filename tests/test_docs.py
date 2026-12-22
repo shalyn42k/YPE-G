@@ -294,3 +294,14 @@ def test_planted_old_version_mark_is_caught(tmp_path):
     tree = _tree_with_doc(tmp_path, lambda t: re.sub(r"(Checked against version )[\d.]+\.\*", r"\g<1>0.0.1.*", t, 1))
     msgs = claim_version_marks(tree)
     assert len(msgs) == 1 and "architecture.md" in msgs[0] and "0.0.1" in msgs[0], msgs
+
+
+def test_llm_reasoning_setting_is_gone():
+    """`llm.reasoning` never reached the router (main.py built it without defaults): the key is removed, not described."""
+    src = (ROOT / "app/llm/router.py").read_text(encoding="utf-8")
+    assert 'defaults.get("reasoning")' not in src and "self.defaults" not in src, "router reads the reasoning setting"
+    assert "llm.reasoning" not in src
+    for f in [*(ROOT / "docs").glob("*.md"), ROOT / "settings.example.json", ROOT / "README.md"]:
+        if f.exists():
+            assert "llm.reasoning" not in f.read_text(encoding="utf-8"), f"{f.name} describes llm.reasoning"
+    assert "reasoning" not in __import__("app.config", fromlist=["DEFAULTS"]).DEFAULTS["llm"]
