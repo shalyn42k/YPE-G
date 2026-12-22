@@ -95,8 +95,9 @@ built from their answers and example replies and then tunes itself.
    **thought** (§5). Code acts on fields, not on words. *(not done: about 70 places decide meaning by word lists.)*
 3. **What she decides, says and does must agree, and code checks it** (§6). *(not done.)*
 4. **Plugins only add, by contract** (§12). Disabled → the capability is gone, and no trace of it in the prompt.
-   A plugin error never drops a turn. *(partial: "no trace" is covered by a test; errors in gates and filters still
-   drop the turn.)*
+   A plugin error never drops a turn. *(partial: "no trace" is covered by a test; an error in a hook of the turn is
+   caught by `_hook` (§12), but `status`, `menu`, `menu_persona`, `panel`, `reach_weight` and `initiate_block` are
+   called outside the turn and are not wrapped yet.)*
 5. **One process, many personas, no shared data.** *(not done: switching persona restarts the process.)*
 6. **Security in code, not in the prompt.** What must never leak never gets into a turn. *(done for keys, rights and
    foreign text; partial for the boundary between chats — §9.)*
@@ -236,23 +237,26 @@ v2: think → say] → filters → deliver.)
 - **Two pipelines.** `chat.turn` switches between v1 (`app/engine.py`) and v2 (`app/turn2.py`). shalyn42k's persona
   runs v2 since 2026-12-20; the default is still v1. v2 is built on v1: v1 hooks are struck by name (a list of 14
   function names, `REPLACED`). There are 48† `notes`/`system` hooks (45† and 3†). In v2, core notes, except `REPLACED`,
-  go into the context of think and say (`app/turn2.py:238–252`, `:401`); v2 skips plugin notes and `system`
-  (`turn2.py:242`, `:423`) — in v2 a plugin speaks through signals and `ctx.report["say_facts"]` lines (up to three,
-  for say, `turn2.py:416`).
+  go into the context of think and say (`_named_notes`, `scene_by_thought`, `say_history` in `app/turn2.py`); v2
+  skips plugin notes and `system` (`_named_notes`, `turn`) — in v2 a plugin speaks through signals and
+  `ctx.report["say_facts"]` lines (up to three, for say, in `turn`).
 - **Think** sees: the think prompt, tool groups, persona core, reactions, liked examples, signals, the last 12 replies,
   and a context block cut at 3000 characters (diary, people notes, yesterday's recap — whatever fits). It does not see
   `MEMORY.md`, the owner profile or the manner. It returns 13 fields (`THOUGHT_KEYS`); five (`other`, `feel`, `want`,
   `length`, `use`) are cut to 200 characters; `answer` is read by nobody.
 - **Say** sees the persona prompt, memory, the owner profile, rules, the session history, tools and a retelling of
-  the thought. It does not see the time or reactions except through the thought's text.
+  the thought. In v2 it gets the time as the `time_facts` note and the pause marks in the history (§7); it sees
+  reactions only through the thought's text.
 - **Tools by form.** Say gets text tools plus the tools of the form think chose (`_tools`, `app/turn2.py`); photo tools
   only when the form is `photo`. When think picks `text`, she cannot send a photo even if she then decides to send it.
 - **22† output filters** patch or cancel the reply; length is set in five places and the length filter cuts about one
   reply in four.
 - **Errors.** Only `LLMError` is caught around think; any other error while parsing think's answer drops the turn
-  (`parse_thought`: a message id returned as `"#29"` raises). An error in a gate, flag or output filter of any plugin
-  drops the turn; the batch is already taken. Since commit `c5818b1` such a turn is retried once after a restart —
-  private chats only, within 30 minutes.
+  (a message id returned as `"#29"` no longer does: `#` is stripped). An error in a hook of the turn — a gate, a flag,
+  an output filter, a signal or a note, of the core or of a plugin — is caught by `_hook` and written as `hook_error`
+  (§12); the turn goes on as if the hook returned nothing, except a failed safety hook (`gate`, `outgoing`): it stops
+  the turn or the reply. A turn that is still dropped (the batch is already taken) is retried once after a restart —
+  private chats only, within 30 minutes (since commit `c5818b1`).
 
 ### Target
 
@@ -519,7 +523,7 @@ in sequence under the chat lock with no timeout. Several plugins read the messag
 | **declares** in `plugin.json` | intents it handles and their handlers; what counts as done (§6), hooks; tools with access; jobs; state keys it owns (§10); occasion sources (§11); settings with defaults |
 | **receives** | facts, thought fields (its intents with args), the person and place; the message text **as data** — to store or quote, never to interpret |
 | **writes** | only its own state keys and `data/plugins/<name>/`; memory only through `remember()`; messages only through `ctx.say/send` |
-| **on error** | the engine catches the exception per hook, logs `plugin_error` (plugin, hook, message), and continues the turn as if the hook returned nothing; a hook over a time limit is skipped the same way |
+| **on error** | the engine catches the exception per hook, writes `hook_error` (chat, point, module, function) and continues the turn as if the hook returned nothing; a hook over a time limit is skipped the same way |
 | **is tested by** | a contract test run for every plugin: disabled → no trace; error in each hook → the turn still answers; writes only declared keys; no raw db access; declared intents appear in the think prompt only when the plugin is enabled |
 
 - **Core declares the same as a plugin** — its intent kinds, what counts as "done" for them, occasions and state keys —
@@ -539,14 +543,14 @@ Status: *partial*.
 - **Engine text for the model is in English**, with no grammatical gender, no character, no emojis or names.
   *(mostly done; leftovers: Russian enum values in the think prompt, `plugins/learning`.)*
 - **Engine prompts live in files** (`app/prompts/*.md`, `plugins/<x>/prompts/*.md`). *(not done: strings in
-  `turn2.py` and elsewhere; 45† notes hooks and 12 signals hooks (10 in core, 2 in plugins) can add to a prompt; the
+  `turn2.py` and elsewhere; 45† notes hooks and 14† signals hooks (9† in core, 5† in plugins) can add to a prompt; the
   same fact is often written twice, as a note for v1 and a signal for v2.)*
 - **Model profiles** `models/<name>.json` for temperature, reasoning, limits, quirks. *(not done)*
 - **Structured output instead of regex parsing** wherever the model returns data. *(partial: the thought only.)*
 - **Eval on 2–3 different models** (cheap fast, mid, another vendor) on a demo persona. A prompt change is accepted only
   if no model got worse. *(partial: `tools/eval/` exists and runs one model, a stub or the settings' own; several models in one run — not done; the bench with real data lives in the private repo.)*
 - **Output filter registry.** Every filter that patches model output is registered: what it catches, which model,
-  date and a test example. The number of filters should go down. *(partial: 3 rows registered, about 22† filters
+  date and a test example. The number of filters should go down. *(partial: 4 rows registered, about 22† filters
   exist and the number grows.)*
 
   | Filter | What it catches | Example | Test |
@@ -554,6 +558,7 @@ Status: *partial*.
   | `no_thinking`: THINK_STRONG | a reasoning label ("final answer", "let me reconsider") — one is enough | `Финальный ответ: «вот так»` | `test_model_thinking_never_reaches_him` |
   | `no_thinking`: THINK_WEAK | 3+ different weak signs of the model talking to itself, incl. about the number of its messages (2026-12-20) | `Это 4-е сообщение. В пределах трёх? … объединю. Может:` | `test_reasoning_about_message_count_never_reaches_him` |
   | `no_thinking`: INSTR_* | a list of instructions to itself instead of a reply | `И не пиши ничего лишнего. И не ставь точку.` | `test_instruction_garbage_never_reaches_him` |
+  | `no_time_mark` | a pause mark from the history that the model copied into its reply (§7); not a safety filter | `ну ⟪pause 3 h · 14:05⟫ привет` | `test_mark_never_reaches_the_text` |
 
 - **Service messages are not her voice.** A plugin's service text to the owner («передала системе») goes in a form
   the persona never imitates and never as part of her reply; a tool call that arrives as text never reaches the chat.
@@ -762,9 +767,9 @@ Status: *not done*.
 - Every plugin: the contract test (§12). Every owner tool: "a guest cannot call it".
 - **Tests at the joints**, which are missing now: hook order; two jobs at once; a restart in the night window; one
   owner per state key; a model answer the parser does not expect.
-- **Architecture test** (`tests/test_architecture.py`, *not done*): imports by the layer table; file size; no
-  module-level mutable state; no character or gender in engine text; no new word list for meaning outside the allowed
-  kinds (§5); the real-name stop-list.
+- **Architecture test** (*partial*): imports by the layer table — `tests/test_architecture.py`; file size and
+  module-level mutable state — `tests/test_docs.py`. *Not done:* no character or gender in engine text; no new word
+  list for meaning outside the allowed kinds (§5); the real-name stop-list.
 
 ---
 
