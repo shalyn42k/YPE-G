@@ -619,6 +619,22 @@ AI" are requirements for the persona; their place is in the persona files, not i
   `eval.json` and `eval.md` and exits non-zero if a turn was dropped. Scenes and phrases are fixed in
   `tools/eval/data/`. The `--dry` numbers prove that the turn is not dropped and that the counting works; they say
   nothing about quality (the "heard" and "leaks" values there are "needs a model").
+  **What the guard of a paid run sees.** `--live --budget` wraps every provider of the run, so each call counts: the
+  first one, the redo without reasoning, the links of the fallback chain, the failed ones. The cost of a call is the
+  provider's `cost`, else its tokens at the prices given by `--price-in/-out/-cached/-cache-write` (there are no
+  built-in prices); the kind of provider decides how tokens read (OpenAI-compatible: cached tokens are a part of the
+  prompt; Anthropic: `input_tokens`, cache read and cache write are separate). A kind of token with no price stops the run
+  before the next call (`stopped: "no_cost"`, exit 5). An answer with no `usage` or a failure that may have been billed
+  (timeout, drop, 5xx, any status outside the refusals) is estimated at the dearest call so far and counted
+  (`spend.unaccounted`; a stop over 3 calls and 5 %); a refusal that bills nothing (400, 401, 403, 404, 413, 422, 429) is
+  `spend.rejected` (stop over 5 and half the calls). The SDK's own repeat is switched off for the run and done by the
+  guard, which counts each attempt. The budget is checked before a call (spent + the dearest call so far); the total may
+  pass it by one call, and a stop on the budget is exit 0. The guard reads only numbers, a status and the kind of provider,
+  never the text of an answer or an error. Not seen: photo generation (its own HTTP) — `--live` with `photogen` on is
+  refused (exit 4) without `--allow-photogen`; the live journal of a turn is not changed by this.
+  A turn of a scene that raises is dropped (event `turn_crash`, class only), a crash in the "heard" step is `heard_dropped`;
+  over `--max-dropped` (0.2, from 10 turns on) the run stops with real numbers (`stopped: "dropped"`, exit 3). Exit codes:
+  0, 1 dropped turns, 3, 4, 5 (2 is argparse), the highest of 5 > 4 > 3 > 1 > 0 wins.
   The demo persona's own gallery is empty, so the run seeds each repeat's temp base with a few invented photos of her
   (`tools/eval/data/gallery.json`, stub files in the temp folder): otherwise the dice allow "text only" and "requests
   heard" would measure nothing.
