@@ -177,7 +177,7 @@ were not written here before the test existed.
 - Files over the size limit: `app/engine.py` (1058† lines), `plugins/photogen/photogen.py` (~670†),
   `plugins/attitude/attitude.py` (~630†), `plugins/learning/trainer.py` (~620†), `app/channels/telegram.py` (~610†),
   `core/core/forget.py` (~600†), `core/work/files.py` (~520†), `core/people/guests.py` (~510†),
-  `core/debug/panel.py` (~500†), `app/turn2.py` (~510†). `attitude.py`, `forget.py`
+  `core/debug/panel.py` (~500†), `app/turn2.py` (~510†), `core/debug/thoughts.py` (~570†). `attitude.py`, `forget.py`
   and `files.py` were not in this list before the test existed; `turn2.py` went over the limit with step 3.
 - Module-level mutable state†: `app/lifecycle.py`, `app/turn2.py`, `core/chat/voice.py`, `core/debug/thoughts.py`,
   `core/debug/panel.py`, `core/debug/panel_build.py`, `core/life/memlock.py`, `core/work/files.py`,
@@ -682,6 +682,23 @@ AI" are requirements for the persona; their place is in the persona files, not i
     A reply put off (`unsaid` with nothing sent, `carry`) writes `silent` with `why=deferred` and `by` = `unsaid` or `carry`; a `rethink` writes none (the turn is thought again). Counting by turns, several `deferred` in one turn count once.
   - `usage` with `think=true` (the think step's tokens); `llm_error` with `timeout` (true when every model of the
     chain gave up waiting).
+
+  The "brain" post of a turn (`core/debug/thoughts.py`, `turn_report`) shows the same things to whoever reads the
+  chat: a v2 turn shows its thought fields (a `🧠` block of the non-empty ones, every field whole, no cut;
+  "the think step failed" when `usage_think` is missing) and the cost of both steps (`📊 thought | say | thought + say`;
+  the sum only when both have a price, and it is not a "total": a redo or a dropped attempt is not in it). A post
+  longer than one message (3990 characters) goes out as several messages in the order of its sections, cut only
+  between lines (a field longer than a message is cut at a word); the header is in the first, "(continued i/n)" opens
+  the next ones, the usage line is in the last; at most 5 messages, then a note with the number of characters left out
+  (`python -m tools.brain` shows all). A message is measured in UTF-16 units like Telegram does; a message Telegram refuses is logged and sent once more (after `retry_after`, at most 30 s), and the next messages go on. The `brain` event is one record with the whole text. A v1 turn posts as before in layout.
+  Nothing in the post is cut by a display limit: the incoming message (was 400), the occasion (400), the diary line
+  (80), what vision saw (160), a tool's arguments, text and result (100 / 120 / 60 / 140), the error (300) go whole;
+  only a post over 5 messages ends with the note above. The notes for the model follow the same rule: a meme (id,
+  description or text, joke) in "allowed this time" and the photo description in the hint come whole (were 160 / 70 /
+  60 / 80), up to one guard limit `chat.v2.noteItemChars` (default 2000; longer is cut with "…"); this holds for the
+  v1 hint as well, it takes the same functions (`on_topic_me`, `on_topic_meme` in `core/chat/notes.py`). The other
+  input limits (history 400, "you just wrote" 80, the summary, promises, `thinkContextChars`) are unchanged.
+  No new recipient; `app/` is not touched.
 
   `tools/eval` counts "said, not done" by `media_sent` and "silent without a reason" by `silent`. Separate numbers:
   `deferred`, `deferred_undelivered` (a put-off reply after which no reply went out in that chat to the end of the run),
