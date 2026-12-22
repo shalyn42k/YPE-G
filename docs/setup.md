@@ -37,9 +37,12 @@ try if the main one fails. A model without tool calling: `"providers": {"ollama"
 
 ## Updating
 
-Before the first start of a new version, copy the database: `data/<id>/*.db` (the whole folder `data/<id>/` is better).
-A release may add a migration, and the code does not make this copy by itself. Version 0.5.4 has migration 3 (one
-column, `messages.relay`): an older build still works on such a database, but there is no automatic way back.
+Before the first start of a new version, copy the database; the code does not make this copy by itself, and a release
+may add a migration. The database runs in WAL mode, so the live data is also in `ypeg.db-wal` next to `ypeg.db`: copying
+only `*.db` can lose the latest changes. Either **stop the persona and copy the whole `data/<id>/` folder**, or take a
+consistent copy while it runs: `sqlite3 data/<id>/ypeg.db ".backup copy.db"` (in Python, `conn.backup(other)`).
+Version 0.5.4 has migration 3 (one column, `messages.relay`): an older build still works on such a database, but there
+is no automatic way back.
 
 ## Running without Docker
 
@@ -47,9 +50,13 @@ column, `messages.relay`): an older build still works on such a database, but th
 `"./data"`, install the dependencies (`pip install -r requirements.txt`, Python 3.12) and run `python -m app.main`
 (`--console` to chat in the terminal).
 
-To take the quality numbers of a persona (turn not dropped, requests heard, said-not-done, leaks between chats) on fixed
-scenes: `python -m tools.eval --out <dir>`. By default it uses a stub model, needs no keys or network and only proves that
-the code runs; `--live --budget <USD>` uses the models from `--settings` and stops at the sum. `--rep N` repeats the
+To take four numbers (turn not dropped, requests heard, "decided photo — none sent", leaks between chats) of the new turn
+(v2) on fixed scenes and demo settings: `python -m tools.eval --out <dir>`. It measures the new turn, not the turn your
+persona runs now: from `--settings` only the models and providers are taken, the rest (`chat`, `owner`, `people`,
+`paths`) is replaced. By default it uses a stub model, needs no keys or network and only proves that the code runs;
+`--live --budget <USD>` uses the models from `--settings` and stops before the next model call once the sum is reached
+(a call may end over it; the unfinished repeat is thrown away and the exit code stays 0; with no price from the provider
+the cost is estimated at 1 and 4 USD per million input and output tokens). `--rep N` repeats the
 whole run N times on a fresh base each time and shows the spread. It writes `eval.json` and `eval.md` to `<dir>` and
 exits non-zero when a turn is dropped. It never touches your data folder or database.
 

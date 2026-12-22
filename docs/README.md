@@ -148,7 +148,7 @@ python -m tools.builder build <export> --who "<name>"       persona draft from a
 python -m tools.builder replay <export> --who "<name>"      how close the bot is to the real person (judge 1–5)
 python -m tools.builder sim                                 run the persona through test scenarios (judge 1–5)
 python -m tools.builder manner <persona folder>             writing-style numbers → a section of its STYLE.md
-python -m tools.eval --out <dir>                            quality numbers on fixed scenes (stub model, no keys; setup.md)
+python -m tools.eval --out <dir>                            quality numbers of the new turn on demo settings (stub model, no keys; setup.md)
 ```
 
 In Docker: `docker compose run --rm ypeg …`.

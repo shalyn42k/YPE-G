@@ -146,7 +146,7 @@ python -m tools.builder build <экспорт> --who "<имя>"       черно
 python -m tools.builder replay <экспорт> --who "<имя>"      насколько бот похож на человека (судья 1–5)
 python -m tools.builder sim                                 прогнать персону по тестовым сценариям (судья 1–5)
 python -m tools.builder manner <папка персоны>              цифры манеры письма → раздел её STYLE.md
-python -m tools.eval --out <папка>                          числа качества на постоянных сценах (подставная модель, без ключей; setup.md)
+python -m tools.eval --out <папка>                          числа качества нового хода на демо-настройках (подставная модель, без ключей; setup.md)
 ```
 
 В Docker — через `docker compose run --rm ypeg …`.
