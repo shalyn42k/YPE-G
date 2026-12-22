@@ -176,7 +176,7 @@ were not written here before the test existed.
   `app.config` and `app.persona`, which are engine modules.
 - Files over the size limit: `app/engine.py` (1058† lines), `plugins/photogen/photogen.py` (~670†),
   `plugins/attitude/attitude.py` (~630†), `plugins/learning/trainer.py` (~620†), `app/channels/telegram.py` (~610†),
-  `core/core/forget.py` (~600†), `core/work/files.py` (~520†), `core/people/guests.py` (~510†),
+  `core/core/forget.py` (~520†), `core/work/files.py` (~520†), `core/people/guests.py` (~510†),
   `core/debug/panel.py` (~500†), `app/turn2.py` (~510†). `attitude.py`, `forget.py`
   and `files.py` were not in this list before the test existed; `turn2.py` went over the limit with step 3.
 - Module-level mutable state†: `app/lifecycle.py`, `app/turn2.py`, `core/chat/voice.py`, `core/debug/thoughts.py`,
@@ -672,7 +672,11 @@ AI" are requirements for the persona; their place is in the persona files, not i
     characters), `system_hash` (sha1 of the system part: the make-up of the prompt without a copy of SOUL / IDENTITY).
     The chat text is not stored: it is in `messages`, restored by `batch` and `history`. Kept like `brain`:
     `debug.thinkInputDb` (default on) and `debug.thinkInputDays` (7), cleaned in `core/debug/thoughts.py`; "forget a
-    period" erases it with every other event.
+    period" erases it from the start of the window to the present in every chat (a snapshot made after the window can
+    carry its lines), with the `brain` events; the plan of what is erased is one function, `forget_plan`
+    (`core/core/forget_plan.py`), used for the confirmation and for the erasing. Thoughts (`thought`) are erased only inside
+    the window and in the chosen chat; after the window they go by their term, `debug.thoughtDays`. Copies in the
+    Telegram brain chat are not erased.
   - `tool`: `ok` and `out_len` only; the text of a tool's answer is written for no tool (it holds memory and other
     people's words). A tool that raises writes `tool_error` (name, error class) and the model gets "Tool failed" without the text of the exception (the catch moved into `run_tool`).
   - `media_sent`: `media` (photo, video, animation…) and `id`, only where the channel took the file or the forward of a meme.

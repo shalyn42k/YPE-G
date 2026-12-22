@@ -133,13 +133,15 @@ def test_forget_erases_the_new_events(tmp_path):
     from tests.test_skills import octx
     eng, _ = make(tmp_path, extra={**OPEN, "paths": {"state": str(tmp_path / "st")}})
     s, u = _window(eng)
-    kinds = ("think_input", "tool_error", "media_sent", "silent", "usage")
+    kinds = ("think_input", "brain", "tool_error", "media_sent", "silent", "usage")
     for k in kinds:
         eng.db.conn.execute("INSERT INTO events(ts, kind, data) VALUES (?, ?, ?)", (s + 600, k, json.dumps({"chat": OWNER})))
         eng.db.conn.execute("INSERT INTO events(ts, kind, data) VALUES (?, ?, ?)", (u + 7200, k, json.dumps({"chat": OWNER})))
     forget.forget(octx(eng), s, u)
-    left = [r[0] for r in eng.db.conn.execute("SELECT ts FROM events WHERE kind IN (%s)" % ",".join("?" * len(kinds)), kinds)]
-    assert len(left) == len(kinds) and all(ts > u for ts in left)
+    left = {r[0] for r in eng.db.conn.execute("SELECT kind FROM events WHERE kind IN (%s)" % ",".join("?" * len(kinds)), kinds)}
+    # the snapshot of a thought's input and the brain copy after the window may carry lines of the window: erased from its start on
+    assert left == {"tool_error", "media_sent", "silent", "usage"}
+    assert all(r[0] > u for r in eng.db.conn.execute("SELECT ts FROM events WHERE kind IN (%s)" % ",".join("?" * len(kinds)), kinds))
 
 
 # --- silent why ----------------------------------------------------------------------------------------

@@ -33,6 +33,7 @@ from app.skills import hook
 from core.life import state as S
 from core.life import memlock
 from core.life.memlock import lock
+from core.core.forget_plan import _day_span, _derived_span, _period_span, _span_text, drift, forget_plan, show
 
 MAX_WINDOW_H = 12          # дольше — отказ: массовое удаление режется на куски
 CONFIRM_SEC = 600
@@ -52,8 +53,6 @@ REVIEW_FILES = ("MEMORY.md", "memory/relationship.md", "memory/близость.
 STAMPS = ("ts", "at", "since", "made", "due", "ep", "told", "time")
 LINE_TIME = re.compile(r"^\s*(?:[-*]\s*)?\[?(?:(\d{4}-\d{2}-\d{2})[ T])?(\d{1,2}):(\d{2})\]?")
 NOTE_DATE = re.compile(r"^\s*-\s*(\d{4}-\d{2}-\d{2})\s*:")
-PERIOD = re.compile(r"(\d{4}-\d{2}-\d{2})(?:\s*(?:\.\.|/|—|–)\s*(\d{4}-\d{2}-\d{2}))?")
-PERIOD_TS = re.compile(r"(\d{9,11}(?:\.\d+)?)\s*(?:\.\.|/|—|–)\s*(\d{9,11}(?:\.\d+)?)")   # «начало..конец» в unix-секундах
 WINDOWS = "forget:windows"     # окна, которые уже стирали: housekeeping не бережёт «последнюю копию вида», сделанную после начала окна
 
 class ForgetError(RuntimeError):
@@ -110,13 +109,6 @@ def scrub(v, s: float, u: float):
     return v
 
 
-def _day_span(tz: str, day: str) -> tuple[float, float]:
-    d = dt.date.fromisoformat(day)
-    z = ZoneInfo(tz)
-    a = dt.datetime(d.year, d.month, d.day, tzinfo=z)
-    return a.timestamp(), (a + dt.timedelta(days=1)).timestamp()
-
-
 def _covers(tz: str, day: str, s: float, u: float) -> bool:
     a, b = _day_span(tz, day)
     return s <= a and u >= b - 60
@@ -152,21 +144,6 @@ def _prev_day_lines(tz: str, day: str, lines: list[str], mtime: float) -> set[in
         if (later and t - min(later) > 12 * 60) or (m_min is not None and t > m_min + 5):
             out.add(i)
     return out
-
-
-def _period_span(tz: str, period) -> tuple[float, float] | None:
-    if not isinstance(period, str):
-        return None
-    t = PERIOD_TS.fullmatch(period.strip())
-    if t:
-        return float(t[1]), float(t[2])
-    m = PERIOD.fullmatch(period.strip())
-    if not m:
-        return None
-    try:
-        return _day_span(tz, m[1])[0], _day_span(tz, m[2] or m[1])[1]
-    except ValueError:
-        return None
 
 
 def _files(ctx, s: float, u: float) -> tuple[dict[Path, str], dict, list[str]]:
@@ -298,29 +275,15 @@ def forget(ctx, since: float, until: float, chats: list[int] | None = None) -> d
         staged = _stage(edits)
     except Exception as e:
         raise ForgetError(f"copy failed, nothing was erased: {e}", str(bdir)) from e
-    sel = ""
-    args: list = [since, until]
-    if chats:
-        sel = f" AND chat_id IN ({','.join('?' * len(chats))})"
-        args += list(chats)
+    sel = f" AND chat_id IN ({','.join('?' * len(chats))})" if chats else ""
+    args: list = [since, until, *(chats or [])]
     # 2. база — одна транзакция; замена файлов внутри неё: упала — база откатывается
     try:
         with db.tx():
-            rep["summaries_erased"], rev, rep["summaries_left"] = _summaries(db, tz, since, until, chats)   # раньше удаления сообщений: период выводится по ним
-            rep["summaries"] = len(rep["summaries_erased"])
-            review += rev
-            for table in ("messages", "history"):
-                rep[table] = db.conn.execute(f"DELETE FROM {table} WHERE ts>=? AND ts<?{sel}", args).rowcount
-            rep["pic_sent"] = db.conn.execute(f"DELETE FROM pic_sent WHERE ts>=? AND ts<?{sel}", args).rowcount
-            ev = "DELETE FROM events WHERE ts>=? AND ts<?"
-            if chats:
-                ev += f" AND json_extract(data,'$.chat') IN ({','.join('?' * len(chats))})"
-            rep["events"] = db.conn.execute(ev, args).rowcount
-            # сессия, начатая в окне, — её хвост стёрт: новая сессия вместо пустой
-            reset = [r[0] for r in db.conn.execute(f"SELECT chat_id FROM sessions WHERE started>=? AND started<?{sel}", args)]
-            for chat in reset:
-                db.new_session(chat)
-            rep["sessions"] = len(reset)
+            plan = forget_plan(db, (since, until), chats, tz)      # план считается заново, в этой же транзакции; стирает его же условие
+            rep.update(plan.erase(db))
+            rep["summaries_erased"], rep["summaries_left"] = plan.summaries_erased, plan.summaries_left
+            review += plan.review
             j = db.get("journal", []) or []
             keep = [e for e in j if not (since <= e["ts"] < until and (not chats or e["chat"] in chats))]
             if len(keep) != len(j):
@@ -365,7 +328,7 @@ def forget(ctx, since: float, until: float, chats: list[int] | None = None) -> d
             rep["review"] = review
             db.set(WINDOWS, ((db.get(WINDOWS) or []) + [{"since": since, "until": until, "at": time.time()}])[-100:])
             db.event("forget", since=since, until=until, chats=chats, **{k: v for k, v in rep.items() if k in
-                     ("messages", "history", "summaries", "events", "sessions", "journal", "pic_sent")})
+                     ("messages", "history", "summaries", "events", "sessions", "journal", "pic_sent", "think_input", "brain")})
     except Exception as e:
         _drop(staged)
         raise ForgetError(f"half-erased: {e}", str(bdir)) from e
@@ -373,54 +336,6 @@ def forget(ctx, since: float, until: float, chats: list[int] | None = None) -> d
         memlock.bump()                                  # ночные задачи, ждавшие модель, увидят: стирали — выбросят результат
     rep["backups"] = _backups_with(ctx, since, bdir)
     return rep
-
-
-def _derived_span(db, r) -> tuple[float, float] | None:
-    """Период сводки без записи: от предыдущей сводки того же чата (при сжатии сессия начинается заново) или от первого
-    сообщения чата — до времени самой сводки. Нет чата или нечего взять за начало — None (неоднозначно)."""
-    if r["chat_id"] is None:
-        return None
-    prev = db.conn.execute("SELECT MAX(ts) FROM summaries WHERE chat_id=? AND kind!='day' AND ts<?", (r["chat_id"], r["ts"])).fetchone()[0]
-    if prev is None:
-        prev = db.conn.execute("SELECT MIN(ts) FROM messages WHERE chat_id=? AND ts<=?", (r["chat_id"], r["ts"])).fetchone()[0]
-    return (prev, r["ts"]) if prev is not None else None
-
-
-def _span_text(tz: str, span) -> str:
-    if not span:
-        return "an unknown period"
-    return f"{S.day(tz, span[0])} {S.hm(tz, span[0])} – {S.day(tz, span[1])} {S.hm(tz, span[1])}"
-
-
-def _summaries(db, tz: str, since: float, until: float, chats) -> tuple[list[str], list[str], list[int]]:
-    """Сводки сжатия, сделанные после начала окна, могут пересказывать окно. Период покрытия: записанный в `period`
-    («ГГГГ-ММ-ДД», «…..…» или «unix..unix»), иначе выведенный (_derived_span) — тогда сводка пересказывает окно, если в её
-    чате за этот период были сообщения окна. Пересекающие окно стираем; не пересекающие оставляем. Не удалось определить
-    период — не удаляем молча: в review и в список id для `/forget summaries <id…>`. Вернуть (что стёрто — текстом с периодом,
-    review, id без периода)."""
-    sel, args = "", [since]
-    if chats:
-        sel = f" AND (chat_id IN ({','.join('?' * len(chats))}) OR chat_id IS NULL)"
-        args += list(chats)
-    review, left, drop = [], [], []     # сначала решаем по всем (период зависит от соседних сводок), потом стираем
-    for r in db.conn.execute(f"SELECT id, chat_id, kind, period, ts FROM summaries WHERE kind!='day' AND ts>=?{sel} ORDER BY ts", args).fetchall():
-        span = _period_span(tz, r["period"])
-        if span:
-            hit = span[0] < until and span[1] > since
-        elif (span := _derived_span(db, r)) is not None:
-            lo, hi = max(span[0], since), min(span[1], until)
-            hit = lo < hi and any(db.conn.execute(f"SELECT 1 FROM {t} WHERE chat_id=? AND ts>=? AND ts<? LIMIT 1", (r["chat_id"], lo, hi)).fetchone()
-                                  for t in ("messages", "history"))
-        else:
-            left.append(r["id"])
-            review.append(f"summary #{r['id']} ({r['kind']}, chat {r['chat_id']}, made {S.day(tz, r['ts'])} {S.hm(tz, r['ts'])}): "
-                          "its period is unknown — it may retell the window and was not erased")
-            continue
-        if hit:
-            drop.append((r["id"], span))
-    for i, _span in drop:
-        db.conn.execute("DELETE FROM summaries WHERE id=?", (i,))
-    return [f"summary #{i} for the period {_span_text(tz, span)}" for i, span in drop], review, left
 
 
 def _copy_db(ctx) -> Path:
@@ -491,11 +406,6 @@ def parse_window(ctx, text: str, now: float | None = None) -> tuple[float, float
     if (b - a) > dt.timedelta(hours=MAX_WINDOW_H):
         return f"The window is longer than {MAX_WINDOW_H} h — split it into parts."
     return a.timestamp(), b.timestamp()
-
-
-def _count(ctx, s: float, u: float) -> str:
-    q = lambda t: ctx.db.conn.execute(f"SELECT COUNT(*) FROM {t} WHERE ts>=? AND ts<?", (s, u)).fetchone()[0]
-    return f"messages {q('messages')}, model history {q('history')}, events {q('events')}"
 
 
 def drop_copies(ctx) -> list[str]:
@@ -574,10 +484,15 @@ async def forget_cmd(ctx, msg):
                            "changed — compare with the copy. Repeat /forget yes to try again.")
                 return "drop"
             ctx.db.delete(PENDING)                      # только после успеха
-        lines = [f"Forgotten: messages {rep['messages']}, model history {rep['history']}, events {rep['events']}, "
-                 f"diary {rep['journal']}, state keys {len(rep['state'])}, files {sum(rep['files'].values())} lines.",
+        lines = [f"Forgotten: {show(rep)}, diary {rep['journal']}, state keys {len(rep['state'])}, files {sum(rep['files'].values())} lines.",
                  f"A copy of the database and changed files before the cleaning: {rep['backup']}. It holds the erased data and "
                  f"stays until {_fmt_until(ctx, rep['copy_until'])}; delete it now: /forget copy (/забыть копию)."]
+        more, less = drift(p.get("plan") or {}, rep)
+        if less:
+            lines.append(f"WARNING: LESS was erased than the confirmation promised ({less}); "
+                         f"compare with the copy made before the erasing: {rep['backup']}.")
+        if more:
+            lines.append(f"Erased too, added since the confirmation: {more}.")
         if rep["review"]:
             shown = rep["review"][:20]
             lines.append("Left for you to check:\n" + "\n".join(f"- {x}" for x in shown)
@@ -596,9 +511,12 @@ async def forget_cmd(ctx, msg):
     if isinstance(w, str):
         await send(w)
         return "drop"
-    ctx.db.set(PENDING, {"since": w[0], "until": w[1], "at": time.time()})
     tz = S.his_tz(ctx)
-    await send(f"Forget {S.day(tz, w[0])} {S.hm(tz, w[0])}–{S.hm(tz, w[1])}? Will be erased: {_count(ctx, *w)}, the diary, notes "
-               "and state of that time. A copy is made first and kept "
+    plan = forget_plan(ctx.db, w, tz=tz)
+    ctx.db.set(PENDING, {"since": w[0], "until": w[1], "at": time.time(), "plan": plan.counts})
+    await send(f"Forget {S.day(tz, w[0])} {S.hm(tz, w[0])}–{S.hm(tz, w[1])}? Will be erased (now: {show(plan.counts)}), the diary, "
+               "notes and state of that time; the input of thoughts and the brain copies are erased from the window start on, in every chat. "
+               "Also cleared for this period: the day journal, state keys, memory files (not counted above). "
+               "Copies of messages in the Telegram brain chat are not erased. A copy is made first and kept "
                f"{keep_copy_hours(ctx):g} h. Send /forget yes within 10 minutes to confirm.")
     return "drop"
