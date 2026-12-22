@@ -67,6 +67,20 @@ async def test_think_input_old_events_are_cleaned_like_brain(tmp_path):
     assert eng.db.conn.execute("SELECT COUNT(*) FROM events WHERE kind='tool'").fetchone()[0] == 1
 
 
+@pytest.mark.parametrize("days, left", [(7, 1), (None, 2), ("abc", 2), ("7", 2), (0, 2), (-1, 2), (True, 2)])
+async def test_thought_events_are_kept_by_debug_thoughtDays(tmp_path, days, left):
+    """`thought` is cleaned only when `debug.thoughtDays` is a positive number; anything else keeps it (0.5.5, Д1)."""
+    from core.debug import thoughts
+    eng, _ = make(tmp_path, extra={"debug": {"thoughtDays": days}} if days is not None else None)
+    now = time.time()
+    for kind in ("thought", "brain", "think_input"):
+        for ts in (now - 8 * 86400, now - 86400):
+            eng.db.conn.execute("INSERT INTO events(ts, kind, data) VALUES (?, ?, '{}')", (ts, kind))
+    await thoughts.hourly_digest(Ctx(eng, OWNER, "owner", OWNER, []))
+    n = dict(eng.db.conn.execute("SELECT kind, COUNT(*) FROM events GROUP BY kind").fetchall())
+    assert n["thought"] == left and n["brain"] == 1 and n["think_input"] == 1   # brain and think_input: 7 days as before
+
+
 async def test_think_input_not_written_on_v1_turn(tmp_path):
     eng, _ = te.make(tmp_path, [ChatResult("привет", [], "x:y")])
     await eng.reply([te.msg(te.OWNER, "хай")])

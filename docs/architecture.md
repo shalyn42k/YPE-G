@@ -672,7 +672,8 @@ AI" are requirements for the persona; their place is in the persona files, not i
     characters), `system_hash` (sha1 of the system part: the make-up of the prompt without a copy of SOUL / IDENTITY).
     The chat text is not stored: it is in `messages`, restored by `batch` and `history`. Kept like `brain`:
     `debug.thinkInputDb` (default on) and `debug.thinkInputDays` (7), cleaned in `core/debug/thoughts.py`; "forget a
-    period" erases it with every other event.
+    period" erases it with every other event. The event `thought` (what the thought of a turn chose) is cleaned by
+    the same job only when `debug.thoughtDays` is set; not set — kept forever.
   - `tool`: `ok` and `out_len` only; the text of a tool's answer is written for no tool (it holds memory and other
     people's words). A tool that raises writes `tool_error` (name, error class) and the model gets "Tool failed" without the text of the exception (the catch moved into `run_tool`).
   - `media_sent`: `media` (photo, video, animation…) and `id`, only where the channel took the file or the forward of a meme.
