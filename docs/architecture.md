@@ -351,7 +351,7 @@ Status: *not done*.
 
 **Target.**
 - The check step compares three records of the turn: **decided** (thought: form, intents), **said** (reply text),
-  **done** (tool calls and their results, media actually sent: today only the gallery and meme sends write `media_sent`, §15).
+  **done** (tool calls and their results, media actually sent: today only the gallery and meme sends write `media_sent`, a GIF meme included, §15).
 - A mismatch of a declared kind (decided photo, no photo sent; said "sent", nothing sent; promised a reminder, no
   reminder stored) → **one redo** of say with the mismatch passed as a fact; still a mismatch → the reply goes as is,
   the mismatch is logged (§15). Never a loop.
@@ -676,7 +676,8 @@ AI" are requirements for the persona; their place is in the persona files, not i
   - `tool`: `ok` and `out_len` only; the text of a tool's answer is written for no tool (it holds memory and other
     people's words). A tool that raises writes `tool_error` (name, error class) and the model gets "Tool failed" without the text of the exception (the catch moved into `run_tool`).
   - `media_sent`: `media` (the attachment kind, one of `MEDIA_KINDS`) and `id`. Written only by `core/chat/gallery.py`
-    and `core/chat/memes.py`, where the channel took the file or the forward of a meme. A sticker, a voice message, a GIF
+    and `core/chat/memes.py`, where the channel took the file or the forward of a meme; a meme that is a `.gif` goes out
+    as `animation` and writes it too. A sticker, a voice message, a GIF sent outside the meme path (`core/chat/gifs.py`)
     and a forward by `forward.py` write nothing, so "said, not done" does not see them.
   - `silent`: the turn ended with no reply; `why` is `thought_silence`, `gate` (with `gate` and `reason`), `filtered`
     (the output filter ate it, also the redo; if the redo call itself fails — `error`), `hook_error` (a safety hook failed: a gate or an output
