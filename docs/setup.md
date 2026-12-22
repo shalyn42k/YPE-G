@@ -52,8 +52,8 @@ is no automatic way back.
 
 To take four numbers (turn not dropped, requests heard, "decided photo — none sent", leaks between chats) of the new turn
 (v2) on fixed scenes and demo settings: `python -m tools.eval --out <dir>`. It measures the new turn, not the turn your
-persona runs now: from `--settings` only the models and providers are taken, the rest (`chat`, `owner`, `people`,
-`paths`) is replaced. By default it uses a stub model, needs no keys or network and only proves that the code runs;
+persona runs now: from `--settings` the sections `persona`, `owner`, `people`, `chat`, `paths` and `personas`
+are dropped and replaced (the others, such as `models` and `providers`, are kept). By default it uses a stub model, needs no keys or network and only proves that the code runs;
 `--live --budget <USD>` uses the models from `--settings` and stops before the next model call once the sum is reached
 (a call may end over it; the unfinished repeat is thrown away and the exit code stays 0; with no price from the provider
 the cost is estimated at 1 and 4 USD per million input and output tokens). `--rep N` repeats the

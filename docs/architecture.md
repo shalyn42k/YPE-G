@@ -201,7 +201,7 @@ Status: *partial*.
 | A new kind of thing to remember | a **fact kind** in the memory module (§8) | — (step 6) |
 | A new reason to write first | an **occasion source** (§11) | — (step 7) |
 | A new state of the persona | a **state key with one owner** (§10) | — |
-| New platform | adapter in `app/channels/` by `base.py` | `app/channels/console.py` |
+| New platform | adapter in `app/channels/` by `base.py` (attachment kinds: one list, `MEDIA_KINDS`) | `app/channels/console.py` |
 | New model provider | `app/llm/` by `base.py` | `app/llm/openai_compat.py` |
 | Model quirks | model profile `models/<name>.json` *(not done)* | — |
 | Text for the model from the engine | `app/prompts/*.md`; a plugin's — `plugins/<x>/prompts/*.md` *(not done: Python strings)* | — |
@@ -351,7 +351,7 @@ Status: *not done*.
 
 **Target.**
 - The check step compares three records of the turn: **decided** (thought: form, intents), **said** (reply text),
-  **done** (tool calls and their results, media actually sent).
+  **done** (tool calls and their results, media actually sent: today only the gallery and meme sends write `media_sent`, §15).
 - A mismatch of a declared kind (decided photo, no photo sent; said "sent", nothing sent; promised a reminder, no
   reminder stored) → **one redo** of say with the mismatch passed as a fact; still a mismatch → the reply goes as is,
   the mismatch is logged (§15). Never a loop.
@@ -624,8 +624,8 @@ AI" are requirements for the persona; their place is in the persona files, not i
   command from the private repo, where the bench with a copy of his data lives. Run it with
   `python -m tools.eval --out <dir>`: a stub model (`--dry`, the default, no keys, no network) or `--live --budget USD`
   with the models of `--settings`; `--persona`, `--settings` and `--intents` point at your own data. It measures the new
-  turn (v2) on demo settings: from `--settings` only the models and providers are used — the sections `owner`,
-  `people`, `chat`, `paths` and `personas` are replaced, `chat.turn` is forced to `v2`. So a persona that runs v1 is not
+  turn (v2) on demo settings: from `--settings` the sections `persona`, `owner`, `people`, `chat`, `paths` and
+  `personas` are dropped and replaced (the others, such as `models` and `providers`, are kept), `chat.turn` is forced to `v2`. So a persona that runs v1 is not
   measured as it runs. It writes
   `eval.json` and `eval.md` and exits non-zero if a turn was dropped. Scenes and phrases are fixed in
   `tools/eval/data/`. The `--dry` numbers prove that the turn is not dropped and that the counting works; they say
@@ -662,7 +662,7 @@ AI" are requirements for the persona; their place is in the persona files, not i
   several turns are not caught this way — shalyn42k sees them in live chats. Pairs are collected by a separate bench
   mode (history from a db snapshot); every comparison is a paid run, with shalyn42k's consent and a stated amount.
 - **The decision log** (`events`) records per turn: the thought fields, tools called and **their result or error**,
-  **media actually sent**, **why she stayed silent**, filters that fired, think and say usage, model timeouts, hook
+  **media sent from the gallery or as a meme**, **why she stayed silent**, filters that fired, think and say usage, model timeouts, hook
   errors. *(Not written: a parse error — the thought parser returns an empty thought without an event.)*
 - **What she saw, what she decided, what she did**: the log keeps the input of the thought — what went into its
   context — next to the thought and the actions, so whoever checks a turn sees the thought and what it was formed
@@ -675,7 +675,9 @@ AI" are requirements for the persona; their place is in the persona files, not i
     period" erases it with every other event.
   - `tool`: `ok` and `out_len` only; the text of a tool's answer is written for no tool (it holds memory and other
     people's words). A tool that raises writes `tool_error` (name, error class) and the model gets "Tool failed" without the text of the exception (the catch moved into `run_tool`).
-  - `media_sent`: `media` (photo, video, animation…) and `id`, only where the channel took the file or the forward of a meme.
+  - `media_sent`: `media` (the attachment kind, one of `MEDIA_KINDS`) and `id`. Written only by `core/chat/gallery.py`
+    and `core/chat/memes.py`, where the channel took the file or the forward of a meme. A sticker, a voice message, a GIF
+    and a forward by `forward.py` write nothing, so "said, not done" does not see them.
   - `silent`: the turn ended with no reply; `why` is `thought_silence`, `gate` (with `gate` and `reason`), `filtered`
     (the output filter ate it, also the redo; if the redo call itself fails — `error`), `hook_error` (a safety hook failed: a gate or an output
     filter with `safety=True`), `empty` (the model returned nothing or NO_REPLY and no tool answered) or `error`.
@@ -694,12 +696,12 @@ AI" are requirements for the persona; their place is in the persona files, not i
   unknown (or missing) counts as silence without a reason; a test checks that every `why` the code writes is in
   exactly one list.
   - `llm_error` keeps the full text of the provider's error (`error`), unlike `llm_fallback`, which keeps only the class
-    name. `silent` also has `by` (a gate or a put-off reply) and `redo` (true when it came from the redo). `hook_error`
+    name. `silent` also has `by` (the name of the gate, of the put-off reply or of the output filter function that ended the turn) and `redo` (true when it came from the redo). `hook_error`
     has `chat`, `point`, `module`, `func`, `error` and `safety`. In `eval.json` the count is `tool_errors`, in the text
     `tool_error`.
   - `llm_fallback`: a link of the model chain failed (`chat`, `role`, `model`, `error` — the class name of the provider's
     exception, `timeout`); one line per failed link, with no text of the error or of the request. The router (adapter
-    layer) imports no engine and writes one event, `truncated` (a reply cut by the token limit), through the `on_event` callback; the failed links it does not write, it hands them up: it hands the failed links up (`ChatResult.failed`,
+    layer) imports no engine and writes one event, `truncated` (a reply cut by the token limit), through the `on_event` callback; the failed links it does not write, it hands them up (`ChatResult.failed`,
     `LLMError.failed`) and the engine writes them through the same safe `journal()` as `llm_error`. The redo after a filter (`_redo`) is a call inside the turn too: its failed links are written; if the redo
     fails whole, the turn ends with `silent why=error` (not `filtered`), so it counts as dropped. Limit: only calls
     inside a turn are written; model calls outside a turn (night jobs, plugins) are not, and the numbers of a turn do
