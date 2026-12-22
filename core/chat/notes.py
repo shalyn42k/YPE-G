@@ -261,6 +261,20 @@ def _context(ctx, n: int = 6) -> str:
     return " ".join((r["text"] or "") for r in rows if not (r["text"] or "").startswith("["))
 
 
+def item_chars(ctx) -> int:
+    """Защитный предел на один мем или описание фото во входе модели (`chat.v2.noteItemChars`, 2000): режется только
+    очень длинное, не обычный текст."""
+    v = ctx.cfg.get("chat.v2.noteItemChars", 2000)
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v in (float("inf"), float("-inf")) or int(v) < 1:
+        return 2000                                  # 0, negative, not a number, bool, inf, NaN: the default
+    return int(v)
+
+
+def cut_item(ctx, s: str) -> str:
+    n = item_chars(ctx)
+    return s if len(s) <= n else s[:n].rstrip() + "…"
+
+
 def on_topic_me(ctx, text: str) -> str | None:
     """Фото персоны к месту: разговор про её вид/наряд/где она — любое свежее; иначе фото, в описании которого есть
     слова из сообщения собеседника или последних реплик. Ничего не подходит — None (фото было бы невпопад)."""
@@ -272,13 +286,13 @@ def on_topic_me(ctx, text: str) -> str | None:
         return None
     if LOOK.search(text or ""):
         pool.sort(key=lambda i: i.get("lastSent") or "")
-        return random.choice(pool[:max(1, len(pool) // 3)])["description"][:80]
+        return cut_item(ctx, random.choice(pool[:max(1, len(pool) // 3)])["description"])
     for q in (text, _context(ctx)):
         words = _stems(q)
         if words:
             best, hits = _best(pool, words)
             if best:
-                return random.choice(hits)["description"][:80]
+                return cut_item(ctx, random.choice(hits)["description"])
     return None
 
 
@@ -297,7 +311,7 @@ def on_topic_meme(ctx, text: str, k: int = 3) -> str | None:
     top = [r for sc, r in ranked if sc >= 2][:k]
     if not top:
         return None
-    return " · ".join(f"id {r['id']}: {(r['description'] or r['text'] or '')[:70]}" + (f" (joke: {r['joke'][:60]})" if r["joke"] else "")
+    return " · ".join(f"id {r['id']}: {cut_item(ctx, r['description'] or r['text'] or '')}" + (f" (joke: {cut_item(ctx, r['joke'])})" if r["joke"] else "")
                       for r in top)
 
 

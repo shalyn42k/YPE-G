@@ -145,6 +145,6 @@ def dice(ctx):
         if on("core.chat.gallery") and (me := on_topic_me(ctx, ctx.text)):
             can.append(f"a photo of yourself: «{me}»")
         if on("core.chat.memes") and (meme := on_topic_meme(ctx, ctx.text)):
-            can.append(f"a meme: {meme[:160]}")
+            can.append(f"a meme: {meme}")
     ctx.dice("можно: " + (", ".join(can) if can else "только текст"))
     return "allowed this time: " + (", ".join(can) if can else "text only")

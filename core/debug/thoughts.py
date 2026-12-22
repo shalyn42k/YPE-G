@@ -52,15 +52,36 @@ def _enabled(ctx) -> bool:
         and not ctx.db.get("thoughts_off", False) and not ctx.persona.find("memory/.thoughts-off")
 
 
-def post(ctx, text: str, full: str | None = None) -> None:
+_SECRETS = [
+    (re.compile(r"(?<=://)[^/\s:@]+:[^/\s@]+@"), "***@"),
+    (re.compile(r"\bsk-[A-Za-z0-9_\-]{8,}"), "***"),
+    (re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})"), "***"),
+    (re.compile(r"\bxox[abpr]-[A-Za-z0-9\-]{8,}"), "***"),
+    (re.compile(r"(?i)\b(Bearer\s+)[A-Za-z0-9._~+/=\-]{8,}"), r"\1***"),
+    (re.compile(r"(?i)(\b(?:\w+[_-])?(?:api_?key|token|key|password|secret)\b[\"']?\s*[:=]\s*)([\"'])[^\"'\n]*\2"), r"\1\2***\2"),
+    (re.compile(r"(?i)(\b(?:\w+[_-])?(?:api_?key|token|key|password|secret)\b[\"']?\s*[:=]\s*)(?![\"'*])[^\s\"',;&}]+"), r"\1***"),
+]
+
+
+def mask(text: str) -> str:
+    """Hide the value of the obvious kinds of secret (keys with a known prefix, Bearer, `token=…`, `"password": "…"`,
+    `://user:pass@`) before a post leaves: a tool's argument or result can carry one. No rule for "any long string"."""
+    for rx, rep in _SECRETS:
+        text = rx.sub(rep, text)
+    return text
+
+
+def post(ctx, text: str, full: str | None = None, db: bool = True, part: str = "") -> None:
     """Поставить сообщение в очередь (отправка с паузой 0.7 с, без звука). У сообщений других модулей («🌦 Настроение: …»)
-    переводится заголовок, если «мозг» на английском (core/debug/i18n); свои строки «мозга» уже на его языке."""
+    переводится заголовок, если «мозг» на английском (core/debug/i18n); свои строки «мозга» уже на его языке.
+    `part` — номер части длинного поста («2/3») для журнала сбоев отправки.
+    `db=False` — не писать копию в базу (следующие части длинного поста: целиком она уже записана с первой)."""
     global _queue, _task
     if not _enabled(ctx):
         return
-    text = tr_head(ctx, text)
-    if _to_db(ctx):                              # копия в базу — чтобы разбирать ходы потом (python -m tools.brain)
-        ctx.db.event("brain", chat=getattr(ctx, "chat_id", None), text=tr_head(ctx, full) if full else text)
+    text = mask(tr_head(ctx, text))
+    if db and _to_db(ctx):                       # копия в базу — чтобы разбирать ходы потом (python -m tools.brain)
+        ctx.db.event("brain", chat=getattr(ctx, "chat_id", None), text=mask(tr_head(ctx, full)) if full else text)
     if not _bot():
         return
     if _queue is None:
@@ -68,7 +89,7 @@ def post(ctx, text: str, full: str | None = None) -> None:
     if _task is None or _task.done():
         chat = ctx.cfg.get("debug.thoughtsChat") or ctx.cfg.owner_id
         _task = asyncio.get_running_loop().create_task(_sender(int(chat)))
-    _queue.put_nowait(text[:3990])
+    _queue.put_nowait(Part(text[:POST_CAP], part))
 
 
 def photo(ctx, data: bytes, caption: str = "") -> None:
@@ -82,6 +103,44 @@ def photo(ctx, data: bytes, caption: str = "") -> None:
         chat = ctx.cfg.get("debug.thoughtsChat") or ctx.cfg.owner_id
         _task = asyncio.get_running_loop().create_task(_sender(int(chat)))
     _queue.put_nowait((data, tr_head(ctx, caption)[:1000]))
+
+
+class Part(str):
+    """A text message in the queue with the number of its part ("2/3") for the log."""
+    part: str = ""
+
+    def __new__(cls, text: str, part: str = ""):
+        o = super().__new__(cls, text)
+        o.part = part
+        return o
+
+
+async def _deliver(s, url: str, body: dict, label: str) -> bool:
+    """Send one message; on any failure (also a refusal of Telegram) log it and try once more — after `retry_after`
+    when the error or the answer names one, but not longer than 30 s. The second failure is logged too; the caller goes on."""
+    for attempt in (1, 2):
+        try:
+            resp = await s.post(url, json=body)
+            status = getattr(resp, "status", 200)
+            if isinstance(status, int) and status >= 400:
+                try:
+                    data = await resp.json(content_type=None)
+                except Exception:
+                    data = {}
+                err = RuntimeError(f"telegram {status}")
+                err.retry_after = ((data or {}).get("parameters") or {}).get("retry_after")
+                raise err
+            return True
+        except Exception as e:
+            log.warning("мозг: часть %s не ушла (попытка %d из 2): %s", label or "1/1", attempt, e)
+            if attempt == 1:
+                try:
+                    wait = min(30.0, float(getattr(e, "retry_after", 0) or 0))
+                except (TypeError, ValueError):
+                    wait = 0.0
+                await asyncio.sleep(wait)
+    log.warning("мозг: часть %s потеряна после повтора", label or "1/1")
+    return False
 
 
 async def _sender(chat: int) -> None:
@@ -100,8 +159,8 @@ async def _sender(chat: int) -> None:
                     await s.post(f"https://api.telegram.org/bot{token}/sendPhoto", data=form)
                     await asyncio.sleep(0.7)
                     continue
-                await s.post(url, json={"chat_id": chat, "text": text, "disable_notification": True,
-                                        "link_preview_options": {"is_disabled": True}})
+                await _deliver(s, url, {"chat_id": chat, "text": str(text), "disable_notification": True,
+                                        "link_preview_options": {"is_disabled": True}}, getattr(text, "part", ""))
             except Exception as e:
                 log.debug("мозг: %s", e)
             await asyncio.sleep(0.7)
@@ -149,9 +208,9 @@ def tool_line(name: str, a: dict, ctx=None) -> str:
     if name == "react_message":
         return _("t_react", x=a.get('emoji'))
     if name == "voice_send":
-        return _("t_voice", mood=' (' + a['mood'] + ')' if a.get('mood') else '', x=str(a.get('text', ''))[:120])
+        return _("t_voice", mood=' (' + a['mood'] + ')' if a.get('mood') else '', x=str(a.get('text', '')))
     if name == "forward_from":
-        return _("t_forward", who=a.get('who', '?'), x=str(a.get('quote', ''))[:60]) + (f" + «{a['comment']}»" if a.get("comment") else "")
+        return _("t_forward", who=a.get('who', '?'), x=str(a.get('quote', ''))) + (f" + «{a['comment']}»" if a.get("comment") else "")
     if name == "media_send":
         return _("t_media", x=a.get('query') or a.get('kind') or a.get('id') or '?')
     if name == "media_save":
@@ -170,7 +229,7 @@ def tool_line(name: str, a: dict, ctx=None) -> str:
         return _("t_memory", x=a.get('query', ''))
     if name.startswith(("note_", "vault_")):
         return f"{name}: {base(a.get('path'))}"
-    return f"{name} {json.dumps(a, ensure_ascii=False)[:100]}"
+    return f"{name} {json.dumps(a, ensure_ascii=False)}"
 
 
 def T_RU(key: str, **kw) -> str:
@@ -187,7 +246,7 @@ def seen_lines(batch, ctx=None) -> list[str]:
             if md.kind not in ("photo", "video", "animation", "video_note", "document") or not d:
                 continue
             shown = md.meta.get("description_en") if ctx is not None and lang_of(ctx) == "en" else None
-            line = f"👁 {md.kind}: {(shown or d)[:160]}"
+            line = f"👁 {md.kind}: {(shown or d)}"
             if d.lower().startswith("скриншот переписки"):
                 own = t(ctx, "own_on_screen") if ctx is not None else T_RU("own_on_screen")
                 nf = t(ctx, "not_found") if ctx is not None else T_RU("not_found")
@@ -239,6 +298,208 @@ def timeline(ctx, t0: float) -> str:
     return t(ctx, "timeline") + "\n" + "\n".join(lines[:40]) if lines else ""
 
 
+# --- the thought of a v2 turn and the cost of both steps ----------------------------------------
+SHORT = ("answer", "task", "serious", "use", "scene")
+POST_CAP = 3990                      # one Telegram message (the same cut `post` applies)
+MAX_PARTS = 5                        # a longer post ends with a note, the whole text stays in the `brain` event
+
+
+def _norm_usage(u) -> dict:
+    """Raw provider usage (OpenAI-style or Anthropic-style) or an already folded one -> prompt/completion/cached/cost.
+    The same formula as `_sum_usage` in app/engine.py, kept here so core/debug does not import the engine.
+    `cost` is None when the provider gave none (a price is never invented)."""
+    u = u if isinstance(u, dict) else {}
+    det = u.get("prompt_tokens_details")
+
+    def num(*keys):
+        for k in keys:
+            try:
+                if v := int(u.get(k) or 0):
+                    return v
+            except (TypeError, ValueError):
+                pass
+        return 0
+    cached = 0
+    if isinstance(det, dict):
+        try:
+            cached = int(det.get("cached_tokens") or 0)
+        except (TypeError, ValueError):
+            cached = 0
+    try:
+        cost = float(u.get("cost") or 0) or None
+    except (TypeError, ValueError):
+        cost = None
+    return {"prompt": num("prompt_tokens", "input_tokens", "prompt"),
+            "completion": num("completion_tokens", "output_tokens", "completion"),
+            "cached": cached or num("cache_read_input_tokens", "cached"), "cost": cost}
+
+
+def _tok_part(ctx, u: dict) -> str:
+    cost = f" · ${u['cost']:.4f}" if u["cost"] else ""
+    return f"{u['prompt']:,} ({t(ctx, 'cache')} {u['cached']:,}) → {u['completion']:,}{cost}".replace(",", " ")
+
+
+def usage_line(ctx, r: dict) -> str:
+    """The `📊` line. A v1 turn (no `usage_think`): one step, as it always was. A v2 turn: the thought, then the say step,
+    then the sum of the two (only when both have a price). The sum is not "total": a redo or a dropped attempt is not in it."""
+    say = _norm_usage(r.get("usage"))
+    if "usage_think" not in r:
+        if not say["prompt"]:
+            return ""
+        cost = f" · ${say['cost']:.4f}" if say["cost"] else ""
+        return f"📊 {say['prompt']:,} {t(ctx, 'tokens')} ({t(ctx, 'cache')} {say['cached']:,}) → {say['completion']:,}{cost}".replace(",", " ")
+    think = _norm_usage(r.get("usage_think"))
+    parts = [f"{t(ctx, 'u_think')}: " + (_tok_part(ctx, think) if think["prompt"] or think["completion"] else "—"),
+             f"{t(ctx, 'u_say')}: " + (_tok_part(ctx, say) if say["prompt"] else t(ctx, "u_none"))]
+    if think["cost"] and say["cost"]:
+        parts.append(f"{t(ctx, 'u_sum')}: ${round(think['cost'] + say['cost'], 6):.4f}")
+    return "📊 " + " | ".join(parts)
+
+
+def _field(v) -> str:
+    if isinstance(v, (list, tuple)):
+        return ", ".join(str(x) for x in v if x not in (None, ""))
+    return "" if v is None else str(v)
+
+
+def _worth_skip_floor(ctx, r: dict):
+    """The threshold from this turn's `worth_skip` event (turn2 writes it when the worth filter silences the thought).
+    The event belongs to this turn when no `thought` event of this chat is newer than it (`thought` is written first).
+    None when there is no such event or the base answers badly: no mark, the post goes on."""
+    if not r.get("t0"):
+        return None
+    try:
+        rows = ctx.db.conn.execute("SELECT kind, data FROM events WHERE kind IN ('thought','worth_skip') AND ts>=? "
+                                   "ORDER BY id DESC LIMIT 50", (r["t0"] - 600,)).fetchall()
+        for kind, data in rows:
+            d = json.loads(data)
+            if d.get("chat") == ctx.chat_id:
+                return d.get("floor") if kind == "worth_skip" else None
+    except Exception:
+        return None
+    return None
+
+
+def thought_lines(ctx, r: dict) -> list[str]:
+    """Lines of the thought block: only non-empty fields, each whole (a long post is sent in parts, nothing is cut)."""
+    th = r["thought"]
+
+    def put(label, v, short=False):
+        v = " ".join(_field(v).split())
+        if not v:
+            return
+        lines.append(f"{label}: {v}")
+    lines: list[str] = []
+    put(t(ctx, "th_other"), th.get("other"))
+    put(t(ctx, "th_feel"), th.get("feel"))
+    put(t(ctx, "th_want"), th.get("want"))
+    form = " · ".join(x for x in (_field(th.get("form")), _field(th.get("length"))) if x)
+    put(t(ctx, "th_form"), form)
+    w = th.get("worth")
+    if w is not None:
+        mark = t(ctx, "th_worth", n=w)
+        floor = _worth_skip_floor(ctx, r)
+        if floor is not None:
+            mark += " · " + t(ctx, "th_floor", n=floor)          # the worth filter turned this thought into silence
+        lines.append(mark)
+    put(t(ctx, "th_reply_to"), th.get("reply_to"))
+    put(t(ctx, "th_answer"), th.get("answer"), True)
+    put(t(ctx, "th_need"), th.get("need"))
+    for key in ("task", "serious"):
+        if th.get(key):
+            put(t(ctx, "th_" + key), t(ctx, "yes") if th[key] is True else th[key], True)
+    put(t(ctx, "th_use"), th.get("use"), True)
+    put(t(ctx, "th_scene"), th.get("scene"), True)
+    put(t(ctx, "th_facts"), th.get("facts"))
+    return lines
+
+
+def thought_block(ctx, r: dict) -> str:
+    """The `🧠` block, or "" when there is nothing to show. `thought` present without `usage_think` means the think step
+    failed (the thought is then an empty one), so one line says so instead of empty fields."""
+    th = r.get("thought")
+    if not isinstance(th, dict):
+        return ""
+    if "usage_think" not in r:
+        return t(ctx, "th_failed")
+    lines = thought_lines(ctx, r)
+    if not any(not x.startswith(t(ctx, "th_form") + ":") for x in lines) and _field(th.get("form")) in ("", "text") \
+            and not _field(th.get("length")):
+        return ""                                # nothing but the default form: an empty thought is not shown
+    body = "\n".join(lines)
+    return t(ctx, "th_head") + "\n" + body
+
+
+def _u16(s: str) -> int:
+    """Length as Telegram counts a message: UTF-16 units (a character outside the BMP, e.g. most emoji, is two)."""
+    return len(s.encode("utf-16-le")) // 2
+
+
+def _head(s: str, lim: int) -> int:
+    """How many characters of `s` fit in `lim` UTF-16 units."""
+    units = 0
+    for i, ch in enumerate(s):
+        units += 2 if ord(ch) > 0xFFFF else 1
+        if units > lim:
+            return i
+    return len(s)
+
+
+def _chunks(line: str, lim: int) -> list[str]:
+    """A line longer than a message is the only thing cut inside: at a space when there is one, else at the limit."""
+    out = []
+    while _u16(line) > lim:
+        n = _head(line, lim)
+        k = line.rfind(" ", 0, n)
+        k = k if k > n // 2 else n
+        out.append(line[:k].rstrip())
+        line = line[k:].lstrip()
+    return out + [line]
+
+
+def _pack(ctx, sections: list[str], tail: list[str], lim: int) -> list[str]:
+    body: list[str] = []
+    cur = ""
+    for sec in sections:
+        for k, line in enumerate(sec.split("\n")):
+            for j, piece in enumerate(_chunks(line, lim)):
+                sep = "" if not cur else ("\n\n" if k == j == 0 else "\n")
+                if cur and _u16(cur) + len(sep) + _u16(piece) > lim:
+                    body.append(cur)
+                    cur, sep = "", ""
+                cur += sep + piece
+    if cur:
+        body.append(cur)
+    tail_text = "\n\n".join(tail)
+    joins = bool(body) and _u16(body[-1]) + 2 + _u16(tail_text) <= lim
+    if len(body) + (0 if joins or not tail_text else 1) > MAX_PARTS:
+        dropped = sum(len(x) for x in body[MAX_PARTS:])
+        last = body[MAX_PARTS - 1]
+        room = lim - _u16(tail_text) - 120               # 120: the note and the separators
+        if _u16(last) > room:
+            h = _head(last, room)
+            dropped += len(last) - h
+            last = last[:h].rsplit("\n", 1)[0]
+        body = body[:MAX_PARTS - 1] + ["\n\n".join(x for x in (last, t(ctx, "more", n=dropped), tail_text) if x)]
+    elif tail_text:
+        if joins:
+            body[-1] += "\n\n" + tail_text
+        else:
+            body.append(tail_text)
+    return body
+
+
+def split_post(ctx, sections: list[str], tail: list[str]) -> list[str]:
+    """The post as messages of at most POST_CAP UTF-16 units: sections in order, cut only between lines (a thought field is
+    one line), `tail` (usage, compaction) always in the last one. Parts after the first start with "(continued i/n)".
+    More than MAX_PARTS: the last message gets a note with the number of characters left out."""
+    body = _pack(ctx, sections, tail, POST_CAP)
+    if len(body) > 1:
+        body = _pack(ctx, sections, tail, POST_CAP - 40)        # room for the continuation mark
+    n = len(body)
+    return [body[0]] + [t(ctx, "cont", i=i, n=n) + "\n" + x for i, x in enumerate(body[1:], 2)] if n > 1 else body
+
+
 @hook("turn_done", order=900)
 def turn_report(ctx, r: dict):
     if not _enabled(ctx):
@@ -249,32 +510,32 @@ def turn_report(ctx, r: dict):
         return                                   # молча отсеялось гейтом — в кратком режиме не шлём
     out = [f"━━ {label_of(ctx)} · {hm(his_tz(ctx))} ━━"]
     if ctx.service and lang_of(ctx) == "ru":       # повод — русский промпт движка; в английском «мозге» хватает метки хода
-        out.append(t(ctx, "reason") + " ".join(ctx.service.split())[:400])
+        out.append(t(ctx, "reason") + " ".join(ctx.service.split()))
     for g in (r.get("gate"), r.get("gate_note")):
         if g:
             out.append(tr(ctx, g))
     if r.get("dice"):
         out.append(t(ctx, "dice") + "\n" + "\n".join("• " + tr(ctx, d) for d in r["dice"]))
     if r.get("incoming"):
-        out.append(t(ctx, "incoming") + r["incoming"][:400])
+        out.append(t(ctx, "incoming") + r["incoming"])
     if lv != "brief" and (cb := checks_block(ctx, r)):
         out.append(cb)
     thoughts = [s["reasoning"].strip() for s in steps if s.get("kind") == "model" and s.get("reasoning")]
-    at = None
+    if tb := thought_block(ctx, r):
+        out.append(tb)
     if thoughts:
-        at = len(out)                            # в бота — первые 1500 символов мыслей; в базу — целиком (ниже)
-        out.append(t(ctx, "thought") + "\n" + "\n\n".join(thoughts)[:1500])
+        out.append(t(ctx, "thought") + "\n" + "\n\n".join(thoughts))     # whole: a long post goes in parts
     acts = []
     for s in steps:
         if s.get("kind") == "tool":
             line = tool_line(s["name"], s.get("args") or {}, ctx)
-            res = str(s.get("result") or "").replace("\n", " ")[:140]
+            res = str(s.get("result") or "").replace("\n", " ")
             acts.append(f"• {line}" + (f"  → {res}" if res else ""))
     if acts:
         out.append(t(ctx, "did") + "\n" + "\n".join(acts))
     sent = r.get("sent") or []
     if r.get("error"):
-        out.append(t(ctx, "error") + r['error'][:300])
+        out.append(t(ctx, "error") + r['error'])
     elif sent:
         out.append(t(ctx, "result") + "\n" + "\n".join(sent))
     else:
@@ -282,17 +543,16 @@ def turn_report(ctx, r: dict):
                                          else t(ctx, "kept_quiet") if not r.get("gate") else t(ctx, "no_reply")))
     if lv != "brief" and r.get("t0") and (tl := timeline(ctx, r["t0"])):
         out.append(tl)
-    u = r.get("usage") or {}
-    if u.get("prompt"):
-        cost = f" · ${u['cost']:.4f}" if u.get("cost") else ""
-        out.append(f"📊 {u['prompt']:,} {t(ctx, 'tokens')} ({t(ctx, 'cache')} {u.get('cached', 0):,}) → {u.get('completion', 0):,}{cost}".replace(",", " "))
-    if r.get("compacted"):
-        out.append(t(ctx, "compacted", n=r["compacted"]["dropped"]))
-    full = None
-    if at is not None:
-        whole = out[:at] + [t(ctx, "thought") + "\n" + "\n\n".join(thoughts)] + out[at + 1:]
-        full = "\n\n".join(whole)
-    post(ctx, "\n\n".join(out), full=full)
+    tail = [x for x in (usage_line(ctx, r), t(ctx, "compacted", n=r["compacted"]["dropped"]) if r.get("compacted") else "") if x]
+    out, tail = [mask(x) for x in out], [mask(x) for x in tail]      # before the split: a secret is not cut in two parts
+    full = "\n\n".join(out + tail)             # the database gets it whole, in one event
+    parts = split_post(ctx, out, tail)
+    for i, part in enumerate(parts):             # each part is its own `post`; a failing one does not stop the others or the turn
+        try:
+            post(ctx, part, full=full if i == 0 and len(parts) > 1 else None, db=i == 0,
+                 part=f"{i + 1}/{len(parts)}")
+        except Exception as e:
+            log.warning("мозг: часть %d/%d не ушла: %s", i + 1, len(parts), e)
 
 
 DONE = ("write", "photo")          # исходы «сделала»: написала, сняла и отправила фото

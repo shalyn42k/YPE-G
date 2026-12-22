@@ -253,7 +253,7 @@ def _apply(ctx, data: dict, todo: list, names: dict, tz: str, now: float) -> Non
     j = [e for e in (ctx.db.get("journal", []) or []) if e["ts"] > now - 3 * 86400] + new
     ctx.db.set("journal", j)
     _write_file(ctx, new)
-    thoughts.post(ctx, "📓 Дневник: " + " · ".join(f"{e['label']}: {e['text'][:80]}{' 🔒' if e['private'] else ''}" for e in new))
+    thoughts.post(ctx, "📓 Дневник: " + " · ".join(f"{e['label']}: {e['text']}{' 🔒' if e['private'] else ''}" for e in new))
 
 
 @hook("notes", order=4)
