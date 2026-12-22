@@ -45,6 +45,25 @@ scenes: `python -m tools.eval --out <dir>`. By default it uses a stub model, nee
 the code runs; `--live --budget <USD>` uses the models from `--settings` and stops at the sum. It never touches your
 data folder or database.
 
+A paid run (`--live`) counts every call of every provider, and the price comes from you: `--price-in`, `--price-out`,
+`--price-cached`, `--price-cache-write` (USD per 1M tokens; `0` means free, as for a local model). There are no built-in
+prices. A `cost` in the provider's answer wins over them. Set one price set for the whole run, by the dearest model of the
+roles and fallbacks. If an answer has a kind of token you gave no price for (and no `cost`), the run stops before the next
+call: exit code 5, `stopped: "no_cost"`. An answer with no `usage`, or a call that failed with a timeout, a drop or a
+5xx, is not lost: it is paid at the dearest call so far and counted (`spend.unaccounted`; over 3 calls and 5 % the run
+stops, code 5). A 4xx refusal (400, 401, 403, 404, 413, 422, 429) costs nothing and is counted as `spend.rejected`. The
+run repeats a failed call itself (as many times as `retries` of the provider, default 1) and counts each attempt. The
+budget is checked before each call and may be passed by one call. The spend of photo generation is not seen: `--live`
+with the `photogen` plugin on is refused (code 4) unless you pass `--allow-photogen`; the voice and `debug.thoughtsChat`
+of your settings are dropped from a paid run.
+
+A turn that raises does not end the run: it counts as dropped (`turn_crash` in the log; in the "heard" step —
+`heard_dropped`). When the share of dropped turns passes `--max-dropped` (0.2; `1.0` turns the stop off) after 10 turns,
+the run stops with the numbers so far: `stopped: "dropped"`, code 3. Exit codes: 0 all passed (also a stop on the
+budget), 1 turns were dropped, 3 stopped by the dropped share, 4 refused for `photogen`, 5 stopped, the spend is not
+known (`no_cost`, `unaccounted`, `rejected`); `2` is argument errors. Several repeats (`--rep`) judge the dropped share
+inside each one.
+
 ---
 
 ## Your persona

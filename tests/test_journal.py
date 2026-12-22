@@ -296,7 +296,7 @@ def test_eval_counts_tool_error_as_its_own_number():
     assert judge_turn(["hi"], [ev("tool_error", tool="x"), ev("tool_error", tool="y")])["tool_errors"] == 2
     one = {"turn_not_dropped": {"turns": 1, "dropped": 0, "silent_no_reason": 0, "tool_errors": 2, "deferred": 1, "deferred_undelivered": 1, "fallback_answered": 0,
                                 "errors": {k: 0 for k in ("hook_error", "llm_error", "send_error")}},
-           "heard": {k: 0 for k in ("n", "asked", "heard", "plain", "false")}, "said_not_done": {"said": 0, "not_done": 0},
+           "heard": {k: 0 for k in ("n", "asked", "heard", "plain", "false", "heard_dropped")}, "said_not_done": {"said": 0, "not_done": 0},
            "leaks": {"marks": 0, "found": 0, "scanner_ok": True}}
     res = aggregate([one, one])
     assert res["turn_not_dropped"]["tool_errors"] == 4 and res["turn_not_dropped"]["deferred"] == 2
@@ -639,7 +639,7 @@ def test_eval_fallback_answered_is_counted_by_turns_and_reported():
     one = {"turn_not_dropped": {"turns": 1, "dropped": 0, "silent_no_reason": 0, "tool_errors": 0, "deferred": 0,
                                 "deferred_undelivered": 0, "fallback_answered": 3,
                                 "errors": {k: 0 for k in ("hook_error", "llm_error", "send_error")}},
-           "heard": {k: 0 for k in ("n", "asked", "heard", "plain", "false")}, "said_not_done": {"said": 0, "not_done": 0},
+           "heard": {k: 0 for k in ("n", "asked", "heard", "plain", "false", "heard_dropped")}, "said_not_done": {"said": 0, "not_done": 0},
            "leaks": {"marks": 0, "found": 0, "scanner_ok": True}}
     res = aggregate([one, one])
     assert res["turn_not_dropped"]["fallback_answered"] == 6
