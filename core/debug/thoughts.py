@@ -569,7 +569,7 @@ async def hourly_digest(ctx):
     days = float(ctx.cfg.get("debug.thoughtsDbDays", 7))
     ctx.db.conn.execute("DELETE FROM events WHERE kind='brain' AND ts<?", (time.time() - days * 86400,))
     t_days = float(ctx.cfg.get("debug.thinkInputDays", 7))          # the input of a thought is kept as long as `brain` (own term)
-    ctx.db.conn.execute("DELETE FROM events WHERE kind='think_input' AND ts<?", (time.time() - t_days * 86400,))
+    ctx.db.conn.execute("DELETE FROM events WHERE kind IN ('think_input', 'length_cut') AND ts<?", (time.time() - t_days * 86400,))
     th_days = ctx.cfg.get("debug.thoughtDays")    # the thought of a turn: no key or not a positive number = kept forever
     if isinstance(th_days, (int, float)) and not isinstance(th_days, bool) and th_days > 0:
         ctx.db.conn.execute("DELETE FROM events WHERE kind='thought' AND ts<?", (time.time() - th_days * 86400,))

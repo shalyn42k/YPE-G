@@ -15,6 +15,7 @@ import re
 from typing import TYPE_CHECKING
 
 from .llm.base import ChatRequest, LLMError
+from .text import ACTION_LINE, length_event, place_cap
 
 if TYPE_CHECKING:
     from .engine import Ctx, Engine
@@ -180,9 +181,6 @@ def unworthy(ctx, t: dict) -> bool:
     if floor is None or not ctx.is_group or ctx.service or t.get("form") == "silence" or t.get("worth") is None:
         return False
     return not any(getattr(m, "mentioned", False) for m in ctx.batch) and t["worth"] < float(floor)
-
-
-ACTION_LINE = re.compile(r"^\s*\*[^*\n]+\*\s*$")
 
 
 def cap_lines(text: str | None, length: str, extra: int = 1) -> tuple[str | None, int]:
@@ -483,7 +481,11 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
                     **ctx.report["usage"])
     def prep(raw: str) -> str:                                # служебное прочь, длина по «мысли», цитата — и для повтора
         text, cut = drop_meta(raw), 0
-        if not ctx.report.get("uncapped"):                   # обещанное сообщение длиной «мысли» не режется
+        if ctx.report.get("uncapped"):                       # обещанное сообщение длиной «мысли» не режется
+            pass
+        elif engine.cfg.get("behavior.voice.lengthAfterHooks", False) is True:    # срез — последним шагом, хуком cap_length
+            place_cap(ctx.report, text, t.get("length", ""), engine.cfg.get("behavior.voice.extraMessages", 1))
+        else:
             text, cut = cap_lines(text, t.get("length", ""), engine.cfg.get("behavior.voice.extraMessages", 1))
         if cut:
             engine.db.event("suppressed", what="over_length", chat=ctx.chat_id, length=t.get("length"), lines=cut)
@@ -496,6 +498,8 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
     sent = await engine.deliver(ctx, text)
     if not sent and ctx.report.get("redo"):                  # фильтр выкинул весь ответ и сказал почему — один повтор, как в v1
         result, added, sent = await engine._redo(ctx, req, "say", result, added, ctx.report.pop("redo"), prep)
+    if ev := length_event(ctx.report, engine.cfg.get, sent):      # мерка среза: на каждом ходе v2, где положен предел
+        journal(engine, "length_cut", chat=ctx.chat_id, **ev)
     if engine.carry(ctx, added, sent):
         return []
     if not sent and not ctx.report.get("silent_logged") and not ctx.report.get("unsent_whole") and not engine._acted(added):

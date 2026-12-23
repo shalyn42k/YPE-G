@@ -177,7 +177,7 @@ were not written here before the test existed.
 - Files over the size limit: `app/engine.py` (1058† lines), `plugins/photogen/photogen.py` (~670†),
   `plugins/attitude/attitude.py` (~630†), `plugins/learning/trainer.py` (~620†), `app/channels/telegram.py` (~610†),
   `core/core/forget.py` (~520†), `core/work/files.py` (~520†), `core/people/guests.py` (~510†),
-  `core/debug/panel.py` (~500†), `app/turn2.py` (~510†), `core/debug/thoughts.py` (~600†). `attitude.py`, `forget.py`
+  `core/debug/panel.py` (~500†), `app/turn2.py` (~511†), `core/debug/thoughts.py` (~600†). `attitude.py`, `forget.py`
   and `files.py` were not in this list before the test existed; `turn2.py` went over the limit with step 3.
 - Module-level mutable state†: `app/lifecycle.py`, `app/turn2.py`, `core/chat/voice.py`, `core/debug/thoughts.py`,
   `core/debug/panel.py`, `core/debug/panel_build.py`, `core/life/memlock.py`, `core/work/files.py`,
@@ -247,8 +247,11 @@ v2: think → say] → filters → deliver.)
   the thought. It does not see the time or reactions except through the thought's text.
 - **Tools by form.** Say gets text tools plus the tools of the form think chose (`_tools`, `app/turn2.py`); photo tools
   only when the form is `photo`. When think picks `text`, she cannot send a photo even if she then decides to send it.
-- **22† output filters** patch or cancel the reply; length is set in five places and the length filter cuts about one
-  reply in four. The reserve over the thought's `length` is `behavior.voice.extraMessages` (0–3, default 1; a persona
+- **23† output filters** patch or cancel the reply; length is set in five places and the length filter cuts about one
+  reply in four. With `behavior.voice.lengthAfterHooks: true` the cut moves to the last step: `turn()` puts the limit
+  in `ctx.report["length_cap"]` and the hook `cap_length` (`core/chat/length.py`, order 999 — the last, never put a hook
+  above it) cuts after all other filters, counting lines per bubble (so « / » counts); `actionsInLength` / `actionsMax`
+  set how a stage direction counts; without the key the old cut in `prep` stays, byte for byte. The reserve over the thought's `length` is `behavior.voice.extraMessages` (0–3, default 1; a persona
   value outside that is dropped with a log line).
   The note `real_lines` (her real replies) carries a length norm («usually answer with N messages»): in v2 only think sees
   it (the full note sits in `ctx.report["think_notes"]`); say gets the samples and the question habit without it, so
@@ -550,7 +553,7 @@ Status: *partial*.
 - **Eval on 2–3 different models** (cheap fast, mid, another vendor) on a demo persona. A prompt change is accepted only
   if no model got worse. *(partial: `tools/eval/` exists and runs one model, a stub or the settings' own; several models in one run — not done; the bench with real data lives in the private repo.)*
 - **Output filter registry.** Every filter that patches model output is registered: what it catches, which model,
-  date and a test example. The number of filters should go down. *(partial: 3 rows registered, about 22† filters
+  date and a test example. The number of filters should go down. *(partial: 3 rows registered, about 23† filters
   exist and the number grows.)*
 
   | Filter | What it catches | Example | Test |
@@ -558,6 +561,7 @@ Status: *partial*.
   | `no_thinking`: THINK_STRONG | a reasoning label ("final answer", "let me reconsider") — one is enough | `Финальный ответ: «вот так»` | `test_model_thinking_never_reaches_him` |
   | `no_thinking`: THINK_WEAK | 3+ different weak signs of the model talking to itself, incl. about the number of its messages (2026-12-20) | `Это 4-е сообщение. В пределах трёх? … объединю. Может:` | `test_reasoning_about_message_count_never_reaches_him` |
   | `no_thinking`: INSTR_* | a list of instructions to itself instead of a reply | `И не пиши ничего лишнего. И не ставь точку.` | `test_instruction_garbage_never_reaches_him` |
+  | `cap_length` (order 999, only with `lengthAfterHooks`) | more reply lines than the thought's `length` + reserve, counted on what goes out (« / » too) | `*a*\n*b*\nраз\nдва\nтри` at allowance 2 | `test_three_modes_on_actions` |
 
 - **Service messages are not her voice.** A plugin's service text to the owner («передала системе») goes in a form
   the persona never imitates and never as part of her reply; a tool call that arrives as text never reaches the chat.
@@ -683,6 +687,7 @@ AI" are requirements for the persona; their place is in the persona files, not i
     only when `debug.thoughtDays` is set; not set — kept forever. Copies in the Telegram brain chat are not erased.
   - `tool`: `ok` and `out_len` only; the text of a tool's answer is written for no tool (it holds memory and other
     people's words). A tool that raises writes `tool_error` (name, error class) and the model gets "Tool failed" without the text of the exception (the catch moved into `run_tool`).
+  - `length_cut` (only with `behavior.voice.lengthAfterHooks`): one per v2 turn that had a length limit and reached `deliver` (a turn put off by `rethink` writes none): `chat`, `length`, `allow`, `mode` (`free` / `in_length` / `max:N`), `hook` (true — `cap_length` ran; false — no: an empty reply or an earlier filter dropped the text), `lines_raw`, `actions_raw` (the raw reply after `drop_meta`), `lines_in`, `lines_out`, `actions_out` (when the hook ran), `sent` (bubbles that went out). Kept `debug.thinkInputDays` days like `think_input`; "forget a period" erases it as any chat event in the window. When the hook cuts it also writes `suppressed` with `what=over_length`.
   - `media_sent`: `media` (photo, video, animation…) and `id`, only where the channel took the file or the forward of a meme.
   - `silent`: the turn ended with no reply; `why` is `thought_silence`, `gate` (with `gate` and `reason`), `filtered`
     (the output filter ate it, also when the redo failed), `hook_error` (a safety hook failed: a gate or an output
