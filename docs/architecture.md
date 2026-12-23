@@ -391,7 +391,9 @@ Status: *done in the tree (step 3, 22.12)*; the dialogue number on the bench (be
   stands before that running turn's rows (pinned by a test). The note `time_facts` computes the marks and puts them
   into the turn report as `ctx.report["pause_marks"]` (a list of `(time, text)`); `app/turn2.py` only places them, so
   it imports nothing new from `core` (§2). The clock helpers (`hm`, `weekday`, `at`) live once, in `app/timeutil.py`; `core/life/state.py`
-  keeps thin names over them.
+  keeps thin names over them. Dates for the model come from `timeutil.day_label(tz, ts, now)`: `today`, `yesterday (22 Dec)`,
+  `Mon 21 Dec` (by the zone's midnight; a `ts` after `now` is `today`; `day_month` gives `22 Dec`). The diary lines ("Your day" and
+  "Already here", by the owner's clock) and the `promises` signal carry it: `yesterday (22 Dec) 23:50 …`; `now` is `time.time()`.
 - The output filter `no_time_mark` (an ordinary filter, not a safety one: a mark in the text is ugly, not a leak) cuts
   everything the template's regular expression matches, writes `suppressed what=time_mark`; if the filter itself fails,
   the reply goes as it is and `_hook` writes `hook_error`.

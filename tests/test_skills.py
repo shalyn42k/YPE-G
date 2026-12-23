@@ -4637,3 +4637,60 @@ def test_parrot_with_reply_tag_and_short_echo(tmp_path):
     assert no_parrot(c("я устал"), keep) == keep                                         # метка цитаты у прошедшего сохраняется
     assert no_parrot(c("я устал"), "[[reply_to:5]] устал значит\n\nиди ляг") == "[[reply_to:5]] иди ляг"
     assert no_parrot(c("я устал"), "[[reply_to:5]] [фото] устал") == "[[reply_to:5]] [фото] устал"
+
+
+def _fixed_now(monkeypatch, *mods):
+    """23.12.2026 10:00 в Варшаве (поясе владельца в тесте); модули читают время через свой `time`."""
+    import datetime as dt
+    import types
+    from zoneinfo import ZoneInfo
+    now = dt.datetime(2026, 12, 23, 10, 0, tzinfo=ZoneInfo("Europe/Warsaw")).timestamp()
+    for m in mods:
+        monkeypatch.setattr(m, "time", types.SimpleNamespace(time=lambda: now))
+    return now
+
+
+def test_journal_note_has_a_day_on_every_line(tmp_path, monkeypatch):
+    """Запись 23:50 вчера и 23:50 сегодня во входе различаются: у строки день, и у «Already here» тоже."""
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+    from core.life import journal
+    now = _fixed_now(monkeypatch, journal)
+
+    def at(d, h, m):
+        return dt.datetime(2026, 12, d, h, m, tzinfo=ZoneInfo("Europe/Warsaw")).timestamp()
+    eng, ch = make(tmp_path, [], extra=OPEN)
+    eng.db.set("journal", [
+        {"ts": at(22, 23, 50), "chat": GUEST, "label": "личка: Ваня", "text": "вчерашнее про лодку", "private": False},
+        {"ts": at(23, 8, 10), "chat": GUEST, "label": "личка: Ваня", "text": "сегодняшнее про зонт", "private": False},
+        {"ts": at(22, 23, 55), "chat": OWNER, "label": "личка: он", "text": "рассказала про лодку", "private": True},
+        {"ts": at(23, 8, 20), "chat": OWNER, "label": "личка: он", "text": "рассказала про зонт", "private": True},
+    ])
+    assert now - at(22, 23, 50) < 24 * 3600
+    n = journal.journal_note(Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "чё как")]), "")
+    assert "  yesterday (22 Dec) 23:50 личка: Ваня: вчерашнее про лодку" in n
+    assert "  today 08:10 личка: Ваня: сегодняшнее про зонт" in n
+    assert "  yesterday (22 Dec) 23:55 рассказала про лодку" in n.split("Already here")[1]
+    assert "  today 08:20 рассказала про зонт" in n.split("Already here")[1]
+
+
+async def test_promises_signal_has_a_day(tmp_path, monkeypatch):
+    """Обещание вчера — «yesterday (22 Dec)», сегодня — «today»; без «12-22»."""
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+    from core.chat import facts
+    _fixed_now(monkeypatch, facts)
+
+    def at(d, h, m):
+        return dt.datetime(2026, 12, d, h, m, tzinfo=ZoneInfo("Europe/Warsaw")).timestamp()
+    eng, ch = make(tmp_path, extra={})
+    c = Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "привет")])
+    eng.db.add_message(OWNER, "out", "как доеду, скину фотку")
+    eng.db.add_message(OWNER, "in", "а завтра скинешь ещё?")
+    rows = eng.db.conn.execute("SELECT id FROM messages ORDER BY id").fetchall()
+    eng.db.conn.execute("UPDATE messages SET ts=? WHERE id=?", (at(22, 18, 54), rows[0]["id"]))
+    eng.db.conn.execute("UPDATE messages SET ts=? WHERE id=?", (at(23, 9, 30), rows[1]["id"]))
+    out = facts.promises(c)
+    assert any(l.startswith("yesterday (22 Dec) 18:54 you: «как доеду") for l in out), out
+    assert any(l.startswith("today 09:30 them:") for l in out), out
+    assert not any("12-22" in l for l in out)
