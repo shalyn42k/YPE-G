@@ -323,12 +323,12 @@ async def test_say_scene_note_follows_thought_field(tmp_path, monkeypatch):
 def _spy_scene(monkeypatch):
     seen = []
     import app.turn2 as t2
-    orig = t2.notes_by_thought
+    orig = t2.scene_by_thought
 
     async def spy(engine, ctx, topic, named):
         seen.append(ctx.report.get("scene"))
         return await orig(engine, ctx, topic, named)
-    monkeypatch.setattr(t2, "notes_by_thought", spy)
+    monkeypatch.setattr(t2, "scene_by_thought", spy)
     return seen
 
 
@@ -868,8 +868,12 @@ async def test_scene_without_a_cap_only_in_the_owner_private_chat(tmp_path, who)
 def test_think_prompt_describes_the_facts_field():
     from app.turn2 import THINK, THOUGHT_KEYS
     assert "facts" in THOUGHT_KEYS and len(THOUGHT_KEYS) == 14
-    assert '"facts": which numbered time facts (F0, F1, F2) your reply relies on' in THINK
-    assert "not two that disagree" in THINK
+    field = next(ln for ln in THINK.splitlines() if ln.lstrip().startswith('"facts"')).lstrip()
+    assert field == ('"facts": the ONE time fact your reply uses, as a list: ["F1"] — who wrote first TODAY; '
+                     '["F2"] — who started the talk again after the last pause (or "with this message"); '
+                     '["F0"] — how long since the last message; [] if time is not part of the reply. '
+                     'One number, not two: a fact you only joke about or mention in passing does not go here,')
+    assert "[] if time is not part of the reply" in THINK and "not two that disagree" not in THINK
 
 
 @pytest.mark.parametrize("raw,want", [("F1", ["F1"]), ("f1", ["F1"]), (1, ["F1"]), ("1", ["F1"]), (" f 2 ", ["F2"]),

@@ -62,7 +62,7 @@ Return ONLY JSON, no explanations:
  "serious": true/false — a serious conversation (they feel bad, something important) — then no games,
  "task": true/false — they ask you to do something practical (notes, files, find something),
  "scene": "нет | флирт | сцена" — сцена: an intimate scene/sexting/role-play is going on NOW or he is clearly starting one (or agrees to yours); флирт: playful flirting without a scene; нет: everything else (everyday talk, work, project, code, agents, swearing as emotion) — by the meaning of his LAST message, not by single words,
- "facts": which numbered time facts (F0, F1, F2) your reply relies on, if they ask who wrote first, when, or how long it has been; [] if time is not part of the reply. Pick the one that answers their question — not two that disagree,
+ "facts": the ONE time fact your reply uses, as a list: ["F1"] — who wrote first TODAY; ["F2"] — who started the talk again after the last pause (or "with this message"); ["F0"] — how long since the last message; [] if time is not part of the reply. One number, not two: a fact you only joke about or mention in passing does not go here,
  "worth": 0–10 — how much this reply is worth sending at all (0 — empty filler, 10 — you really have something to say)}
 A form other than text — only if it is listed in "allowed this time" (or they ask for a photo/sticker themselves)."""
 
@@ -308,7 +308,7 @@ async def context_notes(engine: Engine, ctx: Ctx, topic: str) -> list[str]:
     return [n for _, n in await _named_notes(engine, ctx, topic)]
 
 
-async def notes_by_thought(engine: Engine, ctx: Ctx, topic: str, named: list[tuple[str, str]]) -> list[str]:
+async def scene_by_thought(engine: Engine, ctx: Ctx, topic: str, named: list[tuple[str, str]]) -> list[str]:
     """Пометки для шага «сказать» с учётом мысли (уже в ctx.report). Поле scene: «нет»/«флирт» — пометку сцены убрать;
     «сцена», а пометки не было — собрать её один раз (тот вызов вернул None, побочных действий не было). None — как было.
     Поле facts: выбранные F1/F2 (строки уже в ctx.report["time_lines"]) идут внутрь скобок пометки time_facts."""
@@ -470,7 +470,7 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
     t = await think(engine, ctx, sig, ctxn)
     # hot() для шага «сказать» берёт это поле; в служебном ходе его сообщения нет — там по словам (None)
     ctx.report["scene"] = None if ctx.service else t.get("scene")
-    ctxn = await notes_by_thought(engine, ctx, topic, named)
+    ctxn = await scene_by_thought(engine, ctx, topic, named)
     if t["form"] == "silence" and ctx.service and "NO_REPLY" not in str(ctx.service):
         t["form"] = "text"                              # служебный ход без права промолчать (напомнить, передать) — пишем
     if unworthy(ctx, t):
