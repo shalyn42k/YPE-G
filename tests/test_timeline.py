@@ -922,3 +922,40 @@ def test_a_group_reads_only_the_window(tmp_path, monkeypatch):
     timeline.facts(ctx_for(eng, chat=-500, user=USER))
     timeline.facts(ctx_for(eng))
     assert seen[0] is None and seen[1] is not None
+
+
+@pytest.mark.xfail(strict=True, reason="0.5.5: no fact about the first message after the night break yet")
+def test_morning_after_a_night_talk_names_who_woke_whom(tmp_path, monkeypatch):
+    """«Who wrote first this morning?» after a night talk: F1 counts from midnight (his 00:14, the tail of the night talk);
+    the morning is the first message after the night break — she, 07:22, four times before he answered. F2 names only the
+    last pause (18:32 → 21:03), so after any later pause the morning is lost. The facts must carry both, so the thought can pick by the meaning of the question (no word lists in code)."""
+    from core.chat import timeline
+    eng, _ = make(tmp_path, extra={"owner": {"tz": "Europe/Warsaw"}})
+    add(eng, PRIVATE, "in", ts_of("2026-12-22T23:50:00+01:00"), "a", USER)
+    add(eng, PRIVATE, "in", ts_of("2026-12-23T00:14:00+01:00"), "b", USER)
+    add(eng, PRIVATE, "out", ts_of("2026-12-23T00:20:00+01:00"), "c")
+    for hm in ("07:22", "07:40", "07:55", "08:05"):
+        add(eng, PRIVATE, "out", ts_of(f"2026-12-23T{hm}:00+01:00"), "d")
+    add(eng, PRIVATE, "in", ts_of("2026-12-23T08:10:00+01:00"), "e", USER)
+    add(eng, PRIVATE, "out", ts_of("2026-12-23T18:32:00+01:00"), "f")      # a later pause: F2 now names 21:03, not the morning
+    now = ts_of("2026-12-23T21:03:00+01:00")
+    add(eng, PRIVATE, "in", now, "g", USER, tg_id=90)
+    monkeypatch.setattr("app.timeutil.clock", lambda: now)
+    ctx = Ctx(eng, PRIVATE, "owner", USER, [msg(PRIVATE, "g", mid=90, ts=now)])
+    f = facts_of(eng, ctx)
+    assert (f["first_today"], f["first_today_ts"]) == ("them", ts_of("2026-12-23T00:14:00+01:00"))
+    other = [t for k, t in timeline.lines(f) if not t.startswith("F1")]
+    assert any("07:22" in t and "you" in t and "4" in t for t in other), other
+
+
+def test_morning_without_a_night_break_has_no_extra_fact(tmp_path, monkeypatch):
+    """Guard for the 0.5.5 fact: a day that starts in the morning has no night break inside it — no line with 07:22
+    other than F1 (passes today and must keep passing)."""
+    from core.chat import timeline
+    eng, _ = make(tmp_path, extra={"owner": {"tz": "Europe/Warsaw"}})
+    add(eng, PRIVATE, "out", ts_of("2026-12-23T07:22:00+01:00"), "d")
+    now = ts_of("2026-12-23T07:30:00+01:00")
+    add(eng, PRIVATE, "in", now, "e", USER, tg_id=91)
+    monkeypatch.setattr("app.timeutil.clock", lambda: now)
+    f = facts_of(eng, Ctx(eng, PRIVATE, "owner", USER, [msg(PRIVATE, "e", mid=91, ts=now)]))
+    assert not [t for k, t in timeline.lines(f) if "07:22" in t and not t.startswith("F1")]

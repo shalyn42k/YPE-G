@@ -2179,6 +2179,26 @@ def test_parrot_first_bubble_dropped(tmp_path):
     assert no_parrot(c("ты помнишь что я говорил"), "помню\n\nпро четверг") == "помню\n\nпро четверг"
 
 
+@pytest.mark.xfail(strict=True, reason="0.5.5: an answer to his yes/no question in his own words is taken for an echo")
+def test_parrot_keeps_an_answer_to_his_question(tmp_path):
+    """Live 23.12: «so it was you who wrote?» → «yes, I wrote» + more bubbles — the first bubble is the answer, not an
+    echo; cutting it leaves the reply without its point (3 of 12 cuts in a day). Echoes stay cut (guard below)."""
+    from core.core.filters import no_parrot
+    eng, ch = make(tmp_path)
+    c = lambda t: Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, t)])
+    assert no_parrot(c("тогда получается ты написала?"), "да я написала\n\nс семи будила") == "да я написала\n\nс семи будила"
+    assert no_parrot(c("ну что поела?"), "Поела\n\nомлет и творог") == "Поела\n\nомлет и творог"
+
+
+def test_parrot_still_cuts_counter_question_and_mocking_echo(tmp_path):
+    """Guard for the 0.5.5 change: his words as a counter-question or a mocking retell stay cut (5 of 12 live cuts)."""
+    from core.core.filters import no_parrot
+    eng, ch = make(tmp_path)
+    c = lambda t: Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, t)])
+    assert no_parrot(c("ты страшная"), "я страшная?\n\nты себя слышал") == "ты себя слышал"
+    assert no_parrot(c("ну я пошутил"), "пошутил он\n\nэто не смешно") == "это не смешно"
+
+
 def test_emoji_repeat_capped(tmp_path):
     """style.chat.emojiRepeat: одно эмодзи не чаще N раз на последние сообщения персоны; нет ключа — не трогаем."""
     from core.core.filters import emoji_repeat
