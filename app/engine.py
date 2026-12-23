@@ -71,7 +71,7 @@ class Ctx:
     report: dict = field(default_factory=dict)
     foreign: bool = False               # in the prompt is text written by others: tools only of the "group" level
     extra_tools: tuple[str, ...] = ()   # + these by name (a foreign turn that must forward, for example)
-    relay: bool = False                 # the turn retells what others wrote (a digest, a joined chat): her messages get relay=1
+    relay: bool = False                 # the turn retells what others wrote (in the core only a joined chat; a digest is not marked): her messages get relay=1
 
     def tool_ok(self, tool) -> bool:
         """May this turn use the tool: by tier, and in a foreign-text turn only the lowest level (+ extra_tools).
@@ -127,7 +127,7 @@ class Ctx:
         """Служебный ход: персонаж сам решает, что написать (или NO_REPLY). uncapped — не резать лимитом
         behavior.maxUnanswered (одно обещанное сообщение, о котором владелец просил сам; остальные фильтры — как всегда).
         foreign — в prompt или пометках хода чужой текст: инструменты только уровня group (+ extra_tools).
-        relay — ход пересказывает то, что написал не владелец и не она (сводка, вход в чат): её сообщения помечаются
+        relay — ход пересказывает то, что написал не владелец и не она (в ядре — только вход в чат; сводка не помечается): её сообщения помечаются
         relay=1 и не считаются ни её началом разговора, ни «последним сообщением» (docs/architecture.md §7). Её
         собственная инициатива (написать первой, пинок) — без relay."""
         kw = {"uncapped": True} if uncapped else {}                # обычный ход — прежний вызов (и прежние подмены в тестах)

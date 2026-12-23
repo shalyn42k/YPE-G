@@ -97,7 +97,7 @@ MIGRATIONS: list[str] = [
     CREATE TABLE pic_sent (pic_id INTEGER NOT NULL, chat_id INTEGER NOT NULL, ts REAL NOT NULL);
     CREATE INDEX pic_sent_chat ON pic_sent(chat_id, pic_id);
     """,
-    # 3 — её исходящее, которым она пересказывает чужое (сводка, вход в чат): в «кто начал» и «сколько прошло» не считается.
+    # 3 — её исходящее, которым она пересказывает чужое (в ядре — только вход в чат; сводка не помечается): в «кто начал» и «сколько прошло» не считается.
     # Только добавление колонки: прежняя сборка на такой базе открывается и пишет (её INSERT называет колонки поимённо)
     "ALTER TABLE messages ADD COLUMN relay INTEGER NOT NULL DEFAULT 0;",
 ]
