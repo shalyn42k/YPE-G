@@ -171,3 +171,13 @@ def length_event(report: dict, sent: list) -> dict | None:
     return {"length": cap["length"], "allow": cap["allow"], "hook": hook is not None,
             "lines_raw": raw[0], "actions_raw": raw[1], **({"skipped": skip["skipped"]} if skip else {}),
             **(hook or {}), "sent": len(sent)}
+
+
+# Начала строк фактов времени (core/chat/timeline.py, lines): по номеру — как начинается текст после «F<n>: ».
+# lines() пишет строки из них, drop_meta в app/turn2.py по ним узнаёт повтор строки факта в ответе.
+TIME_FACT_HEADS = {
+    "F0": ("since the last message in this chat", "no earlier messages in this chat"),
+    "F1": ("today's first message",),
+    "F2": ("after a pause of", "after the last pause of"),
+}
+

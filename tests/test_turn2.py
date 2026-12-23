@@ -982,15 +982,28 @@ def test_one_fact_reaches_say_the_first_of_f1_f2_otherwise_f0():
 
 @pytest.mark.parametrize("line", ["F1: today's first message (before this one) — theirs, 08:50",
                                   "  F2: after the last pause of 5 h the chat was resumed by them at 18:40",
-                                  "the other person: опять проверяет первый/не первый", "you feel: злюсь", "you want: подразнить"])
+                                  "f2: after the last pause of 5 h the chat was resumed by them at 18:40",
+                                  "F2: after a pause of 3 h the chat was resumed by them with this message",
+                                  "F0: since the last message in this chat: 9 min",
+                                  "the other person: опять проверяет первый/не первый", "The other person: checks again",
+                                  "you feel: злюсь", "You feel: annoyed", "you want: подразнить"])
 def test_own_note_lines_repeated_by_the_model_do_not_go_out(line):
-    """Строки в формате своих же пометок (факты времени F0–F2, подписи мысли из render) — служебное, не речь."""
+    """Строки в формате своих же пометок не уходят: подпись мысли из render (NOTE_LABELS, без учёта регистра) и строка
+    факта времени в той форме, что пишет timeline.lines (номер и начало текста факта, TIME_FACT_HEADS)."""
     from app.turn2 import drop_meta
     assert drop_meta(f"стоп а зачем тебе это\n{line}\nпроверяешь что ли") == "стоп а зачем тебе это\nпроверяешь что ли"
 
 
 def test_ordinary_bubbles_like_the_labels_stay():
     from app.turn2 import drop_meta
-    for t in ("ты первый написал", "f1 гонки смотрю", "feel free", "the other person is me lol"):
+    for t in ("ты первый написал", "f1 гонки смотрю", "F1: вчера Ферстаппен выиграл", "F2: квала завтра", "feel free",
+              "the other person is me lol", "You want to come over?", "You feel better today?", "you want pizza or sushi"):
         assert drop_meta(t) == t
+
+
+def test_note_labels_are_what_render_writes():
+    """Срез и отрисовка пометки берут подписи из одной константы."""
+    from app.turn2 import NOTE_LABELS, render
+    out = render({"other": "a", "feel": "b", "want": "c", "form": "text"})
+    assert all(f"{lab}: " in out for lab in NOTE_LABELS)
 

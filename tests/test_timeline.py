@@ -822,3 +822,15 @@ def test_time_facts_puts_the_lines_in_the_report_and_returns_clock_and_f0(tmp_pa
     assert F0.format("10 min") in note and "F1:" not in note and "F2:" not in note
     ctx2 = ctx_for(eng)                                                 # v1: no note, no lines
     assert timeline.time_facts(ctx2, "") is None and "time_lines" not in ctx2.report
+
+
+def test_time_fact_lines_start_with_the_heads_the_leak_cut_knows():
+    """Каждая строка lines() начинается с «F<n>: » и одного из начал TIME_FACT_HEADS[n] — по ним drop_meta узнаёт повтор."""
+    from app.text import TIME_FACT_HEADS
+    from core.chat.timeline import lines
+    base = {"since_last_min": 9, "group": False, "first_today": "you", "tz": "UTC", "first_today_ts": 0,
+            "resumed_now_min": None, "first_after_gap": {"who": "them", "pause_min": 300}, "resumed_ts": 0}
+    for f in (base, {**base, "since_last_min": None, "resumed_now_min": 120}):
+        for num, text in lines(f):
+            assert any(text.startswith(f"{num}: {h}") for h in TIME_FACT_HEADS[num]), text
+

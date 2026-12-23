@@ -14,6 +14,7 @@ import re
 from app import timeutil
 from app.channels.base import MEDIA_KINDS
 from app.skills import hook
+from app.text import TIME_FACT_HEADS
 
 TIME_MARK = "⟪pause {dur} · {hm}⟫"
 # the regex comes from the same template: the pieces between {…} as they are, any text without ⟫ or a newline in place of {…}
@@ -104,18 +105,19 @@ def lines(f: dict) -> list[tuple[str, str]]:
     """One line per fact — (number, text); the number is part of the text. F0 — since the last message of either of them;
     F1 — today's first message before this one; F2 — the last resumption after a pause (or "with this message"). A group
     gets F0 only: "who was first" there is per person, while the pause marks run over the whole chat."""
-    out = [("F0", "F0: since the last message in this chat: " + fmt_dur(f["since_last_min"]) if f["since_last_min"] is not None
-            else "F0: no earlier messages in this chat")]
+    H = TIME_FACT_HEADS
+    out = [("F0", f"F0: {H['F0'][0]}: " + fmt_dur(f["since_last_min"]) if f["since_last_min"] is not None
+            else f"F0: {H['F0'][1]}")]
     if f.get("group"):
         return out
     if f["first_today"]:
         who = "yours" if f["first_today"] == "you" else "theirs"
-        out.append(("F1", f"F1: today's first message (before this one) — {who}, {timeutil.hm(f['tz'], f['first_today_ts'])}"))
+        out.append(("F1", f"F1: {H['F1'][0]} (before this one) — {who}, {timeutil.hm(f['tz'], f['first_today_ts'])}"))
     if f["resumed_now_min"] is not None:
-        out.append(("F2", f"F2: after a pause of {fmt_dur(f['resumed_now_min'])} the chat was resumed by them with this message"))
+        out.append(("F2", f"F2: {H['F2'][0]} {fmt_dur(f['resumed_now_min'])} the chat was resumed by them with this message"))
     elif f["first_after_gap"]:
         a = f["first_after_gap"]
-        out.append(("F2", f"F2: after the last pause of {fmt_dur(a['pause_min'])} the chat was resumed by {a['who']} "
+        out.append(("F2", f"F2: {H['F2'][1]} {fmt_dur(a['pause_min'])} the chat was resumed by {a['who']} "
                           f"at {timeutil.hm(f['tz'], f['resumed_ts'])}"))
     return out
 

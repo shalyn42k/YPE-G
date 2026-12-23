@@ -15,7 +15,7 @@ import re
 from typing import TYPE_CHECKING
 
 from .llm.base import ChatRequest, LLMError
-from .text import ACTION_LINE, length_event, place_cap
+from .text import ACTION_LINE, TIME_FACT_HEADS, length_event, place_cap
 
 if TYPE_CHECKING:
     from .engine import Ctx, Engine
@@ -239,8 +239,10 @@ def cap_lines(text: str | None, length: str, extra: int = 1) -> tuple[str | None
 
 NOTE_LABELS = ("the other person", "you feel", "you want")   # подписи мысли в пометке «сказать» (render)
 META = re.compile(r"^\s*(#{2,}\s|\*\*?(мысль|thought|ответ|answer)\b)|output it as a message|could you do that\?", re.I)
-# Строка в формате наших же пометок: подпись мысли из render() или строка факта времени «F1: …» (timeline.lines).
-OWN_NOTE_LINE = re.compile(r"^\s*(?:(?:" + "|".join(map(re.escape, NOTE_LABELS)) + r"):|F\d+:)\s")
+# Строка в формате наших же пометок: подпись мысли из render() (без учёта регистра) или строка факта времени в той
+# форме, что пишет timeline.lines (номер и начало текста факта). «F1: вчера Ферстаппен выиграл» — не наша форма, остаётся.
+OWN_NOTE_LINE = re.compile(r"^\s*(?:(?:" + "|".join(map(re.escape, NOTE_LABELS)) + r"):\s|(?:"
+                           + "|".join(rf"{n}:\s+{re.escape(h)}" for n, hs in TIME_FACT_HEADS.items() for h in hs) + r"))", re.I)
 
 
 def drop_meta(text: str | None) -> str | None:
