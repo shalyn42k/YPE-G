@@ -251,7 +251,7 @@ v2: think → say] → filters → deliver.)
   reply in four. With `behavior.voice.lengthAfterHooks: true` the cut moves to the last step: `turn()` puts the limit
   in `ctx.report["length_cap"]` and the hook `cap_length` (`core/chat/length.py`, order 999 — the last, never put a hook
   above it) cuts after all other filters, counting lines per bubble (so « / » counts); a stage direction (a whole line in `*…*`) is not a reply, all lines are
-  at most twice the allowance. In an intimate scene (the thought's field `scene` = «сцена») with `behavior.voice.capInScene: false`
+  at most twice the allowance. In an intimate scene (the thought's field `scene` = «сцена») in the owner's private chat (not a guest, not a group) with `behavior.voice.capInScene: false`
   (default true) neither cut applies — the old one in `prep` nor the hook; only `chat.maxBubbles` limits; «флирт», an unparsed
   thought and service turns are cut as usual. The same condition (`ctx.report["no_cap"]`, counted once before the say input is built;
   `prep` reads it) decides the last line of the say input: when the form is `text` or `photo` (for a photo the number counts text

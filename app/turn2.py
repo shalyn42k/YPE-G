@@ -452,7 +452,8 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
     if lore := engine.persona.lore(topic):
         notes.append("## What you know about yourself on this topic (факты/)\n" + lore)
     # сцена и capInScene=false: ни строки о числе сообщений, ни среза — одно условие на оба (читает и prep)
-    no_cap = ctx.report["no_cap"] = ctx.report.get("scene") == "сцена" and engine.cfg.get("behavior.voice.capInScene", True) is False
+    no_cap = ctx.report["no_cap"] = (ctx.report.get("scene") == "сцена" and ctx.is_owner and not ctx.is_group   # только его личка
+                                     and engine.cfg.get("behavior.voice.capInScene", True) is False)
     last = ""                                           # число мысли — последней строкой: «сказать» слушает её лучше пометки
     if t["form"] in ("text", "photo") and t.get("length") and not t.get("task") and not ctx.service and not ctx.report.get("uncapped") \
             and not no_cap:
