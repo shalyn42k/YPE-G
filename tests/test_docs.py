@@ -229,6 +229,29 @@ def claim_hook_counts(root: Path) -> list[str]:
     return msgs
 
 
+def claim_thought_fields(root: Path) -> list[str]:
+    """§4: the number of thought fields is the length of `THOUGHT_KEYS` in app/turn2.py."""
+    text = (root / DOC).read_text(encoding="utf-8")
+    keys = None
+    for n in ast.parse((root / "app" / "turn2.py").read_text(encoding="utf-8")).body:
+        if isinstance(n, ast.Assign) and any(getattr(t, "id", "") == "THOUGHT_KEYS" for t in n.targets):
+            keys = len(n.value.elts)
+    found = re.findall(r"returns (\d+)† fields \(`THOUGHT_KEYS`\)", text)
+    if not found:
+        return [f"{DOC}: 'returns N† fields (`THOUGHT_KEYS`)' is missing"]
+    return [f"{DOC} says {m} thought fields, THOUGHT_KEYS has {keys}" for m in found if int(m) != keys]
+
+
+def test_thought_field_count_matches_the_code():
+    assert claim_thought_fields(ROOT) == []
+
+
+def test_planted_thought_field_count_is_caught(tmp_path):
+    tree = _tree_with_doc(tmp_path, lambda t: re.sub(r"returns \d+† fields", "returns 981† fields", t, 1))
+    msgs = claim_thought_fields(tree)
+    assert len(msgs) == 1 and "981" in msgs[0], msgs
+
+
 def test_hook_counts_match_the_code():
     assert claim_hook_counts(ROOT) == []
 
