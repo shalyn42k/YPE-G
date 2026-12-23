@@ -2,12 +2,12 @@
 
 **English** | [Русский](README.ru.md)
 
-*Checked against version 0.5.3.*
+*Checked against version 0.5.4.*
 
 A Telegram character that texts like a real person: its own personality, writing style, memory and a day outside the chat.
 Works with any model, cloud or local.
 
-Version 0.5.3, early: it runs every day with a live persona, but the plugin API and the persona format may still
+Version 0.5.4, early: it runs every day with a live persona, but the plugin API and the persona format may still
 change — breaking changes are marked in the [changelog](../CHANGELOG.md).
 
 <!-- ![A chat with the character in Telegram](../assets/preview.png) -->

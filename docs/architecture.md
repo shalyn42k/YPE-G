@@ -1,6 +1,6 @@
 # YPE-G architecture
 
-*Checked against version 0.5.3.*
+*Checked against version 0.5.4.*
 
 This is the single source of truth for how the project is built and how code is written in it.
 
@@ -314,7 +314,7 @@ deliver.)
   for himself (a reminder, a digest retold). Not cut to `length`; passes `behavior.maxUnanswered`; every other filter
   applies. A plugin that sends promised messages takes the chat id from `ctx.cfg.owner_id` itself. *(done)*
 - **A retelling** (`ctx.say(..., relay=True)`, default `False`): the turn passes on what neither the owner nor she
-  wrote (a digest, others' messages of a joined chat). Her messages of that turn (text, sticker, photo, a redo) are
+  wrote (in the public core only the retelling of a joined chat, `core/people/guests.py`; a digest, a reminder and her own initiative are not marked). Her messages of that turn (text, sticker, photo, a redo) are
   written with `relay=1` and are nobody's start in the time facts (§7). Her own initiative (writing first, a nudge) is
   not a retelling: leave `relay` out. A plugin must ask first whether the engine knows `relay`
   (`inspect.signature(ctx.say)`): an older engine raises `TypeError`. *(done)*
@@ -388,7 +388,7 @@ Status: *done in the tree (step 3, 22.12)*; the dialogue number on the bench (be
   nobody's start; her own message on her initiative is hers. Her retelling of what others wrote (in the public core —
   joining a chat; a plugin may add its own; `ctx.say(..., relay=True)`, column `messages.relay`, migration 3) is not live: nobody's start, it does not
   reset "how long since" and it does not break a pause (marks are counted as if it were not there). Known limit:
-  rows written before 0.5.4 have `relay = 0`, so an old digest counts as her start. Back up the live db before the
+  rows written before 0.5.4 have `relay = 0`, so an old retelling of a joined chat counts as her start. Back up the live db before the
   first start with migration 3 (an older build opens such a db and writes to it; the column stays unused).
   Facts and marks read only the last 400 messages of the chat (`LOOKBACK`): in a busy group a person may get "no
   earlier messages here". In a guest's chat "their time" is the owner's time zone (`owner.tz`).
@@ -431,7 +431,7 @@ Status: *done in the tree (step 3, 22.12)*; the dialogue number on the bench (be
   it imports nothing new from `core` (§2). The clock helpers (`hm`, `weekday`, `at`) live once, in `app/timeutil.py`; `core/life/state.py`
   keeps thin names over them. Dates for the model come from `timeutil.day_label(tz, ts, now)`: `today`, `yesterday (22 Dec)`,
   `Mon 21 Dec` (by the zone's midnight; a `ts` after `now` is `today`; `day_month` gives `22 Dec`). The diary lines ("Your day" and
-  "Already here", by the owner's clock) and the `promises` signal carry it: `yesterday (22 Dec) 23:50 …`; `now` is `timeutil.clock()` (the persona's clock with the replay shift, the same as `at()` for an empty `ts`); an entry without a time is `today`. A line of the reply in that form (`<day> hh:mm <who>: …`, who — `you`/`them` or a diary chat label, `CHAT_LABEL_PRIVATE`/`CHAT_LABEL_GROUP` in `app/text.py`; or an "Already here" line `<dated day> hh:mm …`) or a bare dated day label (`yesterday (22 Dec)`, `Mon 21 Dec`) is service text: `drop_meta` drops it (`DAY_LABEL_LINE` in `app/turn2.py`, built from `timeutil.MONTHS` and `WEEKDAYS`).
+  "Already here", by the owner's clock) and the `promises` signal carry it: `yesterday (22 Dec) 23:50 …`; `now` is `timeutil.clock()` (the persona's clock with the replay shift, the same as `at()` for an empty `ts`); an entry without a time is `today`. A line of the reply in that form (`<day> hh:mm <who>: …`, who — `you`/`them` or a diary chat label, `CHAT_LABEL_PRIVATE`/`CHAT_LABEL_GROUP` in `app/text.py`; or an "Already here" line `<dated day> hh:mm …`) or a bare dated day label (`yesterday (22 Dec)`, `Mon 21 Dec`) is service text: `drop_meta` drops it (`DAY_LABEL_LINE` in `app/turn2.py`, built from `timeutil.MONTHS` and `WEEKDAYS`). `drop_meta` also drops a line in the form of the engine's own notes (`OWN_NOTE_LINE`): a thought label (`the other person:`, `you feel:`, `you want:`, `NOTE_LABELS`) or a time fact as `timeline.lines` writes it (`F1: today's first message…`, heads in `TIME_FACT_HEADS`, `app/text.py`); "F1: yesterday Verstappen won" stays. A reply left empty by this is a silent turn, `silent` with `why=empty` (§15).
 - The output filter `no_time_mark` (an ordinary filter, not a safety one: a mark in the text is ugly, not a leak) cuts
   everything the template's regular expression matches, writes `suppressed what=time_mark`; if the filter itself fails,
   the reply goes as it is and `_hook` writes `hook_error`.
