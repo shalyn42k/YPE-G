@@ -781,12 +781,20 @@ async def test_service_and_uncapped_turns_have_no_line(tmp_path):
     assert say == []
 
 
-@pytest.mark.parametrize("form,extra_t", [("reaction", {}), ("voice", {}), ("sticker", {}), ("photo", {}),
+@pytest.mark.parametrize("form,extra_t", [("reaction", {}), ("voice", {}), ("sticker", {}),
                                           ("gif", {}), ("meme", {}), ("text", {"task": True})])
 async def test_no_line_for_other_forms_and_for_a_task(tmp_path, form, extra_t):
     eng, _ = make(tmp_path, [thought(form=form, **extra_t), ChatResult("NO_REPLY", [], "x:y")], extra=V2)
     await eng.reply([msg(OWNER, "расскажи", mid=5)])
     assert len(eng.llm.reqs) == 2 and "not more" not in _say_input(eng)
+
+
+async def test_photo_turn_has_the_line_last_too(tmp_path):
+    # «фото»: число — текстовые сообщения помимо снимка (срез снимок не считает); снимок при строке не пропадает
+    eng, _ = make(tmp_path, [thought(form="photo"), ChatResult("вот", [], "x:y")], extra=V2)
+    await eng.reply([msg(OWNER, "скинь фотку", mid=5)])
+    content = _say_input(eng)
+    assert content.endswith("скинь фотку\n\n" + LAST) and content.count("[Messages:") == 1
 
 
 def test_append_line_to_a_list_content_adds_the_last_text_item():

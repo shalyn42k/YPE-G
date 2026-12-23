@@ -254,7 +254,8 @@ v2: think → say] → filters → deliver.)
   at most twice the allowance. In an intimate scene (the thought's field `scene` = «сцена») with `behavior.voice.capInScene: false`
   (default true) neither cut applies — the old one in `prep` nor the hook; only `chat.maxBubbles` limits; «флирт», an unparsed
   thought and service turns are cut as usual. The same condition (`ctx.report["no_cap"]`, counted once before the say input is built;
-  `prep` reads it) decides the last line of the say input: when the form is `text`, the thought has a `length`, there is no
+  `prep` reads it) decides the last line of the say input: when the form is `text` or `photo` (for a photo the number counts text
+  messages besides the shot — the cut does not count the shot either), the thought has a `length`, there is no
   `task`, the turn is not a service turn and not `uncapped`, and `no_cap` is false, the thought's number goes at the very end of the
   message as `[Messages: 1-2 — not more.]` (a string content — after a blank line; a list — as the last text item), because say
   obeys it there better than in the notes (the line `reply: text, messages: N` in the notes stays). It is not in `hidden`; a repeat

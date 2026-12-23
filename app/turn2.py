@@ -454,7 +454,7 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
     # сцена и capInScene=false: ни строки о числе сообщений, ни среза — одно условие на оба (читает и prep)
     no_cap = ctx.report["no_cap"] = ctx.report.get("scene") == "сцена" and engine.cfg.get("behavior.voice.capInScene", True) is False
     last = ""                                           # число мысли — последней строкой: «сказать» слушает её лучше пометки
-    if t["form"] == "text" and t.get("length") and not t.get("task") and not ctx.service and not ctx.report.get("uncapped") \
+    if t["form"] in ("text", "photo") and t.get("length") and not t.get("task") and not ctx.service and not ctx.report.get("uncapped") \
             and not no_cap:
         last = f"[Messages: {t['length']} — not more.]"
     turn_msg = append_line(_prepend(user_msg, SAY.format(thought="\n\n".join(notes))), last)
