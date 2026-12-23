@@ -71,9 +71,13 @@ def _live(ctx, r, whole: bool = False) -> bool:
 def _rows(ctx, whole: bool = False, since: float | None = None) -> list:
     """The chat's last LOOKBACK messages and, with `since`, every message from that moment on: a fact that speaks about a
     span of time (today's first, the last resumption) must see the whole span, not only what is left in the window."""
-    sql = ("SELECT direction, sender_id, text, media, tg_id, ts, relay FROM messages WHERE chat_id=? AND (ts>=? OR id IN "
-           "(SELECT id FROM messages WHERE chat_id=? ORDER BY ts DESC, id DESC LIMIT ?)) ORDER BY ts, id")
-    rows = ctx.db.conn.execute(sql, (ctx.chat_id, float("inf") if since is None else since, ctx.chat_id, LOOKBACK)).fetchall()
+    cols = "id, direction, sender_id, text, media, tg_id, ts, relay"
+    last = f"SELECT {cols} FROM messages WHERE chat_id=? ORDER BY ts DESC, id DESC LIMIT ?"
+    if since is None:
+        rows = ctx.db.conn.execute(last, (ctx.chat_id, LOOKBACK)).fetchall()[::-1]
+    else:                           # two range reads on the (chat_id, ts) index, joined by id; no scan of the whole chat
+        rows = ctx.db.conn.execute(f"SELECT {cols} FROM messages WHERE chat_id=? AND ts>=? UNION SELECT * FROM ({last}) "
+                                   "ORDER BY ts, id", (ctx.chat_id, since, ctx.chat_id, LOOKBACK)).fetchall()
     return [r for r in rows if _live(ctx, r, whole)]
 
 
@@ -90,7 +94,8 @@ def facts(ctx) -> dict:
     new = {m.msg_id for m in ctx.batch if m.msg_id}
     ref = min((m.ts for m in ctx.batch), default=now)           # what to compare with: the first new message, or now
     midnight = timeutil.at(tzh, ref).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()   # his day
-    rows = _rows(ctx, since=min(midnight, ref - RESUME_WINDOW))  # F1 and F2 speak about a span: read all of it
+    span = None if ctx.is_group else min(midnight, ref - RESUME_WINDOW)   # F1, F2 speak about a span; a group shows F0 only
+    rows = _rows(ctx, since=span)
     old = [r for r in rows if not (r["direction"] == "in" and r["tg_id"] in new)]
     since = minutes(ref - old[-1]["ts"]) if old else None
     first = next((r for r in old if timeutil.at(tzh, r["ts"]).date() == timeutil.at(tzh, ref).date()), None)

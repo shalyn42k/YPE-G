@@ -870,3 +870,55 @@ def test_first_today_is_by_his_local_midnight_not_utc(tmp_path, monkeypatch):
     """00:14 in Warsaw is 23:14 UTC of the day before: still today's first by his clock; 23:50 of yesterday is not."""
     f, _ = _long_day(tmp_path, monkeypatch, n=3)
     assert (f["first_today"], f["first_today_ts"]) == ("them", ts_of("2026-12-23T00:14:00+01:00"))
+
+
+def test_exactly_400_messages_today_first_is_the_real_first(tmp_path, monkeypatch):
+    eng, _ = make(tmp_path, extra={"owner": {"tz": "Europe/Warsaw"}})
+    t = ts_of("2026-12-23T08:00:00+01:00")
+    for i in range(400):
+        add(eng, PRIVATE, "out" if i % 2 == 0 else "in", t + i * 60, f"m{i}", USER)
+    monkeypatch.setattr("app.timeutil.clock", lambda: LONG_DAY_NOW)
+    f = facts_of(eng, ctx_for(eng))
+    assert (f["first_today"], f["first_today_ts"]) == ("you", t)
+
+
+def test_long_day_where_she_wrote_first(tmp_path, monkeypatch):
+    eng, _ = make(tmp_path, extra={"owner": {"tz": "Europe/Warsaw"}})
+    t = ts_of("2026-12-23T07:30:00+01:00")
+    for i in range(600):
+        add(eng, PRIVATE, "out" if i % 2 == 0 else "in", t + i * 60, f"m{i}", USER)
+    monkeypatch.setattr("app.timeutil.clock", lambda: LONG_DAY_NOW)
+    f = facts_of(eng, ctx_for(eng))
+    assert (f["first_today"], f["first_today_ts"]) == ("you", t)
+
+
+def test_first_turn_of_the_day_has_no_first_today(tmp_path, monkeypatch):
+    """Yesterday's chat, today only his message being answered now: nobody wrote before it today — no F1."""
+    eng, _ = make(tmp_path, extra={"owner": {"tz": "Europe/Warsaw"}})
+    add(eng, PRIVATE, "out", ts_of("2026-12-22T23:40:00+01:00"), "спокойной", None)
+    now = ts_of("2026-12-23T09:00:00+01:00")
+    add(eng, PRIVATE, "in", now, "доброе", USER, tg_id=77)
+    monkeypatch.setattr("app.timeutil.clock", lambda: now)
+    ctx = Ctx(eng, PRIVATE, "owner", USER, [msg(PRIVATE, "доброе", mid=77, ts=now)])
+    f = facts_of(eng, ctx)
+    assert f["first_today"] is None and f["since_last_min"] is not None
+
+
+def test_empty_chat_has_no_facts_and_does_not_fail(tmp_path, monkeypatch):
+    eng, _ = make(tmp_path, extra={"owner": {"tz": "Europe/Warsaw"}})
+    monkeypatch.setattr("app.timeutil.clock", lambda: LONG_DAY_NOW)
+    f = facts_of(eng, ctx_for(eng))
+    assert f["first_today"] is None and f["since_last_min"] is None and f["first_after_gap"] is None
+
+
+def test_a_group_reads_only_the_window(tmp_path, monkeypatch):
+    """A group shows F0 only (lines), so its facts do not read the whole day: no extra cost on a busy group."""
+    from core.chat import timeline
+    seen = []
+    real = timeline._rows
+    monkeypatch.setattr(timeline, "_rows", lambda ctx, whole=False, since=None: seen.append(since) or real(ctx, whole, since))
+    eng, _ = make(tmp_path, extra={"owner": {"tz": "Europe/Warsaw"}})
+    monkeypatch.setattr("app.timeutil.clock", lambda: LONG_DAY_NOW)
+    timeline.facts(ctx_for(eng, chat=-500, user=USER))
+    timeline.facts(ctx_for(eng))
+    assert seen[0] is None and seen[1] is not None

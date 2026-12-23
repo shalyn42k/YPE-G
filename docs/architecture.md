@@ -395,7 +395,7 @@ Status: *done in the tree (step 3, 22.12)*; the dialogue number on the bench (be
   first start with migration 3 (an older build opens such a db and writes to it; the column stays unused).
   Facts read the last 400 messages of the chat (`LOOKBACK`) and every message since his midnight or the last 16 hours,
   whichever is earlier: "today's first" and "the last resumption" see the whole span even on a day of more than 400
-  messages (live 23.12: 622). Marks read the last 400 only: in a busy group a person may get "no earlier messages here".
+  messages (live 23.12: 622); a group, which shows F0 only, reads the window alone. Marks read the last 400 only: in a busy group a person may get "no earlier messages here".
   In a guest's chat "their time" is the owner's time zone (`owner.tz`).
   The gap is `chat.timeline.gapMin` (30 minutes, `docs/setup.md`); there is no number in the code.
 - The facts are numbered lines, `lines(f)` in `timeline.py` (`line(f)` joins them with `; `), one rounding for all of
