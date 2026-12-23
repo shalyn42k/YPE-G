@@ -177,7 +177,7 @@ were not written here before the test existed.
 - Files over the size limit: `app/engine.py` (1058† lines), `plugins/photogen/photogen.py` (~670†),
   `plugins/attitude/attitude.py` (~630†), `plugins/learning/trainer.py` (~620†), `app/channels/telegram.py` (~610†),
   `core/core/forget.py` (~520†), `core/work/files.py` (~520†), `core/people/guests.py` (~510†),
-  `core/debug/panel.py` (~500†), `app/turn2.py` (~511†), `core/debug/thoughts.py` (~600†). `attitude.py`, `forget.py`
+  `core/debug/panel.py` (~500†), `app/turn2.py` (~530†), `core/debug/thoughts.py` (~600†). `attitude.py`, `forget.py`
   and `files.py` were not in this list before the test existed; `turn2.py` went over the limit with step 3.
 - Module-level mutable state†: `app/lifecycle.py`, `app/turn2.py`, `core/chat/voice.py`, `core/debug/thoughts.py`,
   `core/debug/panel.py`, `core/debug/panel_build.py`, `core/life/memlock.py`, `core/work/files.py`,
@@ -253,7 +253,13 @@ v2: think → say] → filters → deliver.)
   above it) cuts after all other filters, counting lines per bubble (so « / » counts); a stage direction (a whole line in `*…*`) is not a reply, all lines are
   at most twice the allowance. In an intimate scene (the thought's field `scene` = «сцена») with `behavior.voice.capInScene: false`
   (default true) neither cut applies — the old one in `prep` nor the hook; only `chat.maxBubbles` limits; «флирт», an unparsed
-  thought and service turns are cut as usual. Without the keys the old cut in `prep` stays, byte for byte. The reserve over the thought's `length` is `behavior.voice.extraMessages` (0–3, default 1; a persona
+  thought and service turns are cut as usual. The same condition (`ctx.report["no_cap"]`, counted once before the say input is built;
+  `prep` reads it) decides the last line of the say input: when the form is `text`, the thought has a `length`, there is no
+  `task`, the turn is not a service turn and not `uncapped`, and `no_cap` is false, the thought's number goes at the very end of the
+  message as `[Messages: 1-2 — not more.]` (a string content — after a blank line; a list — as the last text item), because say
+  obeys it there better than in the notes (the line `reply: text, messages: N` in the notes stays). It is not in `hidden`; a repeat
+  of it on its own line is cut by `no_notes` (a reply of only that line goes silent, no redo) — a paraphrase is not caught, a
+  risk taken. No key: switching it off means reverting the commit. Without the keys the old cut in `prep` stays, byte for byte. The reserve over the thought's `length` is `behavior.voice.extraMessages` (0–3, default 1; a persona
   value outside that is dropped with a log line).
   The note `real_lines` (her real replies) carries a length norm («usually answer with N messages»): in v2 only think sees
   it (the full note sits in `ctx.report["think_notes"]`); say gets the samples and the question habit without it, so

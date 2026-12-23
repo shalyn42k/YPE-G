@@ -213,6 +213,16 @@ def drop_meta(text: str | None) -> str | None:
     return "\n".join(line for line in text.split("\n") if not META.search(line)).strip()
 
 
+def append_line(msg: dict, line: str) -> dict:
+    """Строка в конец сообщения: строка-содержимое — через пустую строку, список — последним текстовым элементом."""
+    c = msg["content"]
+    if not line:
+        return msg
+    if isinstance(c, str):
+        return {**msg, "content": f"{c}\n\n{line}"}
+    return {**msg, "content": [*c, {"type": "text", "text": line}]}
+
+
 def render(t: dict) -> str:
     parts = [f"the other person: {t['other']}" if t.get("other") else "",
              f"you feel: {t['feel']}" if t.get("feel") else "", f"you want: {t['want']}" if t.get("want") else "",
@@ -441,7 +451,13 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
     notes += engine.persona.situational(topic, flags)
     if lore := engine.persona.lore(topic):
         notes.append("## What you know about yourself on this topic (факты/)\n" + lore)
-    turn_msg = _prepend(user_msg, SAY.format(thought="\n\n".join(notes)))
+    # сцена и capInScene=false: ни строки о числе сообщений, ни среза — одно условие на оба (читает и prep)
+    no_cap = ctx.report["no_cap"] = ctx.report.get("scene") == "сцена" and engine.cfg.get("behavior.voice.capInScene", True) is False
+    last = ""                                           # число мысли — последней строкой: «сказать» слушает её лучше пометки
+    if t["form"] == "text" and t.get("length") and not t.get("task") and not ctx.service and not ctx.report.get("uncapped") \
+            and not no_cap:
+        last = f"[Messages: {t['length']} — not more.]"
+    turn_msg = append_line(_prepend(user_msg, SAY.format(thought="\n\n".join(notes))), last)
     system = [engine.persona.stable()]
     for h in engine.reg.hooks_for("system"):
         if h.module.startswith(("plugins.", "ypeg_plugins.")):
@@ -481,7 +497,7 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
                     **ctx.report["usage"])
     def prep(raw: str) -> str:                                # служебное прочь, длина по «мысли», цитата — и для повтора
         text, cut = drop_meta(raw), 0
-        no_cap = ctx.report.get("scene") == "сцена" and engine.cfg.get("behavior.voice.capInScene", True) is False
+        no_cap = ctx.report["no_cap"]
         if ctx.report.get("uncapped"):                       # обещанное сообщение длиной «мысли» не режется
             pass
         elif engine.cfg.get("behavior.voice.lengthAfterHooks", False) is True:    # срез — последним шагом, хуком cap_length
