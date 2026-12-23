@@ -1009,16 +1009,45 @@ def test_note_labels_are_what_render_writes():
 
 
 
-@pytest.mark.parametrize("line", ["yesterday (22 Dec) 23:50 them: «завтра расскажу»", "today 09:10 you: «доброе утро»",
-                                  "Mon 21 Dec 18:40 Group chat: всё, я дома", "yesterday (22 Dec)", "Mon 21 Dec"])
+def _day_lines():
+    """Строки в той форме, что пишут facts.promises и журнал дня, с подписью дня из самой day_label."""
+    from app import timeutil
+    from app.text import CHAT_LABEL_GROUP, CHAT_LABEL_PRIVATE
+    tz, now = "Europe/Warsaw", _when("18:50")
+    labs = [timeutil.day_label(tz, now - d * 86400, now) for d in (0, 1, 3)]
+    assert labs[0] == "today" and labs[1].startswith("yesterday (") and labs[2][:3] in {w[:3] for w in timeutil.WEEKDAYS}
+    who = ["them", "you", CHAT_LABEL_PRIVATE.format(name="Олег"), CHAT_LABEL_GROUP.format(name="Черноробочие")]
+    cut = [f"{lab} 23:50 {w}: «завтра расскажу»" for lab in labs for w in who]
+    cut += [f"{lab} 14:05 рассказала про кота" for lab in labs[1:]] + labs[1:]      # «уже было здесь» и подпись отдельно
+    return cut
+
+
+@pytest.mark.parametrize("line", _day_lines())
 def test_a_repeated_diary_or_promise_line_with_its_day_label_does_not_go_out(line):
-    """Подпись дня (timeutil.day_label) — служебная: строка дневника или обещания в нашей форме «<день> ЧЧ:ММ <кто>: …»
-    и подпись дня отдельной строкой не уходят."""
+    """Подпись дня (timeutil.day_label) — служебная: строка дневника, обещания или «уже было здесь» в нашей форме и подпись
+    дня отдельной строкой не уходят."""
     from app.turn2 import drop_meta
     assert drop_meta(f"ну да\n{line}\nи что") == "ну да\nи что"
 
 
 def test_ordinary_bubbles_with_days_stay():
     from app.turn2 import drop_meta
-    for t in ("today", "yesterday was wild", "today at 9 i woke up", "сегодня в 09:10 написала", "Mon morning lol"):
+    for t in ("today", "yesterday was wild", "today at 9 i woke up", "сегодня в 09:10 написала", "Mon morning lol",
+              "today 14:05 the bus finally came: lol", "today 14:05 рассказала про кота"):
         assert drop_meta(t) == t
+
+
+def test_chat_labels_of_the_diary_are_the_shared_constants():
+    from app.text import CHAT_LABEL_GROUP, CHAT_LABEL_PRIVATE
+    from core.life import journal
+    src = open(journal.__file__, encoding="utf-8").read()
+    assert "CHAT_LABEL_PRIVATE.format" in src and "CHAT_LABEL_GROUP.format" in src
+    assert CHAT_LABEL_PRIVATE.format(name="x") == "личка: x" and CHAT_LABEL_GROUP.format(name="x") == "группа «x»"
+
+
+async def test_a_reply_that_was_only_an_own_note_line_ends_in_silence_with_why_empty(tmp_path):
+    """Ответ целиком из строки нашей пометки: drop_meta оставляет пустое — молчание с записью silent why=empty (повтора нет:
+    его ставят только фильтры, назвавшие причину)."""
+    eng, ch = make(tmp_path, [thought(), ChatResult("the other person: опять проверяет", [], "x:y")], extra=V2)
+    await eng.reply([msg(OWNER, "кто первый?", mid=5)])
+    assert ch.sent == [] and any("empty" in str(dict(e)) for e in eng.db.events("silent")) and not eng.db.events("redo")

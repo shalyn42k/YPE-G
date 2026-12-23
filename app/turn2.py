@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 from . import timeutil
 from .llm.base import ChatRequest, LLMError
-from .text import ACTION_LINE, TIME_FACT_HEADS, length_event, place_cap
+from .text import ACTION_LINE, CHAT_LABEL_GROUP, CHAT_LABEL_PRIVATE, TIME_FACT_HEADS, length_event, place_cap
 
 if TYPE_CHECKING:
     from .engine import Ctx, Engine
@@ -248,9 +248,12 @@ OWN_NOTE_LINE = re.compile(r"^\s*(?:(?:" + "|".join(map(re.escape, NOTE_LABELS))
 
 _MON = "|".join(timeutil.MONTHS)
 _DAY = rf"(?:yesterday \(\d{{1,2}} (?:{_MON})\)|(?:{'|'.join(w[:3] for w in timeutil.WEEKDAYS)}) \d{{1,2}} (?:{_MON}))"
-# Подпись дня (timeutil.day_label) — служебная: строка дневника/обещания в нашей форме «<день> ЧЧ:ММ <кто>: …» или подпись
-# дня отдельной строкой. Слово «today» само по себе — обычная реплика, его не трогаем.
-DAY_LABEL_LINE = re.compile(rf"^\s*(?:(?:today|{_DAY})\s+\d{{1,2}}:\d{{2}}\s+[^:\n]{{1,40}}:\s|{_DAY}\s*$)")
+_WHO = (rf"(?:you|them|{re.escape(CHAT_LABEL_PRIVATE.split('{')[0])}[^:\n]{{1,40}}"
+        rf"|{re.escape(CHAT_LABEL_GROUP.split('{')[0])}[^»\n]{{1,40}}»)")
+# Подпись дня (timeutil.day_label) — служебная. Режется строка в нашей форме: обещание или строка журнала «<день> ЧЧ:ММ
+# <кто>: …» (кто — you/them или подпись чата журнала), строка «уже было здесь» «<день с датой> ЧЧ:ММ …» и подпись дня с
+# датой отдельной строкой. «today 14:05 …» без нашего «кто:» — обычная речь, остаётся.
+DAY_LABEL_LINE = re.compile(rf"^\s*(?:(?:today|{_DAY})\s+\d{{1,2}}:\d{{2}}\s+{_WHO}:\s|{_DAY}\s+\d{{1,2}}:\d{{2}}\s|{_DAY}\s*$)")
 
 
 def drop_meta(text: str | None) -> str | None:

@@ -181,3 +181,7 @@ TIME_FACT_HEADS = {
     "F2": ("after a pause of", "after the last pause of"),
 }
 
+# Подписи чатов в журнале дня (core/life/journal.py, label): их же узнаёт срез подписи дня в app/turn2.py.
+CHAT_LABEL_PRIVATE = "личка: {name}"
+CHAT_LABEL_GROUP = "группа «{name}»"
+

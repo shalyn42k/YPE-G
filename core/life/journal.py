@@ -19,6 +19,7 @@ from app.llm.base import ChatRequest, LLMError
 from app.persona import persona_file
 from app.render import NOT_ME, addressee, media_text, short
 from app.skills import every, hook
+from app.text import CHAT_LABEL_GROUP, CHAT_LABEL_PRIVATE
 from app.timeutil import clock, day_label
 from core.debug import thoughts
 from core.life import state as S
@@ -112,9 +113,9 @@ def _cfg(ctx) -> dict:
 
 def label(ctx, chat: int) -> str:
     if chat == ctx.cfg.owner_id:
-        return f"личка: {S.owner_name(ctx)}"
+        return CHAT_LABEL_PRIVATE.format(name=S.owner_name(ctx))
     name = short(ctx.cfg.who(chat))
-    return f"группа «{name}»" if chat < 0 else f"личка: {name}"
+    return CHAT_LABEL_GROUP.format(name=name) if chat < 0 else CHAT_LABEL_PRIVATE.format(name=name)
 
 
 def entries(ctx, hours: float = 24) -> list[dict]:
