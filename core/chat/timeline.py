@@ -51,8 +51,8 @@ MEDIA_PLACEHOLDER = re.compile(r"\[(" + "|".join(MEDIA_KINDS) + r")\]")        #
 
 
 def _live(ctx, r, whole: bool = False) -> bool:
-    """A live message of people in this chat. Not counted: her retelling of what others wrote (relay=1: a digest, joining
-    a chat), his commands (/…), engine events ("[…]" with no attachment; "[photo]" and the like, by attachment kind, is
+    """A live message of people in this chat. Not counted: her retelling of what others wrote (relay=1: the retelling of a
+    joined chat; a digest is not marked), his commands (/…), engine events ("[…]" with no attachment; "[photo]" and the like, by attachment kind, is
     his message — that is how the history of a joined chat writes a photo). All of her messages count (also those on her
     own initiative). In a group "who started" counts only this person and her; whole=True (pauses for marks) takes the
     whole chat, so the history does not change when the author changes."""
