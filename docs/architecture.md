@@ -408,7 +408,7 @@ Status: *done in the tree (step 3, 22.12)*; the dialogue number on the bench (be
   current message, or `None`; `lines()` reads it for "with this message"); nobody else reads them.
 - Think: the `perception` signal takes the time and the joined lines from `facts()`; it formats no time itself (a test
   reads its code with `ast`). The thought field `facts` (`["F1"]`; read tolerantly: `"f1"`, `1`, `"1"`, one value or a
-  list; anything else is dropped) names the ONE line the reply needs (the prompt ties each to a question: `F1` — who wrote first today, `F2` — who resumed after the last pause, `F0` — how long since the last message; `[]` if time is not part of the reply; the parser still accepts two and passes both to say). A number the turn does not have (`F9`, `F1` in a
+  list; anything else is dropped) names the ONE line the reply needs (the prompt ties each to a question: `F1` — who wrote first today, `F2` — who resumed after the last pause, `F0` — how long since the last message; `[]` if time is not part of the reply; of two numbers only one goes on — the first of `F1`/`F2`, else `F0` — `one_fact` in `app/turn2.py`). A number the turn does not have (`F9`, `F1` in a
   group) is dropped and written as the event `thought_bad_fact`; a non-empty value that gives no number at all (`"abc"`) is the same event, not silence; a failure while reading the field gives `[]` and a
   log warning. The field is also in the `thought` event.
 - Say (v2 only): the note `time_facts` (not in `REPLACED`) carries both clocks and F0 always; the lines F1/F2 that the

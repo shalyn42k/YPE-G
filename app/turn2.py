@@ -146,6 +146,12 @@ def scene_value(v) -> str | None:
     return sc if sc in ("сцена", "флирт", "нет") else "нет"
 
 
+def one_fact(ids: list[str]) -> list[str]:
+    """Подсказка просит один номер: первый из F1/F2, иначе F0 (у «сказать» F0 есть и так), иначе ничего."""
+    pick = next((x for x in ids if x in ("F1", "F2")), None) or ("F0" if "F0" in ids else None)
+    return [pick] if pick else []
+
+
 def fact_ids(v) -> list[str]:
     """Поле facts мысли → ["F1", …]. Принимается "F1", "f1", 1, "1", одно значение или список, "F1, F2" и "F1 F2";
     ненужное в значении (вложенные списки, дроби, bool, слова) отбрасывается. Непустое значение, из которого не вышло ни
@@ -231,14 +237,17 @@ def cap_lines(text: str | None, length: str, extra: int = 1) -> tuple[str | None
     return text, 0
 
 
+NOTE_LABELS = ("the other person", "you feel", "you want")   # подписи мысли в пометке «сказать» (render)
 META = re.compile(r"^\s*(#{2,}\s|\*\*?(мысль|thought|ответ|answer)\b)|output it as a message|could you do that\?", re.I)
+# Строка в формате наших же пометок: подпись мысли из render() или строка факта времени «F1: …» (timeline.lines).
+OWN_NOTE_LINE = re.compile(r"^\s*(?:(?:" + "|".join(map(re.escape, NOTE_LABELS)) + r"):|F\d+:)\s")
 
 
 def drop_meta(text: str | None) -> str | None:
     """Модель иногда пишет служебное вместо реплики («## you need to make a photo…») — такие строки не отправляем."""
     if not text:
         return text
-    return "\n".join(line for line in text.split("\n") if not META.search(line)).strip()
+    return "\n".join(line for line in text.split("\n") if not META.search(line) and not OWN_NOTE_LINE.match(line)).strip()
 
 
 def append_line(msg: dict, line: str) -> dict:
@@ -252,8 +261,9 @@ def append_line(msg: dict, line: str) -> dict:
 
 
 def render(t: dict) -> str:
-    parts = [f"the other person: {t['other']}" if t.get("other") else "",
-             f"you feel: {t['feel']}" if t.get("feel") else "", f"you want: {t['want']}" if t.get("want") else "",
+    who, feel, want = NOTE_LABELS
+    parts = [f"{who}: {t['other']}" if t.get("other") else "",
+             f"{feel}: {t['feel']}" if t.get("feel") else "", f"{want}: {t['want']}" if t.get("want") else "",
              f"reply: {t['form']}" + (f" ({t['use']})" if t.get("use") else "") + (f", messages: {t['length']}" if t.get("length") else ""),
              f"start the first bubble with [[reply_to:{t['reply_to']}]] (quotes their message)" if t.get("reply_to") else "",
              "a serious conversation — no games or teasing" if t.get("serious") else ""]
@@ -399,7 +409,7 @@ async def think(engine: Engine, ctx: Ctx, sig: list[str], extra: list[str] | Non
         t["need"] = [g for g in t["need"] if g in known]
     for x in (x for x in t["facts"] if x not in known_facts(ctx.report)):      # номера, которых нет в этом ходе
         engine.db.event("thought_bad_fact", chat=ctx.chat_id, fact=x)
-    t["facts"] = [x for x in t["facts"] if x in known_facts(ctx.report)]
+    t["facts"] = one_fact([x for x in t["facts"] if x in known_facts(ctx.report)])
     ctx.report["thought"] = t
     engine.db.event("thought", chat=ctx.chat_id, **{k: t.get(k) for k in ("other", "feel", "want", "form", "length", "reply_to", "need", "facts")})
     return t

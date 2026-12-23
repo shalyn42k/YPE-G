@@ -31,7 +31,7 @@ def gap_min(ctx) -> float:
 
 
 def minutes(seconds: float) -> int:
-    """Секунды → целые минуты. Единственное округление времени: им считаются метки, F0 и F2."""
+    """Seconds → whole minutes. The only rounding of time: the marks, F0 and F2 are counted with it."""
     return int(max(0.0, seconds) // 60)
 
 
@@ -78,9 +78,9 @@ def _who(r) -> str:
 
 
 def facts(ctx) -> dict:
-    """Факты о времени. «Было до этого сообщения» (F1, F2) считается по `old` — строкам до текущей пачки: пачка уже
-    записана в `messages`, и без этого «первый после паузы» оказался бы ею самой. О самой пачке говорит только
-    `resumed_now_min` (она пришла после паузы) и F0."""
+    """Time facts. "Before this message" (F1, F2) is counted over `old`, the rows before the current batch: the batch is
+    already in `messages`, and without this the "first after the pause" would be the batch itself. Only
+    `resumed_now_min` (the batch came after a pause) and F0 speak about the batch itself."""
     tzh, tzm = ctx.cfg.get("owner.tz"), ctx.cfg.get("persona.tz")
     now = timeutil.clock()
     rows = _rows(ctx)
@@ -101,9 +101,9 @@ def facts(ctx) -> dict:
 
 
 def lines(f: dict) -> list[tuple[str, str]]:
-    """Факты одной строкой каждый — (номер, текст); номер входит и в текст. F0 — от последнего сообщения любого из двоих;
-    F1 — первое сообщение сегодня до этого; F2 — последнее возобновление после паузы (или «этим сообщением»). В группе
-    только F0: «кто первый» там считается по человеку, а метки пауз — по всему чату."""
+    """One line per fact — (number, text); the number is part of the text. F0 — since the last message of either of them;
+    F1 — today's first message before this one; F2 — the last resumption after a pause (or "with this message"). A group
+    gets F0 only: "who was first" there is per person, while the pause marks run over the whole chat."""
     out = [("F0", "F0: since the last message in this chat: " + fmt_dur(f["since_last_min"]) if f["since_last_min"] is not None
             else "F0: no earlier messages in this chat")]
     if f.get("group"):

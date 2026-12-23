@@ -916,8 +916,8 @@ def _say(eng):
 
 
 @pytest.mark.parametrize("facts,f1,f2", [(["F2"], False, True), ("F2", False, True), (["F1"], True, False), ("f1", True, False),
-                                         (1, True, False), ("1", True, False), (["F1", "F2"], True, True), ([], False, False),
-                                         (["F0"], False, False)])
+                                         (1, True, False), ("1", True, False), (["F1", "F2"], True, False), (["F2", "F1"], False, True),
+                                         (["F0", "F2"], False, True), ([], False, False), (["F0"], False, False)])
 async def test_say_gets_the_facts_the_thought_chose(tmp_path, monkeypatch, facts, f1, f2):
     eng, ch, m = _day(tmp_path, monkeypatch, facts)
     await eng.reply([m])
@@ -971,3 +971,26 @@ async def test_without_time_lines_the_facts_field_is_parsed_and_gets_no_lines():
     import app.turn2 as t2
     assert t2.known_facts({}) == {"F0", "F1", "F2"}
     assert t2.known_facts({"time_lines": [("F0", "F0: x"), ("F1", "F1: y")]}) == {"F0", "F1"}
+
+
+def test_one_fact_reaches_say_the_first_of_f1_f2_otherwise_f0():
+    """Подсказка просит ОДИН номер: из двух в ход идёт первый из F1/F2 (F0 у «сказать» есть всегда)."""
+    from app.turn2 import one_fact
+    assert one_fact(["F1", "F2"]) == ["F1"] and one_fact(["F0", "F2"]) == ["F2"]
+    assert one_fact(["F0"]) == ["F0"] and one_fact([]) == []
+
+
+@pytest.mark.parametrize("line", ["F1: today's first message (before this one) — theirs, 08:50",
+                                  "  F2: after the last pause of 5 h the chat was resumed by them at 18:40",
+                                  "the other person: опять проверяет первый/не первый", "you feel: злюсь", "you want: подразнить"])
+def test_own_note_lines_repeated_by_the_model_do_not_go_out(line):
+    """Строки в формате своих же пометок (факты времени F0–F2, подписи мысли из render) — служебное, не речь."""
+    from app.turn2 import drop_meta
+    assert drop_meta(f"стоп а зачем тебе это\n{line}\nпроверяешь что ли") == "стоп а зачем тебе это\nпроверяешь что ли"
+
+
+def test_ordinary_bubbles_like_the_labels_stay():
+    from app.turn2 import drop_meta
+    for t in ("ты первый написал", "f1 гонки смотрю", "feel free", "the other person is me lol"):
+        assert drop_meta(t) == t
+
