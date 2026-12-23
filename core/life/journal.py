@@ -19,6 +19,7 @@ from app.llm.base import ChatRequest, LLMError
 from app.persona import persona_file
 from app.render import NOT_ME, addressee, media_text, short
 from app.skills import every, hook
+from app.timeutil import clock, day_label
 from core.debug import thoughts
 from core.life import state as S
 
@@ -266,11 +267,12 @@ def journal_note(ctx, topic):
     rows = [e for e in day if e["chat"] != ctx.chat_id and (mine or not e["private"])][-int(_cfg(ctx).get("lines", 18)):]
     if not rows:
         return None
-    body = "\n".join(f"  {S.hm(tz, e['ts'])} {e['label']}: {e['text']}" for e in rows)
+    now = clock()                       # часы персоны со сдвигом переигровки, как at() для пустой метки
+    body = "\n".join(f"  {day_label(tz, e['ts'], now)} {S.hm(tz, e['ts'])} {e['label']}: {e['text']}" for e in rows)
     # что уже было в ЭТОМ чате — иначе после паузы история короткая, и персона снова «рассказывает новость», которую уже рассказала
     here = [e for e in day if e["chat"] == ctx.chat_id and e["ts"] > rows[0]["ts"]][-8:]
     told = ("\nAlready here, in this chat (you have told or discussed it — do not bring it up again):\n"
-            + "\n".join(f"  {S.hm(tz, e['ts'])} {e['text']}" for e in here)) if here else ""
+            + "\n".join(f"  {day_label(tz, e['ts'], now)} {S.hm(tz, e['ts'])} {e['text']}" for e in here)) if here else ""
     tail = ("" if mine else f" About {S.owner_name(ctx)} only general things here — you do not tell others their "
             "personal matters.")
     return ("[Your day — what happened in your other chats (time by the owner's clock). You remember it yourself: you may "

@@ -15,6 +15,7 @@ def clock() -> float:
 
 
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
 def at(tz: str, ts: float | None = None) -> dt.datetime:
@@ -29,6 +30,24 @@ def hm(tz: str, ts: float | None = None) -> str:
 
 def weekday(tz: str, ts: float | None = None) -> str:
     return WEEKDAYS[at(tz, ts).weekday()]
+
+
+def day_month(tz: str, ts: float | None = None) -> str:
+    """Число и месяц в поясе tz: «23 Dec»."""
+    d = at(tz, ts)
+    return f"{d.day} {MONTHS[d.month - 1]}"
+
+
+def day_label(tz: str, ts: float, now: float | None = None) -> str:
+    """День записи для модели по полуночи пояса tz: today / yesterday (22 Dec) / Mon 21 Dec. ts позже now — today; пустое ts —
+    today. now по умолчанию — clock() (часы персоны со сдвигом переигровки), как у at()."""
+    ref = at(tz, now if now is not None else clock()).date()
+    d = at(tz, ts).date()
+    if d >= ref:
+        return "today"
+    if (ref - d).days == 1:
+        return f"yesterday ({day_month(tz, ts)})"
+    return f"{WEEKDAYS[d.weekday()][:3]} {day_month(tz, ts)}"
 
 
 def day_key(tz: str, ts: float | None = None, reset_hour: int = 0) -> str:
