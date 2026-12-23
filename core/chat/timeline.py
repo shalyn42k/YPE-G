@@ -68,9 +68,12 @@ def _live(ctx, r, whole: bool = False) -> bool:
     return not (text.startswith("[") and not r["media"] and not MEDIA_PLACEHOLDER.fullmatch(text))
 
 
-def _rows(ctx, whole: bool = False) -> list:
-    rows = ctx.db.conn.execute("SELECT direction, sender_id, text, media, tg_id, ts, relay FROM messages WHERE chat_id=? "
-                               "ORDER BY ts DESC, id DESC LIMIT ?", (ctx.chat_id, LOOKBACK)).fetchall()[::-1]
+def _rows(ctx, whole: bool = False, since: float | None = None) -> list:
+    """The chat's last LOOKBACK messages and, with `since`, every message from that moment on: a fact that speaks about a
+    span of time (today's first, the last resumption) must see the whole span, not only what is left in the window."""
+    sql = ("SELECT direction, sender_id, text, media, tg_id, ts, relay FROM messages WHERE chat_id=? AND (ts>=? OR id IN "
+           "(SELECT id FROM messages WHERE chat_id=? ORDER BY ts DESC, id DESC LIMIT ?)) ORDER BY ts, id")
+    rows = ctx.db.conn.execute(sql, (ctx.chat_id, float("inf") if since is None else since, ctx.chat_id, LOOKBACK)).fetchall()
     return [r for r in rows if _live(ctx, r, whole)]
 
 
@@ -84,9 +87,10 @@ def facts(ctx) -> dict:
     `resumed_now_min` (the batch came after a pause) and F0 speak about the batch itself."""
     tzh, tzm = ctx.cfg.get("owner.tz"), ctx.cfg.get("persona.tz")
     now = timeutil.clock()
-    rows = _rows(ctx)
     new = {m.msg_id for m in ctx.batch if m.msg_id}
     ref = min((m.ts for m in ctx.batch), default=now)           # what to compare with: the first new message, or now
+    midnight = timeutil.at(tzh, ref).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()   # his day
+    rows = _rows(ctx, since=min(midnight, ref - RESUME_WINDOW))  # F1 and F2 speak about a span: read all of it
     old = [r for r in rows if not (r["direction"] == "in" and r["tg_id"] in new)]
     since = minutes(ref - old[-1]["ts"]) if old else None
     first = next((r for r in old if timeutil.at(tzh, r["ts"]).date() == timeutil.at(tzh, ref).date()), None)

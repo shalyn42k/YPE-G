@@ -834,3 +834,39 @@ def test_time_fact_lines_start_with_the_heads_the_leak_cut_knows():
         for num, text in lines(f):
             assert any(text.startswith(f"{num}: {h}") for h in TIME_FACT_HEADS[num]), text
 
+
+
+# A day longer than the read window (live 23.12: 622 messages in the owner's chat, the window was 400): the facts must name
+# the real first message of the day and the real last resumption, not the first one left in the window.
+LONG_DAY_NOW = ts_of("2026-12-23T18:00:00+01:00")
+
+
+def _long_day(tmp_path, monkeypatch, n=500):
+    eng, _ = make(tmp_path, extra={"owner": {"tz": "Europe/Warsaw"}, "persona": {"tz": "Europe/Warsaw"}})
+    add(eng, PRIVATE, "out", ts_of("2026-12-22T23:50:00+01:00"), "спокойной", None)        # yesterday, hers
+    add(eng, PRIVATE, "in", ts_of("2026-12-23T00:14:00+01:00"), "не сплю", USER)           # today's first: his
+    t = ts_of("2026-12-23T00:15:00+01:00")
+    for i in range(n):                                                                          # 00:15–… one a minute, no pause
+        add(eng, PRIVATE, "out" if i % 2 else "in", t + i * 60, f"m{i}", USER)
+    resumed = ts_of("2026-12-23T10:00:00+01:00")                                               # pause, then she resumes
+    add(eng, PRIVATE, "out", resumed, "я тут", None)
+    for i in range(n):
+        add(eng, PRIVATE, "in" if i % 2 else "out", resumed + 30 + i * 30, f"k{i}", USER)
+    monkeypatch.setattr("app.timeutil.clock", lambda: LONG_DAY_NOW)
+    return facts_of(eng, ctx_for(eng)), resumed
+
+
+def test_first_today_in_a_day_longer_than_the_window_is_the_real_first(tmp_path, monkeypatch):
+    f, _ = _long_day(tmp_path, monkeypatch)
+    assert (f["first_today"], f["first_today_ts"]) == ("them", ts_of("2026-12-23T00:14:00+01:00"))
+
+
+def test_last_resumption_in_a_day_longer_than_the_window_is_found(tmp_path, monkeypatch):
+    f, resumed = _long_day(tmp_path, monkeypatch)
+    assert f["resumed_ts"] == resumed and f["first_after_gap"]["who"] == "you"
+
+
+def test_first_today_is_by_his_local_midnight_not_utc(tmp_path, monkeypatch):
+    """00:14 in Warsaw is 23:14 UTC of the day before: still today's first by his clock; 23:50 of yesterday is not."""
+    f, _ = _long_day(tmp_path, monkeypatch, n=3)
+    assert (f["first_today"], f["first_today_ts"]) == ("them", ts_of("2026-12-23T00:14:00+01:00"))
