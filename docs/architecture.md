@@ -311,11 +311,12 @@ deliver.)
 - `engine.py` splits into **receive**, **turn**, **deliver**. History compaction moves into memory.
 - **The thought gives no rights.** Tools are limited by `@tool(access=…)`; extra fields are dropped by code. *(done)*
 - **A promised message** (`ctx.say(..., uncapped=True)`, `ctx.send(..., uncapped=True)`): something the owner asked
-  for himself (a reminder, a digest retold). Not cut to `length`; passes `behavior.maxUnanswered`; every other filter
+  for himself (a reminder, a digest). Not cut to `length`; passes `behavior.maxUnanswered`; every other filter
   applies. A plugin that sends promised messages takes the chat id from `ctx.cfg.owner_id` itself. *(done)*
 - **A retelling** (`ctx.say(..., relay=True)`, default `False`): the turn passes on what neither the owner nor she
   wrote (in the public core only the retelling of a joined chat, `core/people/guests.py`; a digest, a reminder and her own initiative are not marked). Her messages of that turn (text, sticker, photo, a redo) are
-  written with `relay=1` and are nobody's start in the time facts (§7). Her own initiative (writing first, a nudge) is
+  written with `relay=1` and are nobody's start in the time facts (§7). "Promised" and "retelling" are separate marks: a digest is promised but not a retelling, so it is
+  counted as her message. Her own initiative (writing first, a nudge) is
   not a retelling: leave `relay` out. A plugin must ask first whether the engine knows `relay`
   (`inspect.signature(ctx.say)`): an older engine raises `TypeError`. *(done)*
 - **`ctx.report["pause_marks"]`** — pause marks for the history, a list of `(time, text)` put by the `time_facts` note
@@ -388,7 +389,9 @@ Status: *done in the tree (step 3, 22.12)*; the dialogue number on the bench (be
   nobody's start; her own message on her initiative is hers. Her retelling of what others wrote (in the public core —
   joining a chat; a plugin may add its own; `ctx.say(..., relay=True)`, column `messages.relay`, migration 3) is not live: nobody's start, it does not
   reset "how long since" and it does not break a pause (marks are counted as if it were not there). Known limit:
-  rows written before 0.5.4 have `relay = 0`, so an old retelling of a joined chat counts as her start. Back up the live db before the
+  rows written before 0.5.4 have `relay = 0`, so an old retelling of a joined chat counts as her start. A digest plugin that
+  does not pass `relay=True` (the author's private digest does not yet) makes her the first writer of the day: after a
+  morning digest she answers "me" to "who wrote first today" (decision 39). Back up the live db before the
   first start with migration 3 (an older build opens such a db and writes to it; the column stays unused).
   Facts and marks read only the last 400 messages of the chat (`LOOKBACK`): in a busy group a person may get "no
   earlier messages here". In a guest's chat "their time" is the owner's time zone (`owner.tz`).
@@ -923,7 +926,7 @@ are not repeated here — they stand in their sections.
 | 29 | **The old turn is removed on three conditions at once:** numbers no worse, a blind comparison of 70 to 30, a week with no rollback (§4) | each one alone was misleading: numbers do not see taste; a blind rating already put the new turn higher while live it was worse; a week with no rollback does not catch a rare breakage. A 70 to 30 margin so that the win is clear, not noise |
 | 34 | **"Numbers no worse" is counted on the numbers common to both turns** (§4) | the old turn has no thought: "requests heard" and "decided" cannot be counted for it, and adding log fields to the old turn is forbidden by decision 26 |
 | 36 | **The new turn becomes the default after step 4, before the old one is removed** (§18, step 4a) | new code is written only for the new turn; while the old one is the default, demo personas and new users live on a turn that gets nothing new. Not before step 4: until then new users would get the known v2 breakages (`"#29"`, "promised and did not send") |
-| 39 | **"Who wrote first" is released as it is; answer accuracy after a pause is set aside** (§7) | measured on the bench (revision-2 measure: three blind readings, three fields per answer, majority; disputed 0–1 per scene): the thought picks the right fact in 18–24 of 24, the answer is wrong (of 24) — today's first 0 and 1, after a pause 10 and 1, "just now" 10, no question 0. Tried on 23.12: one call instead of two steps (10 and 10), no pause marks in say's history (6 and 12), the chosen fact as a ready answer (worse in "just now"), the whole turn in English (7 and 17) — none moved the answer by more than the noise of a repeated scene (about 3). On the live chat such questions are about 4 of 3 962 incoming messages in 23 days. The cause is shared by every variant, so it waits for a change of the turn itself, not another note |
+| 39 | **"Who wrote first" is released as it is; answer accuracy after a pause is set aside** (§7) | measured on the bench (revision-2 measure: three blind readings, three fields per answer, majority; disputed 0–1 per scene): the thought picks the right fact in 18–24 of 24, the answer is wrong (of 24) — today's first 0 and 1, after a pause 10 and 1, "just now" 10, no question 0. Tried on 23.12: one call instead of two steps (10 and 10), no pause marks in say's history (6 and 12), the chosen fact as a ready answer (worse in "just now"), the whole turn in English (7 and 17) — none moved the answer by more than the noise of a repeated scene (about 3). On the live chat such questions are about 4 of 3 962 incoming messages in 23 days. The cause is shared by every variant, so it waits for a change of the turn itself, not another note. Also known: a digest not marked `relay` counts as her first message of the day (§7) |
 
 ### Memory and the boundary between chats
 
