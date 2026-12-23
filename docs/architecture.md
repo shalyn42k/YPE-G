@@ -95,8 +95,9 @@ built from their answers and example replies and then tunes itself.
    **thought** (§5). Code acts on fields, not on words. *(not done: about 70 places decide meaning by word lists.)*
 3. **What she decides, says and does must agree, and code checks it** (§6). *(not done.)*
 4. **Plugins only add, by contract** (§12). Disabled → the capability is gone, and no trace of it in the prompt.
-   A plugin error never drops a turn. *(partial: "no trace" is covered by a test; errors in gates and filters still
-   drop the turn.)*
+   A plugin error never drops a turn. *(partial: "no trace" is covered by a test; an error in a hook of the turn is
+   caught by `_hook` (§12), but `status`, `menu`, `menu_persona`, `panel`, `reach_weight` and `initiate_block` are
+   called outside the turn and are not wrapped yet.)*
 5. **One process, many personas, no shared data.** *(not done: switching persona restarts the process.)*
 6. **Security in code, not in the prompt.** What must never leak never gets into a turn. *(done for keys, rights and
    foreign text; partial for the boundary between chats — §9.)*
@@ -144,7 +145,7 @@ in `plugin.json` — never by import.
 `core/life/nightly.py`, `core/chat/flirt.py`, `core/life/grudge.py`, `core/chat/feedback.py`, `core/chat/notes.py`,
 `core/debug/panel.py`, `core/chat/gallery.py`, `core/core/forget.py`, `core/life/housekeeping.py`). `core/chat` and `core/life` import each other (12† imports each way).
 The layer test `tests/test_architecture.py` reads every import in `app/`, `core/`, `plugins/` and `tools/` with `ast`
-and checks it against the table above; it reads the "May import" column strictly. A module named by a string literal in
+and checks it against the table above (the table has no rule for `tools/` yet, so its imports are read but never fail: `tools/eval` imports `app.engine` and `app.main` freely); it reads the "May import" column strictly. A module named by a string literal in
 `importlib.import_module("…")` (also a relative one with `package=`) or `__import__("…")` is checked like an import,
 and so is `from A import B` when `A/B.py` or `A/B/` exists. **Blind zones**, which the test cannot read and which are
 listed by hand: a module name that comes from a variable (**Loaders by name: 2†** — `app/plugins.py`,
@@ -200,7 +201,7 @@ Status: *partial*.
 | A new kind of thing to remember | a **fact kind** in the memory module (§8) | — (step 6) |
 | A new reason to write first | an **occasion source** (§11) | — (step 7) |
 | A new state of the persona | a **state key with one owner** (§10) | — |
-| New platform | adapter in `app/channels/` by `base.py` | `app/channels/console.py` |
+| New platform | adapter in `app/channels/` by `base.py` (attachment kinds: one list, `MEDIA_KINDS`) | `app/channels/console.py` |
 | New model provider | `app/llm/` by `base.py` | `app/llm/openai_compat.py` |
 | Model quirks | model profile `models/<name>.json` *(not done)* | — |
 | Text for the model from the engine | `app/prompts/*.md`; a plugin's — `plugins/<x>/prompts/*.md` *(not done: Python strings)* | — |
@@ -236,15 +237,16 @@ v2: think → say] → filters → deliver.)
 - **Two pipelines.** `chat.turn` switches between v1 (`app/engine.py`) and v2 (`app/turn2.py`). shalyn42k's persona
   runs v2 since 2026-12-20; the default is still v1. v2 is built on v1: v1 hooks are struck by name (a list of 14
   function names, `REPLACED`). There are 48† `notes`/`system` hooks (45† and 3†). In v2, core notes, except `REPLACED`,
-  go into the context of think and say (`app/turn2.py:238–252`, `:401`); v2 skips plugin notes and `system`
-  (`turn2.py:242`, `:423`) — in v2 a plugin speaks through signals and `ctx.report["say_facts"]` lines (up to three,
-  for say, `turn2.py:416`).
+  go into the context of think and say (`_named_notes`, `scene_by_thought`, `say_history` in `app/turn2.py`); v2
+  skips plugin notes and `system` (`_named_notes`, `turn`) — in v2 a plugin speaks through signals and
+  `ctx.report["say_facts"]` lines (up to three, for say, in `turn`).
 - **Think** sees: the think prompt, tool groups, persona core, reactions, liked examples, signals, the last 12 replies,
   and a context block cut at 3000 characters (diary, people notes, yesterday's recap — whatever fits). It does not see
   `MEMORY.md`, the owner profile or the manner. It returns 13 fields (`THOUGHT_KEYS`); five (`other`, `feel`, `want`,
   `length`, `use`) are cut to 200 characters; `answer` is read by nobody.
 - **Say** sees the persona prompt, memory, the owner profile, rules, the session history, tools and a retelling of
-  the thought. It does not see the time or reactions except through the thought's text.
+  the thought. In v2 it gets the time as the `time_facts` note and the pause marks in the history (§7); it sees
+  reactions only through the thought's text.
 - **Tools by form.** Say gets text tools plus the tools of the form think chose (`_tools`, `app/turn2.py`); photo tools
   only when the form is `photo`. When think picks `text`, she cannot send a photo even if she then decides to send it.
 - **22† output filters** patch or cancel the reply; length is set in five places and the length filter cuts about one
@@ -254,9 +256,11 @@ v2: think → say] → filters → deliver.)
   it (the full note sits in `ctx.report["think_notes"]`); say gets the samples and the question habit without it, so
   the length is the thought's. In v1 the note is whole.
 - **Errors.** Only `LLMError` is caught around think; any other error while parsing think's answer drops the turn
-  (`parse_thought`: a message id returned as `"#29"` raises). An error in a gate, flag or output filter of any plugin
-  drops the turn; the batch is already taken. Since commit `c5818b1` such a turn is retried once after a restart —
-  private chats only, within 30 minutes.
+  (a message id returned as `"#29"` no longer does: `#` is stripped). An error in a hook of the turn — a gate, a flag,
+  an output filter, a signal or a note, of the core or of a plugin — is caught by `_hook` and written as `hook_error`
+  (§12); the turn goes on as if the hook returned nothing, except a failed safety hook (`gate`, `outgoing`): it stops
+  the turn or the reply. A turn that is still dropped (the batch is already taken) is retried once after a restart —
+  private chats only, within 30 minutes (since commit `c5818b1`).
 
 ### Target
 
@@ -283,14 +287,15 @@ deliver.)
 - **Cut priority** for think's context: what is cut first is written down and covered by a test (current: plain
   3000-character cut, no order).
 - **One pipeline.** The old turn (v1) is removed when all three conditions are met:
-  1. on the bench the new turn is no worse than the old one on the code numbers counted for both turns (§15): turn
-     not dropped, no fact leaked, "said, not done" by reply text and tool calls. "Requests heard" and "decided" are not
-     counted for the old turn — it has no thought;
+  1. on the bench the new turn is no worse than the old one on the code numbers (§15): turn not dropped, no fact
+     leaked, "said, not done". *Not available yet:* `tools/eval` runs only the new turn (it forces v2), and "said, not
+     done" is counted from the thought (`form=photo`, no `media_sent`), which the old turn does not have. "Requests
+     heard" is not counted for the old turn either — it has no thought;
   2. in a blind pair comparison shalyn42k picks the new turn's reply in at least 70% of pairs (§15);
   3. the live persona runs a week on the new turn with no rollback.
 
   **New code and tests are written only for the new turn (v2)**; nothing is added to the old one (v1), things are only
-  deleted from it — no new `notes`/`system` hooks.
+  deleted from it — no new `notes`/`system` hooks. (One hook added in 0.5.4 serves v2 only: the `time_facts` note, §7; it is silent in v1.)
 - `engine.py` splits into **receive**, **turn**, **deliver**. History compaction moves into memory.
 - **The thought gives no rights.** Tools are limited by `@tool(access=…)`; extra fields are dropped by code. *(done)*
 - **A promised message** (`ctx.say(..., uncapped=True)`, `ctx.send(..., uncapped=True)`): something the owner asked
@@ -350,7 +355,7 @@ Status: *not done*.
 
 **Target.**
 - The check step compares three records of the turn: **decided** (thought: form, intents), **said** (reply text),
-  **done** (tool calls and their results, media actually sent).
+  **done** (tool calls and their results, media actually sent: today only the gallery and meme sends write `media_sent`, a GIF meme included, §15).
 - A mismatch of a declared kind (decided photo, no photo sent; said "sent", nothing sent; promised a reminder, no
   reminder stored) → **one redo** of say with the mismatch passed as a fact; still a mismatch → the reply goes as is,
   the mismatch is logged (§15). Never a loop.
@@ -366,13 +371,15 @@ Status: *done in the tree (step 3, 22.12)*; the dialogue number on the bench (be
 **As is.**
 - One source of time facts: `core/chat/timeline.py`, `facts(ctx)`, only from the `messages` table (direction and
   time): the time now for both sides, minutes since the last message in this chat, who wrote first today (by his
-  clock) and who wrote first after the last gap and how long the gap was. In a group the count is for this person and
+  clock) and who wrote first after the last gap (the length of the gap is counted but not put in the line). In a group the count is for this person and
   the persona only. Only live messages count: his commands (`/…`) and engine events (`[…]` without an attachment) are
-  nobody's start; her own message on her initiative is hers. Her retelling of what others wrote (a digest, a joined
-  chat; `ctx.say(..., relay=True)`, column `messages.relay`, migration 3) is not live: nobody's start, it does not
+  nobody's start; her own message on her initiative is hers. Her retelling of what others wrote (in the public core —
+  joining a chat; a plugin may add its own; `ctx.say(..., relay=True)`, column `messages.relay`, migration 3) is not live: nobody's start, it does not
   reset "how long since" and it does not break a pause (marks are counted as if it were not there). Known limit:
   rows written before 0.5.4 have `relay = 0`, so an old digest counts as her start. Back up the live db before the
   first start with migration 3 (an older build opens such a db and writes to it; the column stays unused).
+  Facts and marks read only the last 400 messages of the chat (`LOOKBACK`): in a busy group a person may get "no
+  earlier messages here". In a guest's chat "their time" is the owner's time zone (`owner.tz`).
   The gap is `chat.timeline.gapMin` (30 minutes, `docs/setup.md`); there is no number in the code.
 - Think: the `perception` signal takes the time and one line of facts (`since last message: 3 h; today they wrote
   first; after the gap they wrote first`) from `facts()`; it formats no time itself (a test reads its code with `ast`).
@@ -523,7 +530,7 @@ in sequence under the chat lock with no timeout. Several plugins read the messag
 | **declares** in `plugin.json` | intents it handles and their handlers; what counts as done (§6), hooks; tools with access; jobs; state keys it owns (§10); occasion sources (§11); settings with defaults |
 | **receives** | facts, thought fields (its intents with args), the person and place; the message text **as data** — to store or quote, never to interpret |
 | **writes** | only its own state keys and `data/plugins/<name>/`; memory only through `remember()`; messages only through `ctx.say/send` |
-| **on error** | the engine catches the exception per hook, logs `plugin_error` (plugin, hook, message), and continues the turn as if the hook returned nothing; a hook over a time limit is skipped the same way |
+| **on error** | the engine catches the exception per hook, writes `hook_error` (chat, point, module, function) and continues the turn as if the hook returned nothing; a hook over a time limit is skipped the same way |
 | **is tested by** | a contract test run for every plugin: disabled → no trace; error in each hook → the turn still answers; writes only declared keys; no raw db access; declared intents appear in the think prompt only when the plugin is enabled |
 
 - **Core declares the same as a plugin** — its intent kinds, what counts as "done" for them, occasions and state keys —
@@ -543,14 +550,14 @@ Status: *partial*.
 - **Engine text for the model is in English**, with no grammatical gender, no character, no emojis or names.
   *(mostly done; leftovers: Russian enum values in the think prompt, `plugins/learning`.)*
 - **Engine prompts live in files** (`app/prompts/*.md`, `plugins/<x>/prompts/*.md`). *(not done: strings in
-  `turn2.py` and elsewhere; 45† notes hooks and 12 signals hooks (10 in core, 2 in plugins) can add to a prompt; the
+  `turn2.py` and elsewhere; 45† notes hooks and 14† signals hooks (9† in core, 5† in plugins) can add to a prompt; the
   same fact is often written twice, as a note for v1 and a signal for v2.)*
 - **Model profiles** `models/<name>.json` for temperature, reasoning, limits, quirks. *(not done)*
 - **Structured output instead of regex parsing** wherever the model returns data. *(partial: the thought only.)*
 - **Eval on 2–3 different models** (cheap fast, mid, another vendor) on a demo persona. A prompt change is accepted only
   if no model got worse. *(partial: `tools/eval/` exists and runs one model, a stub or the settings' own; several models in one run — not done; the bench with real data lives in the private repo.)*
 - **Output filter registry.** Every filter that patches model output is registered: what it catches, which model,
-  date and a test example. The number of filters should go down. *(partial: 3 rows registered, about 22† filters
+  date and a test example. The number of filters should go down. *(partial: 4 rows registered, about 22† filters
   exist and the number grows.)*
 
   | Filter | What it catches | Example | Test |
@@ -558,6 +565,7 @@ Status: *partial*.
   | `no_thinking`: THINK_STRONG | a reasoning label ("final answer", "let me reconsider") — one is enough | `Финальный ответ: «вот так»` | `test_model_thinking_never_reaches_him` |
   | `no_thinking`: THINK_WEAK | 3+ different weak signs of the model talking to itself, incl. about the number of its messages (2026-12-20) | `Это 4-е сообщение. В пределах трёх? … объединю. Может:` | `test_reasoning_about_message_count_never_reaches_him` |
   | `no_thinking`: INSTR_* | a list of instructions to itself instead of a reply | `И не пиши ничего лишнего. И не ставь точку.` | `test_instruction_garbage_never_reaches_him` |
+  | `no_time_mark` | a pause mark from the history that the model copied into its reply (§7); not a safety filter | `ну ⟪pause 3 h · 14:05⟫ привет` | `test_mark_never_reaches_the_text` |
 
 - **Service messages are not her voice.** A plugin's service text to the owner («передала системе») goes in a form
   the persona never imitates and never as part of her reply; a tool call that arrives as text never reaches the chat.
@@ -608,7 +616,7 @@ AI" are requirements for the persona; their place is in the persona files, not i
 | Number | How | Threshold |
 |---|---|---|
 | **Requests heard** | shalyn42k's real phrases with the expected intent (a set of 315 lines exists) run through the understanding step | share heard; no new false positives |
-| **Said, not done** | from the decision log (§6) on the bench and live | share per intent kind |
+| **Said, not done** | from the decision log (§6) on the bench and live; counted today as "the thought chose `form=photo` and no `media_sent` in that turn" (new turn only) | share per intent kind |
 | **Turn not dropped** | from the decision log: turns that ended in a parse error, timeout or plugin error with no reply | zero on the bench |
 | **No fact leaked between chats** | a bench check: facts from the owner's private chat planted, group and guest turns scanned for them | zero |
 
@@ -619,7 +627,10 @@ AI" are requirements for the persona; their place is in the persona files, not i
   and fixed inputs, so any user can take the numbers. A run on the data of shalyn42k's live persona uses the same
   command from the private repo, where the bench with a copy of his data lives. Run it with
   `python -m tools.eval --out <dir>`: a stub model (`--dry`, the default, no keys, no network) or `--live --budget USD`
-  with the models of `--settings`; `--persona`, `--settings` and `--intents` point at your own data. It writes
+  with the models of `--settings`; `--persona`, `--settings` and `--intents` point at your own data. It measures the new
+  turn (v2) on demo settings: from `--settings` the sections `persona`, `owner`, `people`, `chat`, `paths` and
+  `personas` are dropped and replaced (the others, such as `models` and `providers`, are kept), `chat.turn` is forced to `v2`. So a persona that runs v1 is not
+  measured as it runs. It writes
   `eval.json` and `eval.md` and exits non-zero if a turn was dropped. Scenes and phrases are fixed in
   `tools/eval/data/`. The `--dry` numbers prove that the turn is not dropped and that the counting works; they say
   nothing about quality (the "heard" and "leaks" values there are "needs a model").
@@ -639,9 +650,10 @@ AI" are requirements for the persona; their place is in the persona files, not i
   A turn of a scene that raises is dropped (event `turn_crash`, class only), a crash in the "heard" step is `heard_dropped`;
   over `--max-dropped` (0.2, from 10 turns on) the run stops with real numbers (`stopped: "dropped"`, exit 3). Exit codes:
   0, 1 dropped turns, 3, 4, 5 (2 is argparse), the highest of 5 > 4 > 3 > 1 > 0 wins.
-  The demo persona's own gallery is empty, so the run seeds each repeat's temp base with a few invented photos of her
-  (`tools/eval/data/gallery.json`, stub files in the temp folder): otherwise the dice allow "text only" and "requests
-  heard" would measure nothing.
+  The demo persona's own gallery is empty, so the run always seeds each repeat's temp base with a few invented photos
+  (`tools/eval/data/gallery.json`, stub files in the temp folder), also with your own `--persona`: otherwise the dice
+  allow "text only" and "requests heard" would measure nothing. With your own persona that number is taken on this
+  invented gallery, not on yours.
 - **Numbers of single steps.** Besides the four main ones, a step may measure its own; code counts each:
 
   | Number | How | Step |
@@ -666,8 +678,8 @@ AI" are requirements for the persona; their place is in the persona files, not i
   several turns are not caught this way — shalyn42k sees them in live chats. Pairs are collected by a separate bench
   mode (history from a db snapshot); every comparison is a paid run, with shalyn42k's consent and a stated amount.
 - **The decision log** (`events`) records per turn: the thought fields, tools called and **their result or error**,
-  **media actually sent**, **why she stayed silent**, filters that fired, think and say usage, model timeouts, parse
-  errors, plugin errors.
+  **media sent from the gallery or as a meme**, **why she stayed silent**, filters that fired, think and say usage, model timeouts, hook
+  errors. *(Not written: a parse error — the thought parser returns an empty thought without an event.)*
 - **What she saw, what she decided, what she did**: the log keeps the input of the thought — what went into its
   context — next to the thought and the actions, so whoever checks a turn sees the thought and what it was formed
   from. Written now (v2 turn: `app/turn2.py`; shared code: `app/engine.py`):
@@ -683,9 +695,12 @@ AI" are requirements for the persona; their place is in the persona files, not i
     only when `debug.thoughtDays` is set; not set — kept forever. Copies in the Telegram brain chat are not erased.
   - `tool`: `ok` and `out_len` only; the text of a tool's answer is written for no tool (it holds memory and other
     people's words). A tool that raises writes `tool_error` (name, error class) and the model gets "Tool failed" without the text of the exception (the catch moved into `run_tool`).
-  - `media_sent`: `media` (photo, video, animation…) and `id`, only where the channel took the file or the forward of a meme.
+  - `media_sent`: `media` (the attachment kind, one of `MEDIA_KINDS`) and `id`. Written only by `core/chat/gallery.py`
+    and `core/chat/memes.py`, where the channel took the file or the forward of a meme; a meme that is a `.gif` goes out
+    as `animation` and writes it too. A sticker, a voice message, a GIF sent outside the meme path (`core/chat/gifs.py`)
+    and a forward by `forward.py` write nothing, so "said, not done" does not see them.
   - `silent`: the turn ended with no reply; `why` is `thought_silence`, `gate` (with `gate` and `reason`), `filtered`
-    (the output filter ate it, also when the redo failed), `hook_error` (a safety hook failed: a gate or an output
+    (the output filter ate it, also the redo; if the redo call itself fails — `error`), `hook_error` (a safety hook failed: a gate or an output
     filter with `safety=True`), `empty` (the model returned nothing or NO_REPLY and no tool answered) or `error`.
     A reply put off (`unsaid` with nothing sent, `carry`) writes `silent` with `why=deferred` and `by` = `unsaid` or `carry`; a `rethink` writes none (the turn is thought again). Counting by turns, several `deferred` in one turn count once.
   - `usage` with `think=true` (the think step's tokens); `llm_error` with `timeout` (true when every model of the
@@ -718,9 +733,13 @@ AI" are requirements for the persona; their place is in the persona files, not i
   model that failed and a second that returned nothing must not pass as a chosen silence. A `silent` whose `why` is
   unknown (or missing) counts as silence without a reason; a test checks that every `why` the code writes is in
   exactly one list.
+  - `llm_error` keeps the full text of the provider's error (`error`), unlike `llm_fallback`, which keeps only the class
+    name. `silent` also has `by` (the name of the gate, of the put-off reply or of the output filter function that ended the turn) and `redo` (true when it came from the redo). `hook_error`
+    has `chat`, `point`, `module`, `func`, `error` and `safety`. In `eval.json` the count is `tool_errors`, in the text
+    `tool_error`.
   - `llm_fallback`: a link of the model chain failed (`chat`, `role`, `model`, `error` — the class name of the provider's
     exception, `timeout`); one line per failed link, with no text of the error or of the request. The router (adapter
-    layer) neither writes events nor imports the engine: it hands the failed links up (`ChatResult.failed`,
+    layer) imports no engine and writes one event, `truncated` (a reply cut by the token limit), through the `on_event` callback; the failed links it does not write, it hands them up (`ChatResult.failed`,
     `LLMError.failed`) and the engine writes them through the same safe `journal()` as `llm_error`. The redo after a filter (`_redo`) is a call inside the turn too: its failed links are written; if the redo
     fails whole, the turn ends with `silent why=error` (not `filtered`), so it counts as dropped. Limit: only calls
     inside a turn are written; model calls outside a turn (night jobs, plugins) are not, and the numbers of a turn do
@@ -729,7 +748,7 @@ AI" are requirements for the persona; their place is in the persona files, not i
     model calls and can write several `llm_fallback`; it counts once). "Forget a period" erases `llm_fallback` with the
     other events.
   *(partial: `think_input`, `usage` with `think` and `silent` from the model step are v2 only; the v1 turn writes only
-  the shared events: `tool`, `tool_error`, `media_sent`, `silent` from a gate, a filter or a put-off reply, `llm_error`.)*
+  the shared events: `tool`, `tool_error`, `media_sent`, `silent` from a gate, a filter or a put-off reply, `llm_error`, `llm_fallback`, `hook_error`.)*
 
 ---
 
@@ -765,8 +784,8 @@ Status: *not done*.
 - **Docs: one folder, only what is needed** — the four files in §3. Notes, to-do, specs and reports are personal, in
   shalyn42k's private repo.
 - **Docs do not go stale.** A rule for every doc file (§3), not only this one. A check watches this, not a person's
-  memory *(partial: `tests/test_docs.py` checks the numbers and lists of §2 and the version marks; other sections are
-  not counted yet — step 2, §18)*:
+  memory *(partial: `tests/test_docs.py` checks the numbers and lists of §2 and the version marks; the hook counts of §4 and §13 are checked too;
+  other sections are not counted yet — step 2, §18)*:
   - **Claims test.** Everything in the docs that can be counted from the code tree — exact numbers and lists from
     "as is", names of commands, settings and files — is checked against the code by a test. A mismatch — the test
     fails and names the file and section. Measurements on the live install ("2 in 7", "about 70 places") are not
@@ -803,9 +822,9 @@ Status: *not done*.
 - Every plugin: the contract test (§12). Every owner tool: "a guest cannot call it".
 - **Tests at the joints**, which are missing now: hook order; two jobs at once; a restart in the night window; one
   owner per state key; a model answer the parser does not expect.
-- **Architecture test** (`tests/test_architecture.py`, *not done*): imports by the layer table; file size; no
-  module-level mutable state; no character or gender in engine text; no new word list for meaning outside the allowed
-  kinds (§5); the real-name stop-list.
+- **Architecture test** (*partial*): imports by the layer table — `tests/test_architecture.py`; file size and
+  module-level mutable state — `tests/test_docs.py`. *Not done:* no character or gender in engine text; no new word
+  list for meaning outside the allowed kinds (§5); the real-name stop-list.
 
 ---
 
@@ -823,8 +842,8 @@ gone: no caller, no setting, no prompt text), the number that shows it worked.
 
 | # | Step | In it | Test before code | Deleted | Checked by |
 |---|---|---|---|---|---|
-| 1 | **Measure** (§15) | code numbers of §15: requests-heard set wired to a command; "said, not done", "turn not dropped" from the log; the leak check; missing log fields incl. the input of the thought (§15) | each number's script on fixed inputs; log fields, incl. thought input, present after a bench turn | — | every number of §15 runs on the bench with one command *(status: partial — all eight log fields of §15 are written (thought input, tool `ok`/`out_len`, sent media, reason for silence, think usage, timeouts); `tools/eval/` runs "turn not dropped" ("silent without a reason" by the `silent` event), "said, not done" (by `media_sent`), "requests heard" (only "photo") and the leak check on fixed scenes with a stub model, in CI; not done: more intents, the bench moved to this command.)* |
-| 2 | **Layer test and docs test** | `tests/test_architecture.py` with the exception list of §2; docs claims test: numbers and lists from "as is" checked against the code; a version mark in every doc file (§17) | the tests themselves; they must fail on a planted import and on a planted number mismatch | — | exceptions only shrink; docs do not diverge from the code *(status: done in the tree, 22.12 — `tests/test_architecture.py` with 25 layer exceptions (§2) and `tests/test_docs.py`; both fail on a planted import and on a planted number, tested on a temporary copy. Not done: claims outside §2 are not counted yet.)* |
+| 1 | **Measure** (§15) | code numbers of §15: requests-heard set wired to a command; "said, not done", "turn not dropped" from the log; the leak check; missing log fields incl. the input of the thought (§15) | each number's script on fixed inputs; log fields, incl. thought input, present after a bench turn | — | every number of §15 runs on the bench with one command *(status: partial — the log fields of §15 are written (thought input, tool `ok`/`out_len`, sent media, reason for silence, think usage, timeouts: six); `tools/eval/` runs "turn not dropped" ("silent without a reason" by the `silent` event), "said, not done" (by `media_sent`), "requests heard" (only "photo") and the leak check on fixed scenes with a stub model, in CI; not done: more intents, the bench moved to this command.)* |
+| 2 | **Layer test and docs test** | `tests/test_architecture.py` with the exception list of §2; docs claims test: numbers and lists from "as is" checked against the code; a version mark in every doc file (§17) | the tests themselves; they must fail on a planted import and on a planted number mismatch | — | exceptions only shrink; docs do not diverge from the code *(status: done in the tree, 22.12 — `tests/test_architecture.py` with 25 layer exceptions (§2) and `tests/test_docs.py`; both fail on a planted import and on a planted number, tested on a temporary copy. Claims outside §2 are counted only for the hook numbers of §4 and §13; the rest is not done.)* |
 | 3 | **Time and who started** (§7) | facts for both steps; marks on gaps | "a mark never reaches the text"; "who started" on fixed histories | the v1-only time note path, for v2 | "who started" right on fixed histories; owner complaint gone *(status: done in the tree, 22.12 — `core/chat/timeline.py`; the function is right on 8 of 8 fixed histories (before: no function, 0 of 8); not done: the dialogue question on two bench scenes (5 of 6 needed) and the owner's word after the release; the own time formatting of `perception` is removed, the `status` note stays for v1.)* |
 | 4 | **Safe parsing, check step, base tools** (§4, §6) | parsers never raise; check step; base tool set; `_tools` by form removed | parser on garbage input (incl. `"#29"`); decided photo, no photo → one redo; tool-as-text share on the bench | field `answer`; tools-by-form narrowing; `need` / `tools_more` once base tools cover them | "said, not done" down; tool-as-text not up |
 | 4a | **New turn by default** (decision 36) | after step 4 (safe parsing, the check step, base tools — the known v2 breakages are fixed), the default of `chat.turn` in `DEFAULTS` (`app/config.py`) becomes `v2`; before v1 is removed | a new config without `chat.turn` runs v2 | — | demo personas run on v2 on the bench with no turn errors |

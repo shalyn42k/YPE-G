@@ -6,6 +6,7 @@ One guide for running YPE-G, building your own persona and writing a plugin. Sta
 [README](README.md) for installation; come here for details.
 
 - [Models](#models)
+- [Updating](#updating)
 - [Running without Docker](#running-without-docker)
 - [Your persona](#your-persona): files, `persona.json`, questionnaire
 - [`settings.json`](#settingsjson)
@@ -34,16 +35,30 @@ Roles: `chat` — the conversation, and everything the persona writes to people;
 group decisions, nightly memory, building a persona from a chat export); `vision` — pictures; `media` — clean tasks without other people's chats (describing the persona's photos, stickers, GIFs, memes), default = `vision`, a cheap provider is fine here; `photocheck` — checking new photos (New photo), default = `vision`; `fallback` — models to
 try if the main one fails. A model without tool calling: `"providers": {"ollama": {"tools": false}}`.
 
+## Updating
+
+Before the first start of a new version, copy the database; the code does not make this copy by itself, and a release
+may add a migration. The database runs in WAL mode, so the live data is also in `ypeg.db-wal` next to `ypeg.db`: copying
+only `*.db` can lose the latest changes. Either **stop the persona and copy the whole `data/<id>/` folder**, or take a
+consistent copy while it runs: `sqlite3 data/<id>/ypeg.db ".backup copy.db"` (in Python, `conn.backup(other)`).
+Version 0.5.4 has migration 3 (one column, `messages.relay`): an older build still works on such a database, but there
+is no automatic way back.
+
 ## Running without Docker
 
 `settings.example.json` has `"paths": {"data": "/data"}` — a path inside the container. Without Docker set it to
 `"./data"`, install the dependencies (`pip install -r requirements.txt`, Python 3.12) and run `python -m app.main`
 (`--console` to chat in the terminal).
 
-To take the quality numbers of a persona (turn not dropped, requests heard, said-not-done, leaks between chats) on fixed
-scenes: `python -m tools.eval --out <dir>`. By default it uses a stub model, needs no keys or network and only proves that
-the code runs; `--live --budget <USD>` uses the models from `--settings` and stops at the sum. It never touches your
-data folder or database.
+To take four numbers (turn not dropped, requests heard, "decided photo — none sent", leaks between chats) of the new turn
+(v2) on fixed scenes and demo settings: `python -m tools.eval --out <dir>`. It measures the new turn, not the turn your
+persona runs now: from `--settings` the sections `persona`, `owner`, `people`, `chat`, `paths` and `personas`
+are dropped and replaced (the others, such as `models` and `providers`, are kept). By default it uses a stub model, needs no keys or network and only proves that the code runs;
+`--live --budget <USD>` uses the models from `--settings` and stops before the next model call once the sum is reached
+(a call may end over it; the unfinished repeat is thrown away and the exit code stays 0; with no price from the provider
+the cost is estimated at 1 and 4 USD per million input and output tokens). `--rep N` repeats the
+whole run N times on a fresh base each time and shows the spread. It writes `eval.json` and `eval.md` to `<dir>` and
+exits non-zero when a turn is dropped. It never touches your data folder or database.
 
 A paid run (`--live`) counts every call of every provider, and the price comes from you: `--price-in`, `--price-out`,
 `--price-cached`, `--price-cache-write` (USD per 1M tokens; `0` means free, as for a local model). There are no built-in
@@ -246,7 +261,7 @@ changes here. Secrets (API keys, bot token, api_id/hash) — only in `.env`; the
 | `forget` | `keepCopyHours` (default 24): how long the copy that `/forget` makes lives; it holds the erased data. Housekeeping deletes it after this time whatever `backups.keepDays` says (also when it is 0) |
 | `plugins` | `enabled` (allow-list), `paths`, per-plugin settings |
 | `behavior` | `maxUnanswered` (4), `initiateGapMin` (20: minutes between any two of her own first messages in one chat — proactive, nudges, promises, complaints, group posts…), `initiatePerDay` (8: all such messages per chat per day; 0 — no limit), `flirtPhotosAnytime`, `privatePaths` (closed vault folders — set them explicitly), `reachOut`, `group`, `limits` |
-| `chat` | `turn` (default `v1`; `"v2"` — the two-step turn: think, then say. `реакции.md` sections, plugin signals, `behavior.groupWorthMin`, `v2SayHistory`, `plugins.attitude.hurtSay` work only in v2; the Editor plugin works only in v1); `recoverMin` (default 30; 0 — off): after a restart she answers a private message that is younger than this and that no turn handled (one chat at a time, at most 5, one attempt per message; groups, «Saved messages», bots and channels are skipped; only channel posts that arrive after this version are marked as channels, old ones are not; `recoverWaitSec` (120) — how long it waits for a busy chat before skipping it; `recoverPauseSec` (3) — pause between recovered chats; a reply put off because the person kept typing is not marked as handled and is recovered; a message the Telegram catch-up fetches after a recovery turn started gets its own turn); human-like speed: `typingCps`, `readCps`, `typingMaxSec`, `bubblePauseSec`, `quietAfterTypingSec`, `burstDebounceSec`, `minorFollowupChars`; `typeWhileThinking` (default on: «typing…» shows while the model thinks longer than reading would take, credited to the first bubble; never in groups), `typeAheadMaxSec` (cap on that, default 12); `onePhone` (types in one chat at a time); `langAuto` (answer in the other person's language); `crossChat` (links a group and private chats); `humanDelay: false` — no pauses; `v2.noteItemChars` (default 2000): the guard limit for one meme or one photo description in the model's input ("allowed this time", the photo hint; also in v1) — they go whole, only longer text is cut with «…»; `toolKeepChars` (default 1500): a tool reply longer than this is kept in the session history as its beginning plus a cut marker (JSON stays valid JSON: `{"cut": true, "chars": N, "preview": …}`); the current turn still sees it whole; `0` — keep whole; `v2SayHistory` (default 0 = off, the whole session): N > 0 — the v2 say step gets about the last N history messages (the window is moved back to the other person's message, so it can be a little larger and a tool call is never split from its result; not a whole number — the setting is ignored with a warning in the log); the think step is unchanged; `timeline.gapMin` (default 30; v2 only): a silence of this many minutes or more is a gap — the history gets a time mark ⟪pause …⟫ after it and the facts "who wrote first after the gap" are counted from it; the mark never goes to the reply |
+| `chat` | `turn` (default `v1`; `"v2"` — the two-step turn: think, then say. `реакции.md` sections, plugin signals, `behavior.groupWorthMin`, `v2SayHistory`, `plugins.attitude.hurtSay` work only in v2; the Editor plugin works only in v1); `recoverMin` (default 30; 0 — off): after a restart she answers a private message that is younger than this and that no turn handled (one chat at a time, at most 5, one attempt per message; groups, «Saved messages», bots and channels are skipped; only channel posts that arrive after this version are marked as channels, old ones are not; `recoverWaitSec` (120) — how long it waits for a busy chat before skipping it; `recoverPauseSec` (3) — pause between recovered chats; a reply put off because the person kept typing is not marked as handled and is recovered; a message the Telegram catch-up fetches after a recovery turn started gets its own turn); human-like speed: `typingCps`, `readCps`, `typingMaxSec`, `bubblePauseSec`, `quietAfterTypingSec`, `burstDebounceSec`, `minorFollowupChars`; `typeWhileThinking` (default on: «typing…» shows while the model thinks longer than reading would take, credited to the first bubble; never in groups), `typeAheadMaxSec` (cap on that, default 12); `onePhone` (types in one chat at a time); `langAuto` (answer in the other person's language); `crossChat` (links a group and private chats); `humanDelay: false` — no pauses; `v2.noteItemChars` (default 2000): the guard limit for one meme or one photo description in the model's input ("allowed this time", the photo hint; also in v1) — they go whole, only longer text is cut with «…»; `toolKeepChars` (default 1500): a tool reply longer than this is kept in the session history as its beginning plus a cut marker (JSON stays valid JSON: `{"cut": true, "chars": N, "preview": …}`); the current turn still sees it whole; `0` — keep whole; `v2.thinkContextChars` (default 3000; v2 only): the context block of the think step (diary, notes about people, recap) is cut to this many characters; `v2.thinkHistory` (default 12; v2 only): how many last replies the think step sees; `v2SayHistory` (default 0 = off, the whole session): N > 0 — the v2 say step gets about the last N history messages (the window is moved back to the other person's message, so it can be a little larger and a tool call is never split from its result; not a whole number — the setting is ignored with a warning in the log); the think step is unchanged; `timeline.gapMin` (default 30; v2 only): a silence of this many minutes or more is a gap — the history gets a time mark ⟪pause …⟫ after it and the facts "who wrote first after the gap" are counted from it; the mark never goes to the reply |
 | `voice.ttsUrl` | your TTS server (see Voice in the [README](README.md)) |
 | `debug`, `vision` | the "brain" bot (`thoughtsChat`, `lang`, `thoughtsLevel`: `brief` / `checks` / `all`); `thinkInputDb` (default true) and `thinkInputDays` (default 7): keep the input of each thought (event `think_input`: signals, context, chat message ids, a hash of the system part) for that many days — in v2 only; `thoughtDays` (no default): keep the thought of each turn (event `thought`) for that many days; not set or not a positive number — kept forever; `vision.selfCheck` — check at start that the vision model really sees images |
 | `core.disabled` | switch off built-in modules (needs a restart) |
@@ -315,7 +330,7 @@ plugins this one needs. `flags` — for persona rules (`when: <flag>`). Third-pa
 | Name | What |
 |---|---|
 | `tool(access="owner" \| "trusted" \| "guest" \| "group")` | a tool for the model; its docstring is the description |
-| `hook(point, order=…, safety=False)`, `every`, `daily` | a pipeline hook (`incoming`, `gate`, `flags`, `signals`, `outgoing`, `turn_done`, `status`, `menu`, `menu_persona`, `panel`, `reach_weight`, `initiate_block` — `(ctx, chat, reason)` → a reason string closes the chat for her own first messages…), background jobs. A failed hook of the turn (not `status`, `menu`, `menu_persona`, `panel`, `reach_weight`, `initiate_block`) writes a `hook_error` event and counts as returning nothing; `safety=True` (only `gate` and `outgoing`) — if it fails, the turn stops or the reply is not sent |
+| `hook(point, order=…, safety=False)`, `every`, `daily` | a pipeline hook (`incoming`, `gate`, `flags`, `signals`, `outgoing`, `turn_done`, `joined`, `control`, `status`, `menu`, `menu_persona`, `panel`, `reach_weight`, `initiate_block` — `(ctx, chat, reason)` → a reason string closes the chat for her own first messages…), background jobs. A failed hook of the turn (not `status`, `menu`, `menu_persona`, `panel`, `reach_weight`, `initiate_block`) writes a `hook_error` event and counts as returning nothing; `safety=True` (only `gate` and `outgoing`) — if it fails, the turn stops or the reply is not sent |
 | `signal(order=…)` | a fact for turn v2 ("stage 3", "asleep until 9:00"); how to react is in the persona's `реакции.md` |
 | `Gate` | from a `gate` hook: stop the turn and optionally reply with a ready line |
 | `state`, `thoughts`, `examples`, `quoted` | persona state (sleep, busy, mood); the "brain" log; phrases from `примеры.md` |
@@ -325,6 +340,11 @@ plugins this one needs. `flags` — for persona rules (`when: <flag>`). Third-pa
 | `gallery_dir`, `gallery_add`, `gallery_send`, `flirt_open` | the gallery, with the same access checks as `media_send` |
 | `people_note`, `pause_chat`, `module_on`, `facts`, `button` | notes about people; pause a chat; is a core module on; facts of the turn; a menu button |
 | `personas`, `home_persona`, `peek_config`, `request_restart` | other personas (read-only), restart with another one |
+
+A turn of your own: `await ctx.say(prompt, uncapped=…, relay=…)` — the persona decides what to write. `relay=True` (the
+turn retells what others wrote, not the owner or her) exists only in the new engine (0.5.4 and later; an older one
+does not know the argument) and matters for the time facts of v2; see [architecture §4](architecture.md#4-the-turn)
+and §7.
 
 Read persona files with `ctx.persona.doc(rel)` / `ctx.persona.text(rel)` (layered). A chat status before an action:
 `await ctx.act("typing" | "record_voice" | "upload_photo" | "choose_sticker", seconds)`. Your own menu screen: a

@@ -182,6 +182,24 @@ def hook_counts(root: Path) -> dict[str, int]:
     return n
 
 
+def signal_counts(root: Path) -> tuple[int, int]:
+    """Signal hooks: `@hook("signals")` and the sdk's `@signal` — (in core, in plugins)."""
+    core = plug = 0
+    for p in py_files(root):
+        top = p.relative_to(root).parts[0]
+        for f in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+            for d in getattr(f, "decorator_list", []):
+                c = d.func if isinstance(d, ast.Call) else d
+                name = getattr(c, "id", getattr(c, "attr", ""))
+                is_sig = name == "signal" or (name == "hook" and isinstance(d, ast.Call) and d.args
+                                              and isinstance(d.args[0], ast.Constant) and d.args[0].value == "signals")
+                if is_sig and top == "core":
+                    core += 1
+                elif is_sig and top == "plugins":
+                    plug += 1
+    return core, plug
+
+
 def claim_hook_counts(root: Path) -> list[str]:
     text = (root / DOC).read_text(encoding="utf-8")
     real = hook_counts(root)
@@ -196,6 +214,12 @@ def claim_hook_counts(root: Path) -> list[str]:
         found = re.findall(pat, text)
         msgs += [f"{DOC}: '<N>† {what}' is missing"] if not found else []
         msgs += [f"{DOC} says about {m} {what}, the code has {n}" for m in found if int(m) != n]
+    sig = signal_counts(root)
+    m = re.search(r"(\d+)† signals hooks \((\d+)† in core, (\d+)† in plugins\)", text)
+    if not m:
+        msgs.append(f"{DOC}: 'N† signals hooks (N† in core, N† in plugins)' is missing")
+    elif (int(m[1]), int(m[2]), int(m[3])) != (sig[0] + sig[1], sig[0], sig[1]):
+        msgs.append(f"{DOC} says {m.groups()} signals hooks, the code has {(sig[0] + sig[1], sig[0], sig[1])}")
     m = re.search(r"There are (\d+)† `notes`/`system` hooks \((\d+)† and (\d+)†\)", text)
     want = (real.get("notes", 0) + real.get("system", 0), real.get("notes", 0), real.get("system", 0))
     if not m:
@@ -207,6 +231,12 @@ def claim_hook_counts(root: Path) -> list[str]:
 
 def test_hook_counts_match_the_code():
     assert claim_hook_counts(ROOT) == []
+
+
+def test_planted_signal_count_is_caught(tmp_path):
+    tree = _tree_with_doc(tmp_path, lambda t: re.sub(r"\d+† signals hooks", "981† signals hooks", t, 1))
+    msgs = claim_hook_counts(tree)
+    assert len(msgs) == 1 and "981" in msgs[0], msgs
 
 
 def test_planted_hook_count_is_caught(tmp_path):

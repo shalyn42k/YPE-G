@@ -148,6 +148,7 @@ python -m tools.builder build <export> --who "<name>"       persona draft from a
 python -m tools.builder replay <export> --who "<name>"      how close the bot is to the real person (judge 1–5)
 python -m tools.builder sim                                 run the persona through test scenarios (judge 1–5)
 python -m tools.builder manner <persona folder>             writing-style numbers → a section of its STYLE.md
+python -m tools.eval --out <dir>                            quality numbers of the new turn on demo settings (stub model, no keys; setup.md)
 ```
 
 In Docker: `docker compose run --rm ypeg …`.
@@ -168,7 +169,7 @@ app/        engine: turn, memory, plugin loader, config, channels (Telegram, con
 core/       behaviour every persona needs: chat, people, life, work, control panel
 plugins/    optional capabilities, one folder each; they import only app.sdk
 personas/   the two demo personas
-tools/      Telegram login and the persona builder
+tools/      Telegram login, the persona builder and the quality measure (`tools.eval`)
 tests/      pytest, no network and no keys
 docs/       this file, setup.md, architecture.md
 ```
@@ -177,7 +178,7 @@ Tests and lint, the same as CI (Python 3.12):
 
 ```bash
 pip install -r requirements-dev.txt ruff
-pytest -q && ruff check --select F,B007 core app tests tools
+pytest -q -p no:cacheprovider && ruff check --select F,B007 core app tests tools
 ```
 
 Rules for changes are in [architecture.md](architecture.md); `CLAUDE.md` gives them to Claude Code. New logic comes

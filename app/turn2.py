@@ -102,10 +102,11 @@ NO_CHAT = "(start of the conversation)"
 
 
 def with_marks(engine: Engine, ctx: Ctx) -> list[dict]:
-    """История сессии с метками пауз. Метки — ctx.report["pause_marks"] = [(время сообщения после паузы, текст)], их кладёт
-    пометка time_facts (core/chat/timeline.py, считает по `messages`). Метка стоит перед первой записью истории с
-    текстом, чьё `history.ts` не раньше этого времени (запись истории пишется в конце хода, молчаливый ход не пишет
-    ничего); запись без текста (вызов инструмента) метку не берёт — она ждёт следующей. Ключ ts до модели не доходит."""
+    """The session history with pause marks. The marks are ctx.report["pause_marks"] = [(time of the message after the
+    pause, text)], put there by the time_facts note (core/chat/timeline.py, counted from `messages`). A mark stands before
+    the first history record with text whose `history.ts` is not earlier than that time (a history record is written at
+    the end of a turn; a silent turn writes nothing); a record without text (a tool call) takes no mark — it waits for
+    the next one. The ts key never reaches the model."""
     marks = sorted(ctx.report.get("pause_marks") or ())
     if not marks:
         return engine.db.history(ctx.chat_id)

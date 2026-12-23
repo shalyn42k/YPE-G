@@ -146,6 +146,7 @@ python -m tools.builder build <экспорт> --who "<имя>"       черно
 python -m tools.builder replay <экспорт> --who "<имя>"      насколько бот похож на человека (судья 1–5)
 python -m tools.builder sim                                 прогнать персону по тестовым сценариям (судья 1–5)
 python -m tools.builder manner <папка персоны>              цифры манеры письма → раздел её STYLE.md
+python -m tools.eval --out <папка>                          числа качества нового хода на демо-настройках (подставная модель, без ключей; setup.md)
 ```
 
 В Docker — через `docker compose run --rm ypeg …`.
@@ -166,7 +167,7 @@ app/        движок: ход, память, загрузчик плагин�
 core/       то, что нужно каждой персоне: чат, люди, жизнь, дела, пульт
 plugins/    необязательные способности, каждая в своей папке; импортируют только app.sdk
 personas/   две демо-персоны
-tools/      вход в Telegram и сборщик персоны
+tools/      вход в Telegram, сборщик персоны и замер качества (`tools.eval`)
 tests/      pytest, без сети и ключей
 docs/       этот файл, setup.md, architecture.md
 ```
@@ -175,7 +176,7 @@ docs/       этот файл, setup.md, architecture.md
 
 ```bash
 pip install -r requirements-dev.txt ruff
-pytest -q && ruff check --select F,B007 core app tests tools
+pytest -q -p no:cacheprovider && ruff check --select F,B007 core app tests tools
 ```
 
 Правила для изменений — в [architecture.md](architecture.md); `CLAUDE.md` передаёт их Claude Code. Новая логика —
