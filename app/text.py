@@ -114,24 +114,12 @@ def count_lines(text: str) -> tuple[int, int]:
     return len(units), sum(_is_action(u) for u in units)
 
 
-def voice_mode(get) -> tuple[bool, int | None, str]:
-    """Режим счёта ремарок из behavior.voice (get — cfg.get): (actionsInLength, actionsMax, имя). Неверный тип — как без ключа."""
-    in_length = get("behavior.voice.actionsInLength", False) is True
-    mx = get("behavior.voice.actionsMax", None)
-    mx = mx if type(mx) is int and 0 <= mx <= 3 else None
-    return in_length, mx, "in_length" if in_length else f"max:{mx}" if mx is not None else "free"
-
-
-def cap_bubbles(text: str, allow: int, in_length: bool = False, actions_max: int | None = None) -> tuple[str, dict]:
-    """Не больше `allow` реплик (строк пузырей). Ремарка — строка `*…*` целиком.
-    - ни одного режима: ремарки не считаются, всего строк не больше 2 × allow;
-    - in_length: ремарка считается строкой наравне с репликой;
-    - actions_max: оставляются первые N ремарок, лишние убираются (реплики не трогаются, счёт реплик как в свободном режиме).
-    Режется хвост по пузырям; не влезший пузырь оставляет первые влезающие строки. Нет среза — тот же текст. Срез —
-    пузыри через пустую строку, цитата возвращается меткой. Режимы in_length / actions_max: если реплика была, а после
-    среза не осталась, последняя оставленная ремарка заменяется первой репликой. → (текст, {"cut": сколько строк})."""
+def cap_bubbles(text: str, allow: int) -> tuple[str, dict]:
+    """Не больше `allow` реплик (строк пузырей). Ремарка (строка `*…*` целиком) не считается репликой, но всего строк
+    не больше 2 × allow. Режется хвост по пузырям; не влезший пузырь оставляет первые влезающие строки. Нет среза —
+    тот же текст. Срез — пузыри через пустую строку, цитата возвращается меткой. → (текст, {"cut": сколько строк})."""
     bubbles = split_bubbles(text, UNLIMITED)
-    spoken = acts = total = cut = 0
+    spoken = total = cut = 0
     kept: list[tuple[list[str], int | None]] = []
     stop = False
     for b in bubbles:
@@ -141,41 +129,16 @@ def cap_bubbles(text: str, allow: int, in_length: bool = False, actions_max: int
                 cut += 1
                 continue
             act = _is_action(u)
-            if in_length:
-                over = spoken + acts >= allow
-            elif actions_max is not None:
-                if act and acts >= actions_max:      # лишняя ремарка уходит одна, реплики вокруг остаются
-                    cut += 1
-                    continue
-                over = not act and spoken >= allow
-            else:
-                over = (not act and spoken >= allow) or total >= 2 * allow
-            if over:
+            if (not act and spoken >= allow) or total >= 2 * allow:
                 stop, cut = True, cut + 1
                 continue
-            spoken, acts, total = spoken + (not act), acts + act, total + 1
+            spoken, total = spoken + (not act), total + 1
             keep.append(u)
         if keep:
             kept.append((keep, b.reply_to))
     if not cut:
         return text, {"cut": 0}
     info = {"cut": cut}
-    if (in_length or actions_max is not None) and not any(not _is_action(u) for k, _ in kept for u in k):
-        first = next(((u, b.reply_to) for b in bubbles for u in _units(b) if not _is_action(u)), None)
-        if first:
-            for i in range(len(kept) - 1, -1, -1):
-                acts_at = [j for j, u in enumerate(kept[i][0]) if _is_action(u)]
-                if acts_at:
-                    kept[i][0].pop(acts_at[-1])
-                    if not kept[i][0]:
-                        kept.pop(i)
-                    break
-            kept.append(([first[0]], first[1]))
-    if not kept:                                  # текст не должен стать пустым: остаётся первая строка
-        first = next(((u, b.reply_to) for b in bubbles for u in _units(b)), None)
-        if first:
-            kept.append(([first[0]], first[1]))
-            info["kept_first"] = True
     out = []
     for units, reply in kept:
         body = "\n".join(units)
@@ -185,22 +148,26 @@ def cap_bubbles(text: str, allow: int, in_length: bool = False, actions_max: int
     return "\n\n".join(out), info
 
 
-def place_cap(report: dict, text: str | None, length: str, extra) -> None:
-    """Ход v2 при lengthAfterHooks: предел для хука и сырой счёт для мерки (нет цифр в length — предела нет)."""
-    for k in ("length_cap", "length_raw", "length_cut"):
+def place_cap(report: dict, text: str | None, length: str, extra, skip: str = "") -> None:
+    """Ход v2 при lengthAfterHooks: предел для хука и сырой счёт для мерки (нет цифр в length — предела нет).
+    skip — причина, по которой среза нет («scene»): предел не кладётся, мерка пишет skipped."""
+    for k in ("length_cap", "length_raw", "length_cut", "length_skip"):
         report.pop(k, None)                        # повтор после фильтра — предел и мерка заново
     nums = [int(x) for x in re.findall(r"\d+", length or "")]
     if nums:
         allow = max(nums) + (extra if type(extra) is int and 0 <= extra <= 3 else 1)
-        report["length_cap"] = {"length": length, "allow": allow, "extra": extra}
+        cap = {"length": length, "allow": allow, "extra": extra}
+        report["length_skip" if skip else "length_cap"] = {**cap, "skipped": skip} if skip else cap
         report["length_raw"] = count_lines(text or "")
 
 
-def length_event(report: dict, get, sent: list) -> dict | None:
+def length_event(report: dict, sent: list) -> dict | None:
     """Поля события length_cut для хода, где был предел (иначе None); хук мог не отработать (hook: false)."""
-    cap = report.get("length_cap")
+    skip = report.get("length_skip")
+    cap = skip or report.get("length_cap")
     if not cap:
         return None
     raw, hook = report.get("length_raw") or (0, 0), report.get("length_cut")
-    return {"length": cap["length"], "allow": cap["allow"], "mode": voice_mode(get)[2], "hook": hook is not None,
-            "lines_raw": raw[0], "actions_raw": raw[1], **(hook or {}), "sent": len(sent)}
+    return {"length": cap["length"], "allow": cap["allow"], "hook": hook is not None,
+            "lines_raw": raw[0], "actions_raw": raw[1], **({"skipped": skip["skipped"]} if skip else {}),
+            **(hook or {}), "sent": len(sent)}

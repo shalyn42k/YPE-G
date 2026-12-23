@@ -250,8 +250,10 @@ v2: think → say] → filters → deliver.)
 - **23† output filters** patch or cancel the reply; length is set in five places and the length filter cuts about one
   reply in four. With `behavior.voice.lengthAfterHooks: true` the cut moves to the last step: `turn()` puts the limit
   in `ctx.report["length_cap"]` and the hook `cap_length` (`core/chat/length.py`, order 999 — the last, never put a hook
-  above it) cuts after all other filters, counting lines per bubble (so « / » counts); `actionsInLength` / `actionsMax`
-  set how a stage direction counts; without the key the old cut in `prep` stays, byte for byte. The reserve over the thought's `length` is `behavior.voice.extraMessages` (0–3, default 1; a persona
+  above it) cuts after all other filters, counting lines per bubble (so « / » counts); a stage direction (a whole line in `*…*`) is not a reply, all lines are
+  at most twice the allowance. In an intimate scene (the thought's field `scene` = «сцена») with `behavior.voice.capInScene: false`
+  (default true) neither cut applies — the old one in `prep` nor the hook; only `chat.maxBubbles` limits; «флирт», an unparsed
+  thought and service turns are cut as usual. Without the keys the old cut in `prep` stays, byte for byte. The reserve over the thought's `length` is `behavior.voice.extraMessages` (0–3, default 1; a persona
   value outside that is dropped with a log line).
   The note `real_lines` (her real replies) carries a length norm («usually answer with N messages»): in v2 only think sees
   it (the full note sits in `ctx.report["think_notes"]`); say gets the samples and the question habit without it, so
@@ -561,7 +563,7 @@ Status: *partial*.
   | `no_thinking`: THINK_STRONG | a reasoning label ("final answer", "let me reconsider") — one is enough | `Финальный ответ: «вот так»` | `test_model_thinking_never_reaches_him` |
   | `no_thinking`: THINK_WEAK | 3+ different weak signs of the model talking to itself, incl. about the number of its messages (2026-12-20) | `Это 4-е сообщение. В пределах трёх? … объединю. Может:` | `test_reasoning_about_message_count_never_reaches_him` |
   | `no_thinking`: INSTR_* | a list of instructions to itself instead of a reply | `И не пиши ничего лишнего. И не ставь точку.` | `test_instruction_garbage_never_reaches_him` |
-  | `cap_length` (order 999, only with `lengthAfterHooks`) | more reply lines than the thought's `length` + reserve, counted on what goes out (« / » too) | `*a*\n*b*\nраз\nдва\nтри` at allowance 2 | `test_three_modes_on_actions` |
+  | `cap_length` (order 999, only with `lengthAfterHooks`) | more reply lines than the thought's `length` + reserve, counted on what goes out (« / » too) | `*a*\n*b*\nраз\nдва\nтри` at allowance 2 | `test_with_key_slash_bubbles_are_counted` |
 
 - **Service messages are not her voice.** A plugin's service text to the owner («передала системе») goes in a form
   the persona never imitates and never as part of her reply; a tool call that arrives as text never reaches the chat.
@@ -687,7 +689,7 @@ AI" are requirements for the persona; their place is in the persona files, not i
     only when `debug.thoughtDays` is set; not set — kept forever. Copies in the Telegram brain chat are not erased.
   - `tool`: `ok` and `out_len` only; the text of a tool's answer is written for no tool (it holds memory and other
     people's words). A tool that raises writes `tool_error` (name, error class) and the model gets "Tool failed" without the text of the exception (the catch moved into `run_tool`).
-  - `length_cut` (only with `behavior.voice.lengthAfterHooks`): one per v2 turn that had a length limit and reached `deliver` (a turn put off by `rethink` writes none): `chat`, `length`, `allow`, `mode` (`free` / `in_length` / `max:N`), `hook` (true — `cap_length` ran; false — no: an empty reply or an earlier filter dropped the text), `lines_raw`, `actions_raw` (the raw reply after `drop_meta`), `lines_in`, `lines_out`, `actions_out` (when the hook ran), `sent` (bubbles that went out). Kept `debug.thinkInputDays` days like `think_input`; "forget a period" erases it as any chat event in the window. When the hook cuts it also writes `suppressed` with `what=over_length`.
+  - `length_cut` (only with `behavior.voice.lengthAfterHooks`): one per v2 turn that had a length limit and reached `deliver` (a turn put off by `rethink` writes none): `chat`, `length`, `allow`, `skipped` (`scene` — the cut was off by `capInScene: false`; then `hook` is false), `hook` (true — `cap_length` ran; false — no: an empty reply or an earlier filter dropped the text), `lines_raw`, `actions_raw` (the raw reply after `drop_meta`), `lines_in`, `lines_out`, `actions_out` (when the hook ran), `sent` (bubbles that went out). Kept `debug.thinkInputDays` days like `think_input`; "forget a period" erases it as any chat event in the window. When the hook cuts it also writes `suppressed` with `what=over_length`.
   - `media_sent`: `media` (photo, video, animation…) and `id`, only where the channel took the file or the forward of a meme.
   - `silent`: the turn ended with no reply; `why` is `thought_silence`, `gate` (with `gate` and `reason`), `filtered`
     (the output filter ate it, also when the redo failed), `hook_error` (a safety hook failed: a gate or an output

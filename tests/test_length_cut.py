@@ -1,4 +1,4 @@
-"""Кусок 1б: срез длины последним шагом (`behavior.voice.lengthAfterHooks`), счёт ремарок настройкой персоны.
+"""Кусок 1б: срез длины последним шагом (`behavior.voice.lengthAfterHooks`), в сценах — по `capInScene`.
 Без ключа — путь как раньше, байт в байт; с ключом — хук `cap_length` (order 999) режет то, что реально уйдёт."""
 import json
 import time
@@ -10,8 +10,6 @@ from tests.test_skills import OWNER, make, msg
 from tests.test_turn2 import V2, thought
 
 KEY = {"lengthAfterHooks": True}
-IN_LEN = {**KEY, "actionsInLength": True}
-MAX1 = {**KEY, "actionsMax": 1}
 
 
 def voice(**kw):
@@ -27,31 +25,24 @@ def pairs(text):
 
 LONG = "а" * 130
 CASES = [
-    # (текст, allow, режим, ожидание)
-    ("*a*\n*b*\nраз\nдва\nтри", 2, {}, "*a*\n\n*b*\n\nраз\n\nдва"),                       # свободно: ремарки сверх, всего ≤ 2×allow
-    ("*a*\n*b*\nраз\nдва\nтри", 2, {"in_length": True}, "*a*\n\nраз"),                      # ремарка = строка; «одна ремарка без слов» → заменена
-    ("*a*\nраз\n*b*\nдва\nтри", 2, {"actions_max": 1}, "*a*\n\nраз\n\nдва"),               # вторая ремарка — лишняя, реплики целы
-    ("*a*\n*b*\nраз", 2, {"actions_max": 1}, "*a*\n\nраз"),
-    ("раз\n*a*\n*b*\nдва", 2, {"actions_max": 1}, "раз\n\n*a*\n\nдва"),                   # ремарка после реплики
-    ("а / б / в", 2, {}, "а\n\nб"),                                                         # « / » считается после деления
-    ("а / б / в", 2, {"in_length": True}, "а\n\nб"),
-    (f"{LONG}\n\nраз\n\nдва", 2, {}, f"{LONG}\n\nраз"),                                         # длинная строка — одна строка
-    ("- a\n- b\n- c\n\nхвост", 2, {}, "- a\n- b"),                                          # список — один пузырь весом 3: берутся первые строки
-    (f"{LONG}\nраз\nдва", 2, {}, f"{LONG}\nраз"),                                         # абзац с длинной строкой — один пузырь, строки считаются
-    ("*действие* слова\nраз\nдва", 2, {}, "*действие* слова\n\nраз"),                       # «*действие* слова» — реплика
-    ("*действие* слова\nраз\nдва", 2, {"actions_max": 0}, "*действие* слова\n\nраз"),
-    ("[[reply_to:7]] раз\nдва\nтри", 2, {}, "[[reply_to:7]] раз\n\nдва"),                   # цитата возвращается
-    ("[[reply_to_current]] раз\nдва\nтри", 2, {}, "[[reply_to_current]] раз\n\nдва"),
-    ("раз\nдва\n\n[[reply_to:9]] три\nчетыре", 2, {}, "раз\n\nдва"),
-    ("раз\nдва\n[[reply_to:9]] три", 3, {}, None),                                          # влезло — текст как есть
-    ("*a*\n*b*\n*c*\nраз", 3, {"actions_max": 0}, "раз"),                                   # ремарок нет вовсе: первая строка — реплика
+    # (текст, allow, ожидание)
+    ("*a*\n*b*\nраз\nдва\nтри", 2, "*a*\n\n*b*\n\nраз\n\nдва"),                       # ремарки сверх, всего ≤ 2×allow
+    ("а / б / в", 2, "а\n\nб"),                                                         # « / » считается после деления
+    (f"{LONG}\n\nраз\n\nдва", 2, f"{LONG}\n\nраз"),                                         # длинная строка — одна строка
+    ("- a\n- b\n- c\n\nхвост", 2, "- a\n- b"),                                          # список — один пузырь весом 3: берутся первые строки
+    (f"{LONG}\nраз\nдва", 2, f"{LONG}\nраз"),                                         # абзац с длинной строкой — один пузырь, строки считаются
+    ("*действие* слова\nраз\nдва", 2, "*действие* слова\n\nраз"),                       # «*действие* слова» — реплика
+    ("[[reply_to:7]] раз\nдва\nтри", 2, "[[reply_to:7]] раз\n\nдва"),                   # цитата возвращается
+    ("[[reply_to_current]] раз\nдва\nтри", 2, "[[reply_to_current]] раз\n\nдва"),
+    ("раз\nдва\n\n[[reply_to:9]] три\nчетыре", 2, "раз\n\nдва"),
+    ("раз\nдва\n[[reply_to:9]] три", 3, None),                                          # влезло — текст как есть
 ]
 
 
-@pytest.mark.parametrize("text,allow,mode,want", CASES)
-def test_cap_bubbles_cases(text, allow, mode, want):
+@pytest.mark.parametrize("text,allow,want", CASES)
+def test_cap_bubbles_cases(text, allow, want):
     from app.text import cap_bubbles
-    out, info = cap_bubbles(text, allow, **mode)
+    out, info = cap_bubbles(text, allow)
     assert out == (text if want is None else want)
     if want is None:
         assert info["cut"] == 0
@@ -60,10 +51,10 @@ def test_cap_bubbles_cases(text, allow, mode, want):
         assert info["cut"] > 0
 
 
-@pytest.mark.parametrize("text,allow,mode,want", [c for c in CASES if c[3]])
-def test_cap_bubbles_rejoin_keeps_text_and_quote_pairs(text, allow, mode, want):
+@pytest.mark.parametrize("text,allow,want", [c for c in CASES if c[2]])
+def test_cap_bubbles_rejoin_keeps_text_and_quote_pairs(text, allow, want):
     from app.text import cap_bubbles
-    out, _ = cap_bubbles(text, allow, **mode)
+    out, _ = cap_bubbles(text, allow)
     kept = pairs(out)
     assert kept == pairs(want) and all(t for t, _ in kept)
     if "[[reply_to:7]]" in text:
@@ -84,14 +75,6 @@ def test_cap_bubbles_no_cut_returns_the_same_string_and_counts():
     out, info = cap_bubbles(t, 5)
     assert out is t and info["cut"] == 0
     assert count_lines("*a*\nраз / два\n- x\n- y") == (5, 1)
-
-
-def test_one_action_without_words_is_replaced_only_with_keys():
-    from app.text import cap_bubbles
-    t = "*вздыхает*\nнет, ну ты чего"
-    assert cap_bubbles(t, 1) == (t, cap_bubbles(t, 1)[1]) and cap_bubbles(t, 1)[1]["cut"] == 0       # без ключей — как сейчас
-    assert cap_bubbles(t, 1, in_length=True)[0] == "нет, ну ты чего"
-    assert cap_bubbles(t, 1, actions_max=0)[0] == "нет, ну ты чего"
 
 
 Y = "я" * 130
@@ -121,22 +104,6 @@ def test_without_key_prep_branch_equals_the_old_cap_lines(text, length, want, cu
     assert cap_lines(drop_meta(text), length, 1) == (want, cut)
 
 
-def test_text_never_becomes_empty_after_the_cut():
-    from app.text import cap_bubbles
-    out, info = cap_bubbles("*a*\n*b*", 2, actions_max=0)
-    assert out == "*a*" and info["kept_first"] is True and info["cut"] == 2
-    out, info = cap_bubbles("[[reply_to:4]] *a*\n*b*", 2, actions_max=0)
-    assert pairs(out) == [("*a*", 4)] and info["kept_first"] is True
-    assert "kept_first" not in cap_bubbles("*a*\nраз", 2, actions_max=0)[1]
-
-
-async def test_only_actions_with_actions_max_zero_is_not_silence(tmp_path):
-    eng, sent = await run(tmp_path, "*a*\n*b*", voice(**KEY, actionsMax=0))
-    assert sent == ["*a*"]
-    d = json.loads(eng.db.events("length_cut")[0]["data"])
-    assert d["kept_first"] is True and d["hook"] is True and d["lines_out"] == 1 and d["actions_out"] == 1
-
-
 # --- ход целиком ------------------------------------------------------------------------------------------------
 
 async def run(tmp_path, raw, extra, length="1", service=False):
@@ -155,9 +122,7 @@ async def test_without_key_the_path_is_as_today_byte_for_byte(tmp_path):
     assert not eng.db.events("length_cut")
     eng2, sent2 = await run(tmp_path / "b", "а / б / в", V2)
     assert sent2 == ["а", "б", "в"] and not eng2.db.events("suppressed")           # « / » мимо среза — как сегодня
-    eng3, sent3 = await run(tmp_path / "c", "ну привет", voice(actionsInLength=True, actionsMax=1))
-    assert sent3 == ["ну привет"] and not eng3.db.events("length_cut")             # два других ключа без lengthAfterHooks не действуют
-
+    
 
 async def test_with_key_slash_bubbles_are_counted(tmp_path):
     eng, sent = await run(tmp_path, "а / б / в", voice(**KEY))
@@ -167,35 +132,23 @@ async def test_with_key_slash_bubbles_are_counted(tmp_path):
     assert len(eng.db.events("length_cut")) == 1
 
 
-@pytest.mark.parametrize("keys,sent", [
-    (KEY, ["*a*", "*b*", "раз", "два"]),
-    (IN_LEN, ["*a*", "раз"]),
-    (MAX1, ["*a*", "раз", "два"]),                      # лишняя ремарка убрана, реплики — как в свободном режиме
-])
-async def test_three_modes_on_actions(tmp_path, keys, sent):
-    raw = "*a*\n*b*\nраз\nдва\nтри"
-    _, got = await run(tmp_path, raw, voice(**keys))
-    assert got == sent
-
-
 async def test_event_fields_on_cut(tmp_path):
-    eng, sent = await run(tmp_path, "*a*\nраз / два / три\n*b*", voice(**IN_LEN))
+    eng, sent = await run(tmp_path, "*a*\nраз / два / три\n*b*", voice(**KEY))
     d = json.loads(eng.db.events("length_cut")[0]["data"])
-    assert sent == ["*a*", "раз"]
-    assert d["chat"] == OWNER and d["length"] == "1" and d["allow"] == 2 and d["mode"] == "in_length" and d["hook"] is True
+    assert sent == ["*a*", "раз", "два"]
+    assert d["chat"] == OWNER and d["length"] == "1" and d["allow"] == 2 and d["hook"] is True and "mode" not in d
     assert (d["lines_raw"], d["actions_raw"]) == (5, 2) and d["lines_in"] == 5
-    assert (d["lines_out"], d["actions_out"], d["sent"]) == (2, 1, 2)
+    assert (d["lines_out"], d["actions_out"], d["sent"]) == (3, 1, 3)
     over = json.loads(eng.db.events("suppressed")[0]["data"])
-    assert over["what"] == "over_length" and over["lines"] == 3 and over["length"] == "1"
+    assert over["what"] == "over_length" and over["lines"] == 2 and over["length"] == "1"
 
 
-async def test_event_without_cut_and_mode_names(tmp_path):
-    for i, (keys, mode) in enumerate([(KEY, "free"), (IN_LEN, "in_length"), (MAX1, "max:1")]):
-        eng, sent = await run(tmp_path / str(i), "ну привет", voice(**keys))
-        d = json.loads(eng.db.events("length_cut")[0]["data"])
-        assert sent == ["ну привет"] and d["mode"] == mode and d["hook"] is True
-        assert d["lines_in"] == d["lines_out"] == d["lines_raw"] == 1 and d["sent"] == 1
-        assert not eng.db.events("suppressed")
+async def test_event_without_cut(tmp_path):
+    eng, sent = await run(tmp_path, "ну привет", voice(**KEY))
+    d = json.loads(eng.db.events("length_cut")[0]["data"])
+    assert sent == ["ну привет"] and d["hook"] is True and "skipped" not in d
+    assert d["lines_in"] == d["lines_out"] == d["lines_raw"] == 1 and d["sent"] == 1
+    assert not eng.db.events("suppressed")
 
 
 async def test_event_hook_false_when_a_filter_dropped_the_text(tmp_path):
@@ -247,9 +200,8 @@ async def test_rethink_v2_first_pass_has_no_event(tmp_path):
 
 # --- ключи: неверный тип; порядок хука; чистка; документация ------------------------------------------------------
 
-@pytest.mark.parametrize("key,bad", [("lengthAfterHooks", "true"), ("lengthAfterHooks", 1), ("actionsInLength", "yes"),
-                                     ("actionsInLength", 0), ("actionsMax", "1"), ("actionsMax", 1.5), ("actionsMax", True),
-                                     ("actionsMax", 4), ("actionsMax", -1)])
+@pytest.mark.parametrize("key,bad", [("lengthAfterHooks", "true"), ("lengthAfterHooks", 1), ("capInScene", "no"),
+                                     ("capInScene", 0)])
 def test_bad_key_types_are_dropped_with_a_load_log(caplog, key, bad):
     from app.config import persona_layer
     with caplog.at_level("WARNING", logger="config"):
@@ -259,15 +211,8 @@ def test_bad_key_types_are_dropped_with_a_load_log(caplog, key, bad):
 
 def test_good_key_values_stay():
     from app.config import persona_layer
-    v = persona_layer({"behavior": {"voice": {"lengthAfterHooks": True, "actionsInLength": False, "actionsMax": 0}}})
-    assert v["behavior"]["voice"] == {"lengthAfterHooks": True, "actionsInLength": False, "actionsMax": 0}
-
-
-async def test_bad_actions_max_acts_as_no_key(tmp_path):
-    from app.config import persona_layer
-    layer = persona_layer({"behavior": {"voice": {**KEY, "actionsMax": "1"}}})
-    _, got = await run(tmp_path, "*a*\n*b*\nраз\nдва\nтри", {**V2, **layer})
-    assert got == ["*a*", "*b*", "раз", "два"]
+    v = persona_layer({"behavior": {"voice": {"lengthAfterHooks": True, "capInScene": False}}})
+    assert v["behavior"]["voice"] == {"lengthAfterHooks": True, "capInScene": False}
 
 
 def test_cap_length_is_the_last_outgoing_hook(tmp_path):
@@ -294,6 +239,84 @@ def test_docs_mention_the_keys_and_the_event():
     root = Path(__file__).resolve().parents[1]
     setup = (root / "docs/setup.md").read_text(encoding="utf-8")
     arch = (root / "docs/architecture.md").read_text(encoding="utf-8")
-    for k in ("lengthAfterHooks", "actionsInLength", "actionsMax"):
+    for k in ("lengthAfterHooks", "capInScene"):
         assert k in setup
     assert "cap_length" in arch and "length_cut" in arch and "order 999" in arch
+
+
+# --- ред. 3: в сцене среза нет (behavior.voice.capInScene) ----------------------------------------------------------
+
+FIVE = "раз\nдва\nтри\nчетыре\nпять"
+NO_SCENE = {"capInScene": False}
+
+
+async def run_scene(tmp_path, scene, extra, raw=FIVE, card=None):
+    eng, ch = make(tmp_path, [thought(length="1", scene=scene), ChatResult(raw, [], "x:y")], extra=extra)
+    if card:
+        eng.db.set("scene:card", card)
+    await eng.reply([msg(OWNER, "расскажи", mid=5)])
+    return eng, [t for _, t in ch.sent]
+
+
+@pytest.mark.parametrize("hooks", [False, True])
+async def test_defaults_cut_in_scene_as_before(tmp_path, hooks):
+    extra = voice(**(KEY if hooks else {}))
+    _, sent = await run_scene(tmp_path, "сцена", extra)
+    assert len(sent) < 5 and sent[:2] == ["раз", "два"]
+    extra2 = voice(**({**KEY, "capInScene": True} if hooks else {"capInScene": True}))
+    _, sent2 = await run_scene(tmp_path / "b", "сцена", extra2)
+    assert sent2 == sent
+
+
+@pytest.mark.parametrize("hooks", [False, True])
+async def test_scene_with_cap_in_scene_false_is_not_cut(tmp_path, hooks):
+    eng, sent = await run_scene(tmp_path, "сцена", voice(**NO_SCENE, **(KEY if hooks else {})))
+    assert sent == ["раз", "два", "три", "четыре", "пять"]
+    assert not eng.db.events("suppressed")
+    if hooks:
+        d = json.loads(eng.db.events("length_cut")[0]["data"])
+        assert d["skipped"] == "scene" and d["hook"] is False and d["sent"] == 5
+    else:
+        assert not eng.db.events("length_cut")
+
+
+async def test_scene_not_cut_but_bubble_limit_stays(tmp_path):
+    raw = "\n\n".join(f"п{i}" for i in range(14))
+    _, sent = await run_scene(tmp_path, "сцена", voice(**NO_SCENE, **KEY), raw=raw)
+    assert 5 < len(sent) <= 10
+
+
+@pytest.mark.parametrize("hooks", [False, True])
+@pytest.mark.parametrize("scene", ["флирт", None, "нет"])
+async def test_other_scene_values_are_cut_with_the_key_off(tmp_path, hooks, scene):
+    eng, sent = await run_scene(tmp_path, scene, voice(**NO_SCENE, **(KEY if hooks else {})))
+    assert len(sent) < 5 and eng.db.events("suppressed")
+    if hooks:
+        assert "skipped" not in json.loads(eng.db.events("length_cut")[0]["data"])
+
+
+@pytest.mark.parametrize("hooks", [False, True])
+async def test_service_turn_is_cut_with_the_key_off(tmp_path, hooks):
+    from app.engine import Ctx
+    eng, ch = make(tmp_path, [thought(length="1", scene="сцена"), ChatResult(FIVE, [], "x:y")] * 2,
+                   extra=voice(**NO_SCENE, **(KEY if hooks else {})))
+    eng.db.add_message(OWNER, "in", "ок")
+    got = await Ctx(eng, OWNER, "owner", OWNER, []).say("перескажи сводку")
+    assert len(got) < 5
+
+
+@pytest.mark.parametrize("hooks", [False, True])
+async def test_scene_ended_this_turn_is_cut(tmp_path, hooks):
+    card = {"mode": "секстинг", "phase": "разгон", "ts": time.time()}       # сцена была на прошлом ходе
+    eng, sent = await run_scene(tmp_path, "нет", voice(**NO_SCENE, **(KEY if hooks else {})), card=card)
+    assert len(sent) < 5 and eng.db.events("suppressed")
+
+
+def test_removed_keys_are_gone_from_code_and_docs():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    for f in ("app/text.py", "app/config.py", "app/turn2.py", "core/chat/length.py", "docs/setup.md", "docs/architecture.md"):
+        s = (root / f).read_text(encoding="utf-8")
+        assert "actionsInLength" not in s and "actionsMax" not in s, f
+    assert "capInScene" in (root / "docs/setup.md").read_text(encoding="utf-8")
+    assert "capInScene" in (root / "docs/architecture.md").read_text(encoding="utf-8")

@@ -481,11 +481,13 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
                     **ctx.report["usage"])
     def prep(raw: str) -> str:                                # служебное прочь, длина по «мысли», цитата — и для повтора
         text, cut = drop_meta(raw), 0
+        no_cap = ctx.report.get("scene") == "сцена" and engine.cfg.get("behavior.voice.capInScene", True) is False
         if ctx.report.get("uncapped"):                       # обещанное сообщение длиной «мысли» не режется
             pass
         elif engine.cfg.get("behavior.voice.lengthAfterHooks", False) is True:    # срез — последним шагом, хуком cap_length
-            place_cap(ctx.report, text, t.get("length", ""), engine.cfg.get("behavior.voice.extraMessages", 1))
-        else:
+            place_cap(ctx.report, text, t.get("length", ""), engine.cfg.get("behavior.voice.extraMessages", 1),
+                      "scene" if no_cap else "")              # сцена и capInScene=false — среза нет (предел пузырей остаётся)
+        elif not no_cap:
             text, cut = cap_lines(text, t.get("length", ""), engine.cfg.get("behavior.voice.extraMessages", 1))
         if cut:
             engine.db.event("suppressed", what="over_length", chat=ctx.chat_id, length=t.get("length"), lines=cut)
@@ -498,7 +500,7 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
     sent = await engine.deliver(ctx, text)
     if not sent and ctx.report.get("redo"):                  # фильтр выкинул весь ответ и сказал почему — один повтор, как в v1
         result, added, sent = await engine._redo(ctx, req, "say", result, added, ctx.report.pop("redo"), prep)
-    if ev := length_event(ctx.report, engine.cfg.get, sent):      # мерка среза: на каждом ходе v2, где положен предел
+    if ev := length_event(ctx.report, sent):      # мерка среза: на каждом ходе v2, где положен предел
         journal(engine, "length_cut", chat=ctx.chat_id, **ev)
     if engine.carry(ctx, added, sent):
         return []
