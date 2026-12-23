@@ -1007,3 +1007,18 @@ def test_note_labels_are_what_render_writes():
     out = render({"other": "a", "feel": "b", "want": "c", "form": "text"})
     assert all(f"{lab}: " in out for lab in NOTE_LABELS)
 
+
+
+@pytest.mark.parametrize("line", ["yesterday (22 Dec) 23:50 them: «завтра расскажу»", "today 09:10 you: «доброе утро»",
+                                  "Mon 21 Dec 18:40 Group chat: всё, я дома", "yesterday (22 Dec)", "Mon 21 Dec"])
+def test_a_repeated_diary_or_promise_line_with_its_day_label_does_not_go_out(line):
+    """Подпись дня (timeutil.day_label) — служебная: строка дневника или обещания в нашей форме «<день> ЧЧ:ММ <кто>: …»
+    и подпись дня отдельной строкой не уходят."""
+    from app.turn2 import drop_meta
+    assert drop_meta(f"ну да\n{line}\nи что") == "ну да\nи что"
+
+
+def test_ordinary_bubbles_with_days_stay():
+    from app.turn2 import drop_meta
+    for t in ("today", "yesterday was wild", "today at 9 i woke up", "сегодня в 09:10 написала", "Mon morning lol"):
+        assert drop_meta(t) == t

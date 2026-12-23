@@ -14,6 +14,7 @@ import logging
 import re
 from typing import TYPE_CHECKING
 
+from . import timeutil
 from .llm.base import ChatRequest, LLMError
 from .text import ACTION_LINE, TIME_FACT_HEADS, length_event, place_cap
 
@@ -245,11 +246,18 @@ OWN_NOTE_LINE = re.compile(r"^\s*(?:(?:" + "|".join(map(re.escape, NOTE_LABELS))
                            + "|".join(rf"{n}:\s+{re.escape(h)}" for n, hs in TIME_FACT_HEADS.items() for h in hs) + r"))", re.I)
 
 
+_MON = "|".join(timeutil.MONTHS)
+_DAY = rf"(?:yesterday \(\d{{1,2}} (?:{_MON})\)|(?:{'|'.join(w[:3] for w in timeutil.WEEKDAYS)}) \d{{1,2}} (?:{_MON}))"
+# Подпись дня (timeutil.day_label) — служебная: строка дневника/обещания в нашей форме «<день> ЧЧ:ММ <кто>: …» или подпись
+# дня отдельной строкой. Слово «today» само по себе — обычная реплика, его не трогаем.
+DAY_LABEL_LINE = re.compile(rf"^\s*(?:(?:today|{_DAY})\s+\d{{1,2}}:\d{{2}}\s+[^:\n]{{1,40}}:\s|{_DAY}\s*$)")
+
+
 def drop_meta(text: str | None) -> str | None:
     """Модель иногда пишет служебное вместо реплики («## you need to make a photo…») — такие строки не отправляем."""
     if not text:
         return text
-    return "\n".join(line for line in text.split("\n") if not META.search(line) and not OWN_NOTE_LINE.match(line)).strip()
+    return "\n".join(line for line in text.split("\n") if not META.search(line) and not OWN_NOTE_LINE.match(line) and not DAY_LABEL_LINE.match(line)).strip()
 
 
 def append_line(msg: dict, line: str) -> dict:
