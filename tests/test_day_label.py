@@ -2,6 +2,8 @@
 import datetime as dt
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from app import timeutil
 
 TZ = "Europe/Warsaw"
@@ -53,9 +55,32 @@ def test_tz_decides_the_day():
     assert timeutil.day_label("UTC", t, ts(2026, 12, 23, 10, tz="UTC")) == "yesterday (22 Dec)"
 
 
-def test_now_defaults_to_real_time(monkeypatch):
-    monkeypatch.setattr(timeutil.time, "time", lambda: NOW)
+def test_now_defaults_to_the_persona_clock_with_the_replay_shift(monkeypatch):
+    """«Сейчас» по умолчанию — timeutil.clock() (time.time() + сдвиг переигровки), те же часы, что у at() для пустой метки."""
+    monkeypatch.setattr(timeutil.time, "time", lambda: NOW - 86400)
+    monkeypatch.setattr(timeutil, "SHIFT", 86400)
     assert timeutil.day_label(TZ, ts(2026, 12, 22, 12)) == "yesterday (22 Dec)"
+
+
+@pytest.mark.parametrize("empty", [0, None])
+def test_entry_without_a_time_is_today_as_before(monkeypatch, empty):
+    monkeypatch.setattr(timeutil.time, "time", lambda: NOW)
+    assert timeutil.day_label(TZ, empty, NOW) == "today"
+    assert timeutil.day_label(TZ, empty) == "today"
+
+
+def test_promises_and_journal_take_now_from_the_persona_clock():
+    """facts.promises и журнал дня считают «сейчас» через timeutil.clock(), а не time.time() (переигровка со сдвигом)."""
+    import ast, pathlib
+    for f, fn in (("core/chat/facts.py", "promises"), ("core/life/journal.py", "journal_note")):
+        tree = ast.parse(pathlib.Path(f).read_text(encoding="utf-8"))
+        body = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == fn)
+        calls = [n for n in ast.walk(body) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                 and n.func.attr == "day_label" or (isinstance(n, ast.Call) and getattr(n.func, "id", "") == "day_label")]
+        assert calls, f
+        for c in calls:
+            assert len(c.args) < 3 or "time.time" not in ast.unparse(c.args[2]), (f, ast.unparse(c))
+        assert "now = time.time()" not in ast.unparse(body), f
 
 
 def test_day_month_short_english_month():

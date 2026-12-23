@@ -12,7 +12,7 @@ import re
 import time
 
 from app.skills import hook
-from app.timeutil import day_label
+from app.timeutil import clock, day_label
 from core.life import state as S
 
 MEDIA = re.compile(r"^\[(фото|видео|стикер|гифка|голосовое|кружок|мем)[:\]]", re.I)
@@ -43,7 +43,7 @@ def promises(ctx) -> list[str]:
     rows = ctx.db.conn.execute("SELECT ts, direction, text FROM messages WHERE chat_id=? AND ts>? AND text NOT LIKE '[%' "
                                "ORDER BY ts", (ctx.chat_id, time.time() - WINDOW_PROMISE)).fetchall()
     tz = S.his_tz(ctx)
-    now = time.time()
+    now = clock()                       # часы персоны со сдвигом переигровки, как at() для пустой метки
     out = [f"{day_label(tz, r['ts'], now)} {S.hm(tz, r['ts'])} {'you' if r['direction'] == 'out' else 'them'}: «{_clip(r['text'])}»"
            for r in rows if PROMISE.search(r["text"] or "")]
     return out[-5:]

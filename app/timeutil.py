@@ -39,8 +39,9 @@ def day_month(tz: str, ts: float | None = None) -> str:
 
 
 def day_label(tz: str, ts: float, now: float | None = None) -> str:
-    """День записи для модели по полуночи пояса tz: today / yesterday (22 Dec) / Mon 21 Dec. ts позже now — today."""
-    ref = at(tz, now if now is not None else time.time()).date()
+    """День записи для модели по полуночи пояса tz: today / yesterday (22 Dec) / Mon 21 Dec. ts позже now — today; пустое ts —
+    today. now по умолчанию — clock() (часы персоны со сдвигом переигровки), как у at()."""
+    ref = at(tz, now if now is not None else clock()).date()
     d = at(tz, ts).date()
     if d >= ref:
         return "today"
