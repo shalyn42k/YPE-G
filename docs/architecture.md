@@ -248,7 +248,11 @@ v2: think → say] → filters → deliver.)
 - **Tools by form.** Say gets text tools plus the tools of the form think chose (`_tools`, `app/turn2.py`); photo tools
   only when the form is `photo`. When think picks `text`, she cannot send a photo even if she then decides to send it.
 - **22† output filters** patch or cancel the reply; length is set in five places and the length filter cuts about one
-  reply in four.
+  reply in four. The reserve over the thought's `length` is `behavior.voice.extraMessages` (0–3, default 1; a persona
+  value outside that is dropped with a log line).
+  The note `real_lines` (her real replies) carries a length norm («usually answer with N messages»): in v2 only think sees
+  it (the full note sits in `ctx.report["think_notes"]`); say gets the samples and the question habit without it, so
+  the length is the thought's. In v1 the note is whole.
 - **Errors.** Only `LLMError` is caught around think; any other error while parsing think's answer drops the turn
   (`parse_thought`: a message id returned as `"#29"` raises). An error in a gate, flag or output filter of any plugin
   drops the turn; the batch is already taken. Since commit `c5818b1` such a turn is retried once after a restart —

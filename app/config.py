@@ -26,6 +26,7 @@ DEFAULTS: dict[str, Any] = {
         "tz": "Europe/Moscow",
         "loreBudget": 1800,           # сколько символов фактов по теме подмешивать в ход
     },
+    "behavior": {"voice": {"extraMessages": 1}},   # запас реплик сверх «length» мысли, 0…3
     "owner": {"name": "Owner", "id": 0, "tz": "Europe/Berlin"},
     # уровни доступа: owner > trusted > guest; group — отдельные чаты
     "people": {"trusted": {}, "guests": {}, "groups": {}},
@@ -136,6 +137,11 @@ def persona_layer(pj: dict) -> dict:
             out[k] = _strip_denied(v, k, dropped)
         elif k != "gender":                 # old key, ignored without a warning
             dropped.append(k)
+    xm = (out.get("behavior") or {}).get("voice") if isinstance(out.get("behavior"), dict) else None
+    xm = xm if isinstance(xm, dict) else {}
+    if "extraMessages" in xm and (type(xm["extraMessages"]) is not int or not 0 <= xm["extraMessages"] <= 3):
+        log.warning("persona.json: behavior.voice.extraMessages должен быть целым 0…3, получено %r — действует 1",
+                    xm.pop("extraMessages"))
     if dropped:
         log.warning("persona.json: игнорирую ключи, которые задаёт только settings.json: %s", ", ".join(dropped))
     if persona:

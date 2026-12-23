@@ -633,3 +633,102 @@ async def test_v2_failed_flags_and_signals_hooks_do_not_break_turn(tmp_path):
     assert [t for _, t in ch.sent] == ["ну привет"]
     points = {json.loads(r["data"])["point"] for r in eng.db.events("hook_error")}
     assert {"flags", "signals"} <= points
+
+
+def _extra(n):
+    return {**V2, "behavior": {"voice": {"extraMessages": n}}}
+
+
+FIVE = "\n".join("пункт %d" % i for i in range(5))
+
+
+@pytest.mark.parametrize("key,sent", [(None, 3), (0, 2), (1, 3), (2, 4), (3, 5)])
+async def test_extra_messages_key_sets_the_reserve_over_thought_length(tmp_path, key, sent):
+    """Мысль «1-2»: без ключа три реплики (запас 1), 0 → две, 2 → четыре."""
+    eng, ch = make(tmp_path, [thought(length="1-2"), ChatResult(FIVE, [], "x:y")], extra=V2 if key is None else _extra(key))
+    await eng.reply([msg(OWNER, "расскажи", mid=5)])
+    assert len(ch.sent) == sent
+
+
+@pytest.mark.parametrize("bad", ["2", 1.5, True, -1, 99])
+async def test_extra_messages_bad_persona_value_is_dropped_with_log(tmp_path, caplog, bad):
+    """Неверное значение в persona.json: ключ отброшен с логом, действует 1, ход не падает."""
+    from app.config import persona_layer
+    with caplog.at_level("WARNING", logger="config"):
+        layer = persona_layer({"behavior": {"voice": {"extraMessages": bad, "tinyReply": 0.2}}})
+    assert layer["behavior"]["voice"] == {"tinyReply": 0.2} and "extraMessages" in caplog.text
+    assert persona_layer({"behavior": {"voice": {"extraMessages": 3}}})["behavior"]["voice"]["extraMessages"] == 3
+    eng, ch = make(tmp_path, [thought(length="1-2"), ChatResult(FIVE, [], "x:y")], extra={**V2, **layer})
+    await eng.reply([msg(OWNER, "расскажи", mid=5)])
+    assert len(ch.sent) == 3
+
+
+async def test_extra_messages_zero_does_not_cut_uncapped_say(tmp_path):
+    """uncapped не режется и при extraMessages = 0."""
+    from app.engine import Ctx
+    eight = "\n".join(f"пункт {i}" for i in range(8))
+    eng, ch = make(tmp_path, [thought(length="1-2"), ChatResult(eight, [], "x:y")], extra=_extra(0))
+    assert len(await Ctx(eng, OWNER, "owner", OWNER, []).say("перескажи сводку", uncapped=True)) == 8
+
+
+def _replicas_persona(tmp_path):
+    lines = "\n".join(f"- он: привет {i} → она: ну / да" for i in range(9)) + "\n- он: как ты → она: норм / а ты?\n"
+    (tmp_path / "persona" / "реплики.md").write_text("## день\n" + lines)
+
+
+def _fixed_pick(monkeypatch):
+    from core.chat import replicas
+    monkeypatch.setattr(replicas, "pick", lambda ctx, text, k=10, rnd=None: replicas.load(ctx)[:k])
+    return replicas
+
+
+async def test_v2_real_lines_length_phrase_goes_to_think_only(tmp_path, monkeypatch):
+    """v2: во входе «сказать» нет фразы длины, образцы и фраза о вопросах есть; мысль видит полную пометку, равную v1."""
+    from app.engine import Ctx
+    replicas = _fixed_pick(monkeypatch)
+    eng, ch = make(tmp_path, [thought(), ChatResult("ну", [], "x:y")], extra=V2)
+    _replicas_persona(tmp_path)
+    full = replicas.real_lines(Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "привет 3")]), "")      # v1-версия
+    assert "usually answer with" in full
+    await eng.reply([msg(OWNER, "привет 3")])
+    think, say = eng.llm.reqs
+    say_in = say.system + json.dumps(say.messages, ensure_ascii=False)
+    assert "usually answer with" not in say_in and "you: ну / да" in say_in and "end about 10% of replies" in say_in
+    assert full in think.messages[0]["content"]
+
+
+def test_real_lines_v1_unchanged_and_v2_splits_length_phrase(tmp_path, monkeypatch):
+    """v1 — пометка как прежде; с ctx.report["v2"] — без фразы длины, полная лежит в think_notes."""
+    from app.engine import Ctx
+    replicas = _fixed_pick(monkeypatch)
+    eng, ch = make(tmp_path)
+    _replicas_persona(tmp_path)
+    c = Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "привет 3")])
+    v1 = replicas.real_lines(c, "")
+    assert v1.endswith("(almost never more than 2); you end about 10% of replies with a question — when you really want "
+                       "to ask, not out of habit and not to dodge.]") and "think_notes" not in c.report
+    c.report["v2"] = True
+    v2 = replicas.real_lines(c, "")
+    assert "usually answer with" not in v2 and "Length" not in v2 and "End about" not in v2 and "You end about 10%" in v2
+    assert c.report["think_notes"]["real_lines"] == v1
+
+
+@pytest.mark.parametrize("bad", ["2", 1.5, True, -1, 99])
+async def test_extra_messages_bad_settings_value_acts_as_one(tmp_path, bad):
+    """Значение из settings.json (его persona_layer не видит): ход не падает, действует 1."""
+    eng, ch = make(tmp_path, [thought(length="1-2"), ChatResult(FIVE, [], "x:y")], extra=_extra(bad))
+    await eng.reply([msg(OWNER, "расскажи", mid=5)])
+    assert len(ch.sent) == 3
+
+
+async def test_extra_messages_with_empty_thought_length_does_not_cut(tmp_path):
+    """Длина мысли не разобрана (пусто) — не режется, ключ не мешает."""
+    eng, ch = make(tmp_path, [thought(length=""), ChatResult(FIVE, [], "x:y")], extra=_extra(2))
+    await eng.reply([msg(OWNER, "расскажи", mid=5)])
+    assert len(ch.sent) == 5
+
+
+@pytest.mark.parametrize("pj", [{"behavior": "x"}, {"behavior": {"voice": []}}, {"behavior": {"voice": "x"}}, {"behavior": None}])
+def test_persona_layer_survives_non_dict_behavior_or_voice(pj):
+    from app.config import persona_layer
+    assert "extraMessages" not in str(persona_layer(pj))
