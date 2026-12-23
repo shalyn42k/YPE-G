@@ -142,6 +142,9 @@ def persona_layer(pj: dict) -> dict:
     if "extraMessages" in xm and (type(xm["extraMessages"]) is not int or not 0 <= xm["extraMessages"] <= 3):
         log.warning("persona.json: behavior.voice.extraMessages должен быть целым 0…3, получено %r — действует 1",
                     xm.pop("extraMessages"))
+    for k in ("lengthAfterHooks", "capInScene"):         # срез длины (core/chat/length.py, turn2.prep): нужен bool
+        if k in xm and type(xm[k]) is not bool:
+            log.warning("persona.json: behavior.voice.%s должен быть true или false, получено %r — как без ключа", k, xm.pop(k))
     if dropped:
         log.warning("persona.json: игнорирую ключи, которые задаёт только settings.json: %s", ", ".join(dropped))
     if persona:

@@ -15,6 +15,7 @@ import re
 from typing import TYPE_CHECKING
 
 from .llm.base import ChatRequest, LLMError
+from .text import ACTION_LINE, length_event, place_cap
 
 if TYPE_CHECKING:
     from .engine import Ctx, Engine
@@ -183,9 +184,6 @@ def unworthy(ctx, t: dict) -> bool:
     return not any(getattr(m, "mentioned", False) for m in ctx.batch) and t["worth"] < float(floor)
 
 
-ACTION_LINE = re.compile(r"^\s*\*[^*\n]+\*\s*$")
-
-
 def cap_lines(text: str | None, length: str, extra: int = 1) -> tuple[str | None, int]:
     """Не больше сообщений, чем решила мысль (верхняя граница «length» + extra запаса). Ремарки в звёздочках — действия
     в ролевой, не реплики: не считаются, но всего строк — не больше вдвое. Режется хвост. → (текст, сколько срезано)."""
@@ -214,6 +212,16 @@ def drop_meta(text: str | None) -> str | None:
     if not text:
         return text
     return "\n".join(line for line in text.split("\n") if not META.search(line)).strip()
+
+
+def append_line(msg: dict, line: str) -> dict:
+    """Строка в конец сообщения: строка-содержимое — через пустую строку, список — последним текстовым элементом."""
+    c = msg["content"]
+    if not line:
+        return msg
+    if isinstance(c, str):
+        return {**msg, "content": f"{c}\n\n{line}"}
+    return {**msg, "content": [*c, {"type": "text", "text": line}]}
 
 
 def render(t: dict) -> str:
@@ -444,7 +452,13 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
     notes += engine.persona.situational(topic, flags)
     if lore := engine.persona.lore(topic):
         notes.append("## What you know about yourself on this topic (факты/)\n" + lore)
-    turn_msg = _prepend(user_msg, SAY.format(thought="\n\n".join(notes)))
+    # сцена и capInScene=false: ни строки о числе сообщений, ни среза — одно условие на оба (читает и prep)
+    no_cap = ctx.report["no_cap"] = ctx.report.get("scene") == "сцена" and engine.cfg.get("behavior.voice.capInScene", True) is False
+    last = ""                                           # число мысли — последней строкой: «сказать» слушает её лучше пометки
+    if t["form"] in ("text", "photo") and t.get("length") and not t.get("task") and not ctx.service and not ctx.report.get("uncapped") \
+            and not no_cap:
+        last = f"[Messages: {t['length']} — not more.]"
+    turn_msg = append_line(_prepend(user_msg, SAY.format(thought="\n\n".join(notes))), last)
     system = [engine.persona.stable()]
     for h in engine.reg.hooks_for("system"):
         if h.module.startswith(("plugins.", "ypeg_plugins.")):
@@ -484,7 +498,13 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
                     **ctx.report["usage"])
     def prep(raw: str) -> str:                                # служебное прочь, длина по «мысли», цитата — и для повтора
         text, cut = drop_meta(raw), 0
-        if not ctx.report.get("uncapped"):                   # обещанное сообщение длиной «мысли» не режется
+        no_cap = ctx.report["no_cap"]
+        if ctx.report.get("uncapped"):                       # обещанное сообщение длиной «мысли» не режется
+            pass
+        elif engine.cfg.get("behavior.voice.lengthAfterHooks", False) is True:    # срез — последним шагом, хуком cap_length
+            place_cap(ctx.report, text, t.get("length", ""), engine.cfg.get("behavior.voice.extraMessages", 1),
+                      "scene" if no_cap else "")              # сцена и capInScene=false — среза нет (предел пузырей остаётся)
+        elif not no_cap:
             text, cut = cap_lines(text, t.get("length", ""), engine.cfg.get("behavior.voice.extraMessages", 1))
         if cut:
             engine.db.event("suppressed", what="over_length", chat=ctx.chat_id, length=t.get("length"), lines=cut)
@@ -497,6 +517,8 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
     sent = await engine.deliver(ctx, text)
     if not sent and ctx.report.get("redo"):                  # фильтр выкинул весь ответ и сказал почему — один повтор, как в v1
         result, added, sent = await engine._redo(ctx, req, "say", result, added, ctx.report.pop("redo"), prep)
+    if ev := length_event(ctx.report, sent):      # мерка среза: на каждом ходе v2, где положен предел
+        journal(engine, "length_cut", chat=ctx.chat_id, **ev)
     if engine.carry(ctx, added, sent):
         return []
     if not sent and not ctx.report.get("silent_logged") and not ctx.report.get("unsent_whole") and not engine._acted(added):

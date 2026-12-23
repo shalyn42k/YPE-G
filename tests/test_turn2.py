@@ -732,3 +732,118 @@ async def test_extra_messages_with_empty_thought_length_does_not_cut(tmp_path):
 def test_persona_layer_survives_non_dict_behavior_or_voice(pj):
     from app.config import persona_layer
     assert "extraMessages" not in str(persona_layer(pj))
+
+
+# --- число сообщений последней строкой входа «сказать» (docs/architecture.md §4) ----------------------------------
+
+LAST = "[Messages: 1-2 — not more.]"
+
+
+def _say_input(eng):
+    return eng.llm.reqs[1].messages[-1]["content"]
+
+
+async def test_say_input_ends_with_the_thought_length_line(tmp_path):
+    eng, ch = make(tmp_path, [thought(), ChatResult("давай", [], "x:y")], extra=V2)
+    await eng.reply([msg(OWNER, "расскажи", mid=5)])
+    content = _say_input(eng)
+    assert content.endswith("расскажи\n\n" + LAST) and content.count("[Messages:") == 1
+    assert "reply: text, messages: 1-2" in content                      # строка решения в пометках на месте
+    assert eng.llm.reqs[1].system.count("not more") == 0 and "not more" not in eng.llm.reqs[0].messages[-1]["content"]
+    assert [t for _, t in ch.sent] == ["давай"]
+
+
+async def test_say_input_has_no_line_without_a_length(tmp_path):
+    eng, _ = make(tmp_path, [thought(length=""), ChatResult("давай", [], "x:y")], extra=V2)
+    await eng.reply([msg(OWNER, "расскажи", mid=5)])
+    assert "[Messages:" not in _say_input(eng)
+
+
+@pytest.mark.parametrize("scene,key,line", [("сцена", False, False), ("сцена", True, True), ("флирт", False, True),
+                                            (None, False, True)])
+async def test_line_and_cut_follow_the_same_scene_condition(tmp_path, scene, key, line):
+    raw = "раз\nдва\nтри\nчетыре\nпять"
+    extra = {**V2, "behavior": {"voice": {"capInScene": key}}}
+    eng, ch = make(tmp_path, [thought(length="1", scene=scene), ChatResult(raw, [], "x:y")], extra=extra)
+    await eng.reply([msg(OWNER, "расскажи", mid=5)])
+    sent = [t for _, t in ch.sent]
+    assert ("[Messages: 1 — not more.]" in _say_input(eng)) is line
+    assert (len(sent) == 5) is (not line)                              # нет строки — нет среза, и наоборот
+
+
+async def test_service_and_uncapped_turns_have_no_line(tmp_path):
+    from app.engine import Ctx
+    eng, _ = make(tmp_path, [thought(), ChatResult("а", [], "x:y"), thought(), ChatResult("б", [], "x:y")], extra=V2)
+    await Ctx(eng, OWNER, "owner", OWNER, []).say("перескажи сводку", uncapped=True)
+    eng.db.add_message(OWNER, "in", "ок")
+    await Ctx(eng, OWNER, "owner", OWNER, []).say("перескажи сводку")
+    say = [r for r in eng.llm.reqs if r.messages and "[Messages:" in json.dumps(r.messages, ensure_ascii=False)]
+    assert say == []
+
+
+@pytest.mark.parametrize("form,extra_t", [("reaction", {}), ("voice", {}), ("sticker", {}),
+                                          ("gif", {}), ("meme", {}), ("text", {"task": True})])
+async def test_no_line_for_other_forms_and_for_a_task(tmp_path, form, extra_t):
+    eng, _ = make(tmp_path, [thought(form=form, **extra_t), ChatResult("NO_REPLY", [], "x:y")], extra=V2)
+    await eng.reply([msg(OWNER, "расскажи", mid=5)])
+    assert len(eng.llm.reqs) == 2 and "not more" not in _say_input(eng)
+
+
+async def test_photo_turn_has_the_line_last_too(tmp_path):
+    # «фото»: число — текстовые сообщения помимо снимка (срез снимок не считает); снимок при строке не пропадает
+    eng, _ = make(tmp_path, [thought(form="photo"), ChatResult("вот", [], "x:y")], extra=V2)
+    await eng.reply([msg(OWNER, "скинь фотку", mid=5)])
+    content = _say_input(eng)
+    assert content.endswith("скинь фотку\n\n" + LAST) and content.count("[Messages:") == 1
+
+
+def test_append_line_to_a_list_content_adds_the_last_text_item():
+    from app.turn2 import append_line
+    m = {"role": "user", "content": [{"type": "text", "text": "a"}, {"type": "image", "source": {}}]}
+    out = append_line(m, LAST)
+    assert out["content"][-1] == {"type": "text", "text": LAST} and out["content"][:2] == m["content"]
+    assert len(m["content"]) == 2                                      # исходное сообщение не тронуто
+    assert append_line({"role": "user", "content": "x"}, "") == {"role": "user", "content": "x"}
+
+
+async def test_reply_with_only_the_line_is_cut_by_no_notes_and_stays_silent(tmp_path):
+    eng, ch = make(tmp_path, [thought(), ChatResult(LAST, [], "x:y")], extra=V2)
+    await eng.reply([msg(OWNER, "расскажи", mid=5)])
+    assert _say_input(eng).endswith("\n\n" + LAST)                     # строка была во входе «сказать»…
+    assert ch.sent == [] and len(eng.llm.reqs) == 2                    # …её повтор срезан → пусто → тишина, без повтора
+
+
+async def test_line_repeated_in_the_reply_is_cut_and_the_rest_goes(tmp_path):
+    eng, ch = make(tmp_path, [thought(), ChatResult("давай\n" + LAST, [], "x:y")], extra=V2)
+    await eng.reply([msg(OWNER, "расскажи", mid=5)])
+    assert [t for _, t in ch.sent] == ["давай"]
+
+
+async def test_say_history_does_not_keep_the_line(tmp_path):
+    eng, _ = make(tmp_path, [thought(), ChatResult("давай", [], "x:y")], extra=V2)
+    await eng.reply([msg(OWNER, "расскажи", mid=5)])
+    assert "[Messages:" not in json.dumps(eng.db.history(OWNER), ensure_ascii=False)
+
+
+async def test_redo_keeps_the_same_line(tmp_path):
+    eng, _ = make(tmp_path, [thought(length="1"), ChatResult("Зассала?", [], "x:y"), ChatResult("ха", [], "x:y")], extra=V2)
+    await eng.reply([msg(OWNER, "Или зассала?", mid=5)])
+    assert len(eng.llm.reqs) == 3 and "[Messages: 1 — not more.]" in eng.llm.reqs[1].messages[-1]["content"]
+    assert json.dumps(eng.llm.reqs[2].messages, ensure_ascii=False).count("[Messages: 1 — not more.]") == 1
+
+
+async def test_say_input_line_for_a_range_length(tmp_path):
+    eng, _ = make(tmp_path, [thought(length="2-3"), ChatResult("давай", [], "x:y")], extra=V2)
+    await eng.reply([msg(OWNER, "расскажи", mid=5)])
+    assert _say_input(eng).endswith("расскажи\n\n[Messages: 2-3 — not more.]")
+
+
+async def test_v1_request_is_unchanged(tmp_path, monkeypatch):
+    from app import turn2
+    def boom(*a, **k):
+        raise AssertionError("v1 не должен собирать строку о числе сообщений")
+    monkeypatch.setattr(turn2, "append_line", boom)                    # v1 не проходит через новый код вовсе
+    eng, ch = make(tmp_path, [ChatResult("давай", [], "x:y")])
+    await eng.reply([msg(OWNER, "расскажи", mid=5)])
+    assert [t for _, t in ch.sent] == ["давай"] and len(eng.llm.reqs) == 1
+    assert "[Messages:" not in json.dumps([r.messages for r in eng.llm.reqs], ensure_ascii=False)
