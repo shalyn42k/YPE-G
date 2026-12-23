@@ -54,6 +54,7 @@ def _enabled(ctx) -> bool:
 
 _SECRETS = [
     (re.compile(r"(?<=://)[^/\s:@]+:[^/\s@]+@"), "***@"),
+    (re.compile(r"\b(?:bot)?\d{6,}:[A-Za-z0-9_\-]{30,}"), "***"),      # Telegram bot token, also inside a request address
     (re.compile(r"\bsk-[A-Za-z0-9_\-]{8,}"), "***"),
     (re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})"), "***"),
     (re.compile(r"\bxox[abpr]-[A-Za-z0-9\-]{8,}"), "***"),
@@ -65,10 +66,18 @@ _SECRETS = [
 
 def mask(text: str) -> str:
     """Hide the value of the obvious kinds of secret (keys with a known prefix, Bearer, `token=…`, `"password": "…"`,
-    `://user:pass@`) before a post leaves: a tool's argument or result can carry one. No rule for "any long string"."""
+    `://user:pass@`, a Telegram bot token `<digits>:<30+ chars>`) before a post leaves: a tool's argument or result
+    can carry one. No rule for "any long string"."""
     for rx, rep in _SECRETS:
         text = rx.sub(rep, text)
     return text
+
+
+def _safe_err(e: BaseException) -> str:
+    """An error for the log without the foreign text: the request address holds the bot token, and aiohttp puts it into
+    the message. Only the class name and, from our own RuntimeError, `telegram N`; all of it goes through `mask`."""
+    m = re.fullmatch(r"telegram (\d{3})", str(e)) if isinstance(e, RuntimeError) else None
+    return mask(type(e).__name__ + (f" {m.group(0)}" if m else ""))
 
 
 def post(ctx, text: str, full: str | None = None, db: bool = True, part: str = "") -> None:
@@ -132,7 +141,7 @@ async def _deliver(s, url: str, body: dict, label: str) -> bool:
                 raise err
             return True
         except Exception as e:
-            log.warning("мозг: часть %s не ушла (попытка %d из 2): %s", label or "1/1", attempt, e)
+            log.warning("мозг: часть %s не ушла (попытка %d из 2): %s", label or "1/1", attempt, _safe_err(e))
             if attempt == 1:
                 try:
                     wait = min(30.0, float(getattr(e, "retry_after", 0) or 0))
@@ -162,7 +171,7 @@ async def _sender(chat: int) -> None:
                 await _deliver(s, url, {"chat_id": chat, "text": str(text), "disable_notification": True,
                                         "link_preview_options": {"is_disabled": True}}, getattr(text, "part", ""))
             except Exception as e:
-                log.debug("мозг: %s", e)
+                log.debug("мозг: %s", _safe_err(e))
             await asyncio.sleep(0.7)
 
 
@@ -552,7 +561,7 @@ def turn_report(ctx, r: dict):
             post(ctx, part, full=full if i == 0 and len(parts) > 1 else None, db=i == 0,
                  part=f"{i + 1}/{len(parts)}")
         except Exception as e:
-            log.warning("мозг: часть %d/%d не ушла: %s", i + 1, len(parts), e)
+            log.warning("мозг: часть %d/%d не ушла: %s", i + 1, len(parts), _safe_err(e))
 
 
 DONE = ("write", "photo")          # исходы «сделала»: написала, сняла и отправила фото

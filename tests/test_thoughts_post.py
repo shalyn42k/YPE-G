@@ -366,3 +366,59 @@ def test_two_failures_are_logged_and_the_next_part_goes(waits, caplog, monkeypat
         asyncio.run(go())
     assert s.sent == ["one", "one", "two"]
     assert "1/2" in caplog.text and "потеряна" in caplog.text
+
+
+TOKEN = "bot123456789:" + "AAAA" + "b" * 31      # 35 characters after the colon
+
+
+def test_mask_hides_a_bot_token():
+    assert TOKEN[3:] not in thoughts.mask(f"https://api.telegram.org/{TOKEN}/sendMessage")
+    assert TOKEN[3:] not in thoughts.mask(f"bad {TOKEN[3:]} here")
+    assert "12:30" in thoughts.mask("at 12:30")
+
+
+def test_bot_token_rule_leaves_ordinary_text():
+    for text in ("see https://example.org/page:2024/notes-and-more-and-more-and-more", "id 1234567890:42 ok",
+                 "ratio 1234567:short_tail", "at 2026-12-22 12:30:15"):
+        assert thoughts.mask(text) == text
+
+
+def test_error_with_the_request_address_leaves_no_token_in_the_log(waits, caplog):
+    import asyncio
+    s = FakeSession([ValueError(f"Invalid URL: https://api.telegram.org/{TOKEN}/sendMessage")] * 2)
+    with caplog.at_level("DEBUG", logger="thoughts"):
+        assert asyncio.run(thoughts._deliver(s, "u", {"text": "p"}, "1/1")) is False
+    assert TOKEN[3:] not in caplog.text and "ValueError" in caplog.text
+
+
+def test_sender_debug_log_has_no_token(waits, caplog, monkeypatch):
+    import asyncio
+
+    class Boom:
+        async def post(self, url, json=None, data=None):
+            raise ValueError(f"Invalid URL: {url}")
+
+    class Sess:
+        async def __aenter__(self):
+            return Boom()
+
+        async def __aexit__(self, *a):
+            return False
+    monkeypatch.setattr(thoughts.aiohttp, "ClientSession", lambda **kw: Sess())
+    monkeypatch.setenv("THOUGHTS_BOT_TOKEN", TOKEN[3:])
+
+    async def go():
+        monkeypatch.setattr(thoughts, "_queue", asyncio.Queue())
+        thoughts._queue.put_nowait((b"x", "cap"))          # a photo: sent without `_deliver`
+        task = asyncio.create_task(thoughts._sender(1))
+        for _ in range(20):
+            await asyncio.sleep(0)
+        task.cancel()
+    with caplog.at_level("DEBUG", logger="thoughts"):
+        asyncio.run(go())
+    assert "ValueError" in caplog.text and TOKEN[3:] not in caplog.text
+
+
+def test_safe_err_keeps_the_status_only():
+    assert thoughts._safe_err(RuntimeError("telegram 429")) == "RuntimeError telegram 429"
+    assert thoughts._safe_err(RuntimeError(f"x {TOKEN}")) == "RuntimeError"
