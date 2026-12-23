@@ -1,6 +1,6 @@
 # YPE-G setup guide
 
-*Checked against version 0.5.3.*
+*Checked against version 0.5.4.*
 
 One guide for running YPE-G, building your own persona and writing a plugin. Start with the
 [README](README.md) for installation; come here for details.
@@ -41,8 +41,8 @@ Before the first start of a new version, copy the database; the code does not ma
 may add a migration. The database runs in WAL mode, so the live data is also in `ypeg.db-wal` next to `ypeg.db`: copying
 only `*.db` can lose the latest changes. Either **stop the persona and copy the whole `data/<id>/` folder**, or take a
 consistent copy while it runs: `sqlite3 data/<id>/ypeg.db ".backup copy.db"` (in Python, `conn.backup(other)`).
-Version 0.5.4 has migration 3 (one column, `messages.relay`): an older build still works on such a database, but there
-is no automatic way back.
+Version 0.5.4 adds one migration at the first start (`user_version` 2 → 3): `ALTER TABLE messages ADD COLUMN relay`. It only
+adds a column, so the previous version still runs on such a database and ignores the column; there is no automatic way back.
 
 ## Running without Docker
 
