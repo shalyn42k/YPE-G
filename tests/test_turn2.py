@@ -847,3 +847,18 @@ async def test_v1_request_is_unchanged(tmp_path, monkeypatch):
     await eng.reply([msg(OWNER, "расскажи", mid=5)])
     assert [t for _, t in ch.sent] == ["давай"] and len(eng.llm.reqs) == 1
     assert "[Messages:" not in json.dumps([r.messages for r in eng.llm.reqs], ensure_ascii=False)
+
+
+@pytest.mark.parametrize("who", ["owner", "guest", "group"])
+async def test_scene_without_a_cap_only_in_the_owner_private_chat(tmp_path, who):
+    # «в сценах не резать» (capInScene=false) — только его личка; у гостя и в группе сцена режется и строка с числом есть
+    from tests.test_skills import GROUP, GUEST
+    chat, sender = {"owner": (OWNER, OWNER), "guest": (GUEST, GUEST), "group": (GROUP, OWNER)}[who]
+    raw = "раз\nдва\nтри\nчетыре\nпять"
+    extra = {**V2, "behavior": {"voice": {"capInScene": False}}}
+    eng, ch = make(tmp_path, [thought(length="1", scene="сцена"), ChatResult(raw, [], "x:y")], extra=extra)
+    await eng.reply([msg(chat, "Аня, расскажи", sender=sender, mid=5, mentioned=(who == "group"))])
+    sent = [t for c, t in ch.sent if c == chat]
+    line = "[Messages: 1 — not more.]" in _say_input(eng)
+    assert line is (who != "owner")
+    assert (len(sent) == 5) is (who == "owner")                        # в его личке — без среза, иначе срез
