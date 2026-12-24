@@ -36,6 +36,31 @@ def test_the_service_word_is_dropped_and_the_rest_stays(text, kept):
     assert [b.text for b in split_bubbles(text)] == kept
 
 
+@pytest.mark.parametrize("text", [
+    "NO_REPLY.",                        # the model easily puts a full stop after it
+    "NO_REPLY!",
+    "NO_REPLY…",
+    "[[reply_to:5]] NO_REPLY.",
+    "no_reply.",
+    "«NO_REPLY.»",
+])
+def test_the_service_word_with_trailing_punctuation_is_silence(text):
+    assert split_bubbles(text) == []
+
+
+def test_punctuation_does_not_widen_the_russian_silence_word():
+    """«Молчу.» is a real reply («тише!» — «молчу.»): only the service token takes trailing punctuation."""
+    assert [b.text for b in split_bubbles("молчу.")] == ["молчу."]
+    assert [b.text for b in split_bubbles("ладно\nNO_REPLY.")] == ["ладно"]
+    assert [b.text for b in split_bubbles("no reply? серьёзно")] == ["no reply? серьёзно"]
+
+
+def test_plain_english_no_reply_is_a_reply():
+    """«ну что он?» — «No reply…»: words with a space are speech, only the token with an underscore is silence."""
+    for t in ("No reply…", "no reply.", "NO REPLY"):
+        assert [b.text for b in split_bubbles(t)] == [t]
+
+
 def test_words_around_the_service_word_are_not_touched():
     """Only a bubble that is the service word as a whole goes; a sentence that mentions it is a sentence."""
     assert split_bubbles("[[reply_to:7]] это не NO_REPLY") == [Bubble("это не NO_REPLY", 7)]

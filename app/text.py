@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-SILENT = re.compile(r"^\s*(NO_REPLY|NOREPLY|\[?молчу\]?)\s*$", re.I)
+SILENT = re.compile(r"^\s*(NO_REPLY\s*[.!…]*|NOREPLY|\[?молчу\]?)\s*$", re.I)   # точка после служебного слова — тоже молчание; «молчу.» и «no reply…» — реплики
 NO_REPLY_LINE = re.compile(r"^\s*NO_REPLY\s*$", re.I | re.M)
 # [[reply_to:123]], [[reply_to_current]] и частые кривые варианты: <reply_to:123>, [reply_to:123]
 REPLY_TAG = re.compile(r"[\[<]{1,2}\s*reply_to(?::\s*(\d+)|_current)\s*[\]>]{1,2}", re.I)
