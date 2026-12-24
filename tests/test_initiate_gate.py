@@ -322,7 +322,7 @@ async def test_nudge_asks_the_gate(tmp_path, monkeypatch):
 async def test_busy_reply_asks_the_gate(tmp_path, monkeypatch):
     from core.life import busy
     eng, _ = make(tmp_path)
-    eng.db.set("busy", {"pending": True, "until": 0, "nextReplyAt": 0})
+    eng.db.set("busy", {"pending": True, "until": 0, "nextReplyAt": 0, "held": [{"id": 3, "ts": time.time()}]})
     said, asked = _said(eng), _gate(monkeypatch)
     await busy.busy_pending(octx(eng))
     assert asked == [(OWNER, "busy")] and said == []

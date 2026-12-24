@@ -249,7 +249,7 @@ v2: think → say] → filters → deliver.)
   reactions only through the thought's text.
 - **Tools by form.** Say gets text tools plus the tools of the form think chose (`_tools`, `app/turn2.py`); photo tools
   only when the form is `photo`. When think picks `text`, she cannot send a photo even if she then decides to send it.
-- **23† output filters** patch or cancel the reply; length is set in five places and the length filter cuts about one
+- **24† output filters** patch or cancel the reply; length is set in five places and the length filter cuts about one
   reply in four. With `behavior.voice.lengthAfterHooks: true` the cut moves to the last step: `turn()` puts the limit
   in `ctx.report["length_cap"]` and the hook `cap_length` (`core/chat/length.py`, order 999 — the last, never put a hook
   above it) cuts after all other filters, counting lines per bubble (so « / » counts); a stage direction (a whole line in `*…*`) is not a reply, all lines are
@@ -537,7 +537,7 @@ read and write them. Example: mood lives under the `proactive` key, written by `
 | Key group | Owner (target) | Writers now |
 |---|---|---|
 | `sleep:*` | `core/life/sleep.py` | sleep, its output filter, `pcsleep`, the panel button |
-| `busy:*` | `core/life/busy.py` | three modules |
+| `busy:*` | `core/life/busy.py` | three modules; `busy.held` (numbers and times of the held messages, written by the gate) is what the after-busy answer is about: the service turn names only them, `busy:answering` (set around that turn only) makes the `outgoing` hook cut a `[[reply_to:N]]` whose N is not held, and an empty `held` means no turn; a group turn while the private chat is held moves `nextReplyAt` to now |
 | mood (now under `proactive`) | `core/life/mood.py`, own key | `mood.py`, `proactive.py` |
 | scene | `core/chat/scene.py` | four modules |
 | grudge | `plugins/attitude` | `attitude`, nightly jobs, housekeeping |
@@ -617,7 +617,7 @@ Status: *partial*.
 - **Eval on 2–3 different models** (cheap fast, mid, another vendor) on a demo persona. A prompt change is accepted only
   if no model got worse. *(partial: `tools/eval/` exists and runs one model, a stub or the settings' own; several models in one run — not done; the bench with real data lives in the private repo.)*
 - **Output filter registry.** Every filter that patches model output is registered: what it catches, which model,
-  date and a test example. The number of filters should go down. *(partial: 5 rows registered, about 23† filters
+  date and a test example. The number of filters should go down. *(partial: 5 rows registered, about 24† filters
   exist and the number grows.)*
 
   | Filter | What it catches | Example | Test |
