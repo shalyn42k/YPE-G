@@ -4647,6 +4647,9 @@ def _fixed_now(monkeypatch, *mods):
     now = dt.datetime(2026, 12, 23, 10, 0, tzinfo=ZoneInfo("Europe/Warsaw")).timestamp()
     for m in mods:
         monkeypatch.setattr(m, "time", types.SimpleNamespace(time=lambda: now))
+        if hasattr(m, "clock"):                                  # `from app.timeutil import clock` — the module's own name
+            monkeypatch.setattr(m, "clock", lambda: now)
+    monkeypatch.setattr("app.timeutil.clock", lambda: now)     # day_label reads clock() (948f944), not the module's time
     return now
 
 
