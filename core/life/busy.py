@@ -1,16 +1,18 @@
 """Занятость (работа, пары): болтовня копится, раз в 8–28 мин персона отвечает на всё сразу.
 Сразу проходят: медиа, важное/просьбы, 15 мин после «срочно», ≥3 сообщений собеседника за 5 мин. Группы — не касается:
 в группе она отвечает, а групповой ход отпускает придержанную личку (busy_release).
-Придержанное записано в `held` (номера и время сообщений): ответ после занятости — только на них, цитата вне `held` срезается."""
+Придержанное записано в `held` (номер и время сообщения); сами сообщения лежат в таблице messages — «минутка» собирает из них
+пачку и отвечает обычным ходом, как сон (wake_inbox). Занятость кончилась, а `held` не пуст — новое сообщение тоже придерживается."""
 from __future__ import annotations
 
+import json
 import random
 import time
 from typing import Annotated
 
+from app.channels.base import Incoming, Media
 from app.engine import Gate
 from app.skills import every, hook, tool
-from app.text import REPLY_TAG
 from core.debug import thoughts
 from core.life import state as S
 
@@ -38,25 +40,33 @@ def track_urgent(ctx, msg):
 
 @hook("gate", order=40)
 def busy_gate(ctx, batch):
-    if not ctx.is_owner or ctx.is_group or not S.busy(ctx.db) or S.asleep(ctx.db):
-        return None
+    if not ctx.is_owner or ctx.is_group or S.asleep(ctx.db) or _answering(ctx):
+        return None                                  # служебный ответ после занятости (busy:answering) гейт не держит
     b = S.busy_state(ctx.db)
+    busy_now = S.busy(ctx.db)
+    if not busy_now and not (b.get("pending") and b.get("held")):
+        return None
+    leftover = not busy_now                          # занятость кончилась, придержанное ещё не отвечено — оно и это вместе
     has_media = any(m.media and m.media[0].kind != "sticker" for m in batch)
     important = bool(S.important_rx(ctx).search(ctx.text))
     urgent_window = time.time() - (ctx.db.get("busy:lastUrgent") or 0) < 15 * 60
     spammed = len([t for t in (ctx.db.get("busy:inbound", []) or []) if time.time() - t < 300]) >= 3
-    why = ("фото/видео" if has_media else "важное/просьба/дело" if important
+    why = None if leftover else ("фото/видео" if has_media else "важное/просьба/дело" if important
            else "после «срочно» 15 мин всё проходит" if urgent_window else "засыпал сообщениями" if spammed else None)
-    if why:
+    if why and not b.get("held"):
         ctx.report["gate_note"] = f"🔓 Прошло сквозь занятость ({b.get('why')}): {why}"
         if b.get("pending"):
-            ctx.db.set("busy", {**b, "pending": False, "nextReplyAt": 0, "held": []})   # ход ответит на всю пачку сам
+            ctx.db.set("busy", {**b, "pending": False, "nextReplyAt": 0})
         return None
-    if not b.get("pending"):
+    if why or leftover:          # придержанного нет в истории: это сообщение ждёт его, минутка сразу отвечает на всё одним ходом
+        if why:
+            ctx.report["gate_note"] = f"🔓 Прошло сквозь занятость ({b.get('why')}): {why} — вместе с придержанным"
+        b.update(pending=True, nextReplyAt=time.time())
+    elif not b.get("pending"):
         b.update(pending=True, nextReplyAt=time.time() + random.uniform(8, 28) * 60)
-    known = {h.get("id") for h in b.get("held") or []}
-    b["held"] = ([*(b.get("held") or []), *({"id": m.msg_id, "ts": m.ts} for m in batch
-                                            if m.msg_id is not None and m.msg_id not in known)])[-30:]
+    known = {(h.get("id"), h.get("ts") if h.get("id") is None else None) for h in b.get("held") or []}
+    new = [{"id": m.msg_id, "ts": m.ts} for m in batch if (m.msg_id, m.ts if m.msg_id is None else None) not in known]
+    b["held"] = [*(b.get("held") or []), *new][-30:]
     ctx.db.set("busy", b)
     tz = S.his_tz(ctx)
     return Gate(f"⏸ Придержано занятостью («{b.get('why')}»): ответит в «минутку» ~{S.hm(tz, b['nextReplyAt'])}, "
@@ -85,14 +95,32 @@ def busy_release(ctx, report):
         ctx.db.set("busy", {**b, "nextReplyAt": time.time()})
 
 
-@hook("outgoing", order=5)
-def busy_cut_quote(ctx, text: str) -> str:
-    """Служебный ход «ответ после занятости»: цитата не на придержанное сообщение срезается, текст остаётся.
-    Метка разбирается позже (split_bubbles после хуков), поэтому хук видит её в тексте."""
-    ids = ctx.db.get("busy:answering")
-    if not ids or ctx.is_group or not ctx.service or not text:   # метка, оставшаяся после убитого процесса, обычный ход не задевает
-        return text
-    return REPLY_TAG.sub(lambda m: m.group(0) if not m.group(1) or int(m.group(1)) in ids else "", text)
+def _answering(ctx) -> bool:
+    """Метка стоит только на время хода «ответ после занятости»; оставшаяся от убитого процесса (старше 10 мин) не считается."""
+    t = ctx.db.get("busy:answering")
+    return isinstance(t, (int, float)) and time.time() - t < 600     # список номеров — метка прежней сборки, не считается
+
+
+def _held_batch(ctx, held) -> list[Incoming]:
+    """Пачка Incoming из таблицы messages по `held`: по номеру Telegram, а запись без номера (id None) — по времени."""
+    chat = ctx.cfg.owner_id
+    rows = {}
+    for h in held:
+        if h.get("id") is not None:
+            r = ctx.db.conn.execute("SELECT * FROM messages WHERE chat_id=? AND direction='in' AND tg_id=? ORDER BY id DESC LIMIT 1",
+                                    (chat, h["id"])).fetchone()
+        else:
+            r = ctx.db.conn.execute("SELECT * FROM messages WHERE chat_id=? AND direction='in' AND tg_id IS NULL "
+                                    "AND ABS(ts-?)<0.001 ORDER BY id LIMIT 1", (chat, h.get("ts") or 0)).fetchone()
+        if r:
+            rows[r["id"]] = r
+    out = []
+    for r in sorted(rows.values(), key=lambda r: (r["ts"], r["id"]))[-20:]:
+        media = [Media(**{k: d.get(k) for k in ("kind", "path", "mime", "caption")}, meta=d.get("meta") or {})
+                 for d in (json.loads(r["media"]) if r["media"] else [])]
+        out.append(Incoming(chat_id=chat, sender_id=r["sender_id"] or chat, text=r["text"] or "", msg_id=r["tg_id"],
+                            ts=r["ts"], media=media, reply_to=r["reply_to"]))
+    return out
 
 
 @every("1m")
@@ -105,27 +133,23 @@ async def busy_pending(ctx):
     if not held:                                   # состояние старого образца: лучше промолчать, чем ответить на давнее второй раз
         ctx.db.set("busy", {**b, "pending": False, "nextReplyAt": 0, "held": []})
         return
+    if S.asleep(ctx.db):                           # уснула — придержанное ждёт пробуждения
+        return
     busy_now = S.busy(ctx.db)
     if busy_now and time.time() < (b.get("nextReplyAt") or 0):
         return
     if ctx.engine.busy(ctx.cfg.owner_id):
         return
     if not S.can_initiate(ctx, ctx.cfg.owner_id, "busy")[0]:
-        return
+        return                                     # общий вход; для «busy» тихие часы, лимит, лестница и пауза не режут (state.INITIATE_SKIP)
+    batch = _held_batch(ctx, held)
     ctx.db.set("busy", {**b, "pending": False, "nextReplyAt": 0, "held": []})
+    if not batch:                                  # строки не нашлись: отвечать не на что
+        return
     thoughts.decision(ctx, "busy", "write", "ответ на накопившееся")
-    tz = S.his_tz(ctx)
-    times = ", ".join(S.hm(tz, h.get("ts")) for h in held)
-    nums = ", ".join(str(h.get("id")) for h in held)
-    ctx.db.set("busy:answering", [h.get("id") for h in held])
+    ctx.db.set("busy:answering", time.time())
     try:
-        said = await ctx.say("\n".join([
-            f"You are busy ({b.get('why')}), but you have a minute." if busy_now else "You are free now.",
-            f"While you were busy, the owner wrote to you at {times} (message numbers {nums}). Answer only those — "
-            "briefly, like someone glancing at the phone between things: one or two messages for all of them; quote "
-            "only these numbers, nothing older. You may mention in passing that you are busy. If there is nothing "
-            "left to answer — reply exactly NO_REPLY.",
-        ]), label="⏸ ответ после занятости")
+        said = await ctx.engine.reply(batch)       # обычный ход: модель видит тексты и картинки, цитаты по номерам настоящие
     finally:
         ctx.db.delete("busy:answering")
     if said:

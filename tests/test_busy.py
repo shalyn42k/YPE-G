@@ -1,5 +1,5 @@
-"""Занятость (core/life/busy.py), хотфикс Р96: ответ после занятости — только на придержанное (часть 2);
-групповой ход отпускает придержанную личку (часть 1, вариант Б)."""
+"""Занятость (core/life/busy.py): минутка отвечает обычным ходом на пачку из messages (как сон), гейт ведёт `held`;
+групповой ход отпускает придержанную личку (вариант Б)."""
 from __future__ import annotations
 
 import time
@@ -51,54 +51,70 @@ async def test_gate_does_not_record_the_same_message_twice(tmp_path):
     assert [h["id"] for h in eng.db.get("busy")["held"]] == [11]
 
 
-# --- ответ после занятости: только на придержанное ---------------------------------------
-async def test_answer_after_busy_names_only_the_held_messages(tmp_path, monkeypatch):
+def _held_row(eng, text, mid, ts):
+    """Придержанное сообщение лежит только в таблице messages (гейт остановил ход до записи в историю)."""
+    eng.db.add_message(OWNER, "in", text, tg_id=mid, sender_id=OWNER, ts=ts)
+    return {"id": mid, "ts": ts}
+
+
+def _prompt(eng):
+    return str(eng.llm.reqs[0].messages)
+
+
+# --- ответ после занятости: обычный ход на пачку из messages (как у сна) -------------------
+async def test_the_minute_replies_with_a_batch_from_messages_the_model_sees_the_text(tmp_path, monkeypatch):
     _free_to_write(monkeypatch)
-    eng, _ = make(tmp_path, [ChatResult("ага, смотрю", [], "x:y")])
-    eng.db.add_message(OWNER, "in", "давний вопрос", tg_id=5, sender_id=OWNER, ts=time.time() - 7200)
+    eng, ch = make(tmp_path, [ChatResult("[[reply_to:21]] ага, смотрю", [], "x:y")])
     t1, t2 = time.time() - 600, time.time() - 300
-    _pending(eng, [{"id": 21, "ts": t1}, {"id": 22, "ts": t2}])
+    _pending(eng, [_held_row(eng, "скучаю по тебе", 21, t1), _held_row(eng, "ты где пропала", 22, t2)])
     await busy.busy_pending(octx(eng))
-    prompt = eng.llm.reqs[0].messages[-1]["content"]
-    assert "21" in prompt and "22" in prompt and S.hm(S.his_tz(octx(eng)), t1) in prompt and S.hm(S.his_tz(octx(eng)), t2) in prompt
-    assert "above" not in prompt                                       # «последние выше» убрано
-    assert "давний" not in prompt
+    assert "скучаю по тебе" in _prompt(eng) and "ты где пропала" in _prompt(eng)     # текст, а не только номера
+    assert ch.sent == [(OWNER, "ага, смотрю")]
+    assert [r["reply_to"] for r in _out(eng)] == [21]                                  # цитата по номеру настоящая
     b = eng.db.get("busy")
-    assert not b.get("pending") and not b.get("held")                  # после ответа пусто
+    assert not b.get("pending") and not b.get("held")
 
 
-async def test_quote_outside_the_held_is_cut_and_the_text_stays(tmp_path, monkeypatch):
+async def test_gate_lets_the_answering_turn_through_and_the_mark_is_removed(tmp_path, monkeypatch):
     _free_to_write(monkeypatch)
-    eng, ch = make(tmp_path, [ChatResult("[[reply_to:5]] про давнее\n\n[[reply_to:21]] про это", [], "x:y")])
-    _pending(eng, [{"id": 21, "ts": time.time() - 60}])
+    eng, _ = make(tmp_path, [ChatResult("тут", [], "x:y")])
+    eng.db.set("busy", {"until": time.time() + 3600, "why": "пары", "pending": True, "nextReplyAt": 0,
+                        "held": [_held_row(eng, "привет", 21, time.time() - 60)]})
     seen = []
     real = eng.llm.chat
 
     async def chat(req, role="chat", prefer=None):
-        seen.append(eng.db.get("busy:answering"))
+        batch = [msg(OWNER, "ещё", mid=30)]
+        seen.append((eng.db.get("busy:answering"), busy.busy_gate(octx(eng, batch), batch)))   # занятость идёт, а гейт молчит
         return await real(req, role=role, prefer=prefer)
     eng.llm.chat = chat
     await busy.busy_pending(octx(eng))
-    assert seen and seen[0]                                           # метка стоит, пока идёт служебный ход
-    assert not eng.db.get("busy:answering")                           # и снята после
-    assert ch.sent == [(OWNER, "про давнее"), (OWNER, "про это")]
-    assert [r["reply_to"] for r in _out(eng)] == [None, 21]
+    assert seen and seen[0][0] and seen[0][1] is None
+    assert not eng.db.get("busy:answering")
+    assert not eng.db.get("busy").get("held")                                         # гейт ничего не дописал
 
 
 async def test_answering_mark_is_removed_when_the_turn_fails(tmp_path, monkeypatch):
     _free_to_write(monkeypatch)
-    eng, _ = make(tmp_path, [])                                      # пустой сценарий: модель падает
-    _pending(eng, [{"id": 21, "ts": time.time() - 60}])
-    with pytest.raises(Exception):
+    eng, _ = make(tmp_path, [])
+    _pending(eng, [_held_row(eng, "привет", 21, time.time() - 60)])
+
+    async def boom(batch):
+        assert eng.db.get("busy:answering")                          # метка стоит, пока идёт ход
+        raise RuntimeError("ход упал")
+    monkeypatch.setattr(eng, "reply", boom)                           # сам ход ловит ошибки модели — роняем его целиком
+    with pytest.raises(RuntimeError):
         await busy.busy_pending(octx(eng))
     assert not eng.db.get("busy:answering")
 
 
-async def test_quote_in_an_ordinary_turn_is_not_cut(tmp_path):
-    eng, _ = make(tmp_path, [ChatResult("[[reply_to:5]] ответ", [], "x:y")])
-    eng.db.set("busy", {"until": 0, "held": [{"id": 21, "ts": time.time()}]})
-    await eng.reply([msg(OWNER, "привет", mid=30)])
-    assert [r["reply_to"] for r in _out(eng)] == [5]                  # метки busy:answering нет — хук не срабатывает
+async def test_stale_answering_mark_does_not_open_the_gate_forever(tmp_path):
+    """Процесс убит посреди ответа — метка осталась в базе; занятость снова придерживает."""
+    eng, _ = make(tmp_path)
+    eng.db.set("busy", {"until": time.time() + 3600, "why": "пары"})
+    eng.db.set("busy:answering", time.time() - 3 * 3600)
+    batch = [msg(OWNER, "скучаю", mid=11)]
+    assert isinstance(busy.busy_gate(octx(eng, batch), batch), Gate)
 
 
 async def test_empty_held_means_no_turn_and_pending_is_cleared(tmp_path, monkeypatch):
@@ -114,23 +130,50 @@ async def test_held_survives_a_restart(tmp_path, monkeypatch):
     _free_to_write(monkeypatch)
     eng, ch = make(tmp_path, [ChatResult("тут", [], "x:y")])
     eng.db.set("busy", {"until": time.time() + 3600, "why": "пары"})
-    batch = [msg(OWNER, "скучаю", mid=11)]
+    row = _held_row(eng, "скучаю", 11, time.time() - 60)
+    batch = [msg(OWNER, "скучаю", mid=11, ts=row["ts"])]
     busy.busy_gate(octx(eng, batch), batch)
     eng.db = DB(tmp_path / "e.db")                                    # перезапуск: тот же файл базы, память пуста
     eng.db.set("busy", {**eng.db.get("busy"), "until": 0, "nextReplyAt": 0})
     await busy.busy_pending(octx(eng))
-    assert "11" in eng.llm.reqs[0].messages[-1]["content"] and ch.sent == [(OWNER, "тут")]
+    assert "скучаю" in _prompt(eng) and ch.sent == [(OWNER, "тут")]
 
 
-async def test_message_that_broke_through_clears_held(tmp_path):
-    eng, _ = make(tmp_path)
-    eng.db.set("busy", {"until": time.time() + 3600, "why": "пары", "pending": True, "nextReplyAt": time.time() + 600,
-                        "held": [{"id": 11, "ts": time.time() - 100}]})
-    shot = Media("photo")
-    batch = [msg(OWNER, "", mid=12, media=[shot])]
-    assert busy.busy_gate(octx(eng, batch), batch) is None
+# --- приёмка ведущего: на придержанное отвечают один раз, и ничего не теряется ------------
+async def test_message_after_busy_ended_is_held_too_and_answered_once_with_the_rest(tmp_path, monkeypatch):
+    """Занятость кончилась, минутка не сработала, владелец пишет снова: придержано, минутка — один ход на всё."""
+    _free_to_write(monkeypatch)
+    eng, ch = make(tmp_path, [ChatResult("о, я освободилась", [], "x:y"), ChatResult("второй раз", [], "x:y")])
+    eng.db.set("busy", {"until": time.time() + 3600, "why": "пары"})
+    first = _held_row(eng, "скучаю", 11, time.time() - 120)
+    batch = [msg(OWNER, "скучаю", mid=11, ts=first["ts"])]
+    assert isinstance(busy.busy_gate(octx(eng, batch), batch), Gate)
+    eng.db.set("busy", {**eng.db.get("busy"), "until": time.time() - 1})        # занятость истекла
+    second = _held_row(eng, "ты тут?", 12, time.time() - 30)
+    batch = [msg(OWNER, "ты тут?", mid=12, ts=second["ts"])]
+    assert isinstance(busy.busy_gate(octx(eng, batch), batch), Gate)            # не идёт обычным ходом: придержано
     b = eng.db.get("busy")
-    assert not b["pending"] and not b.get("held")
+    assert [h["id"] for h in b["held"]] == [11, 12] and b["nextReplyAt"] <= time.time()
+    await busy.busy_pending(octx(eng))
+    await busy.busy_pending(octx(eng))                                           # вторая минутка молчит
+    assert ch.sent == [(OWNER, "о, я освободилась")]                             # один ответ одного хода на всё
+    assert "скучаю" in _prompt(eng) and "ты тут?" in _prompt(eng) and len(eng.llm.reqs) == 1
+    assert not eng.db.get("busy").get("pending") and not eng.db.get("busy").get("held")
+
+
+async def test_held_message_without_number_is_in_the_batch_by_time_and_answered(tmp_path, monkeypatch):
+    """Сообщение без номера (msg_id None) учитывается по времени, попадает в пачку и получает ответ."""
+    _free_to_write(monkeypatch)
+    eng, ch = make(tmp_path, [ChatResult("тут я", [], "x:y")])
+    eng.db.set("busy", {"until": time.time() + 3600, "why": "пары"})
+    row = _held_row(eng, "скучаю без номера", None, time.time() - 60)
+    batch = [msg(OWNER, "скучаю без номера", mid=None, ts=row["ts"])]
+    assert isinstance(busy.busy_gate(octx(eng, batch), batch), Gate)
+    assert eng.db.get("busy")["held"] == [{"id": None, "ts": row["ts"]}]
+    eng.db.set("busy", {**eng.db.get("busy"), "until": 0, "nextReplyAt": 0})
+    await busy.busy_pending(octx(eng))
+    assert "скучаю без номера" in _prompt(eng)
+    assert ch.sent == [(OWNER, "тут я")]
 
 
 # --- часть 1, вариант Б: групповой ход отпускает личку ------------------------------------
@@ -138,7 +181,7 @@ async def test_group_turn_releases_the_held_private_chat(tmp_path, monkeypatch):
     _free_to_write(monkeypatch)
     eng, _ = make(tmp_path, [ChatResult("я тут", [], "x:y"), ChatResult("давай, что там", [], "x:y")])
     eng.db.set("busy", {"until": time.time() + 3600, "why": "пары", "pending": True, "nextReplyAt": time.time() + 1500,
-                        "held": [{"id": 11, "ts": time.time() - 100}]})
+                        "held": [_held_row(eng, "ты где", 11, time.time() - 100)]})
     await eng.reply([msg(GROUP, "аня, ты где", sender=OWNER, mentioned=True)])
     assert eng.db.get("busy")["nextReplyAt"] <= time.time()
     await busy.busy_pending(octx(eng))                               # минутная задача отвечает в личке
@@ -152,9 +195,60 @@ async def test_variant_b_group_turn_does_nothing_without_a_held_chat(tmp_path):
     assert eng.db.get("busy") == {"until": eng.db.get("busy")["until"], "why": "пары", "pending": False, "nextReplyAt": 0}
 
 
-async def test_stale_answering_mark_does_not_cut_an_ordinary_turn(tmp_path):
-    """Процесс убит посреди ответа после занятости — метка осталась в базе; обычный ход владельца цитату не теряет."""
-    eng, _ = make(tmp_path, [ChatResult("[[reply_to:5]] ответ", [], "x:y")])
+async def test_message_breaking_through_with_held_joins_them_nothing_lost(tmp_path, monkeypatch):
+    """Важное прошло сквозь занятость, а придержанное ещё есть: оно не очищается вслепую —
+    новое идёт к придержанному, минутка сразу отвечает одним ходом на всё (тексты обоих в запросе)."""
+    _free_to_write(monkeypatch)
+    eng, ch = make(tmp_path, [ChatResult("всё прочла", [], "x:y")])
+    eng.db.set("busy", {"until": time.time() + 3600, "why": "пары"})
+    eng.db.add_message(OWNER, "in", "скучаю", tg_id=11, sender_id=OWNER, ts=time.time() - 100)
+    first = [msg(OWNER, "скучаю", mid=11, ts=time.time() - 100)]
+    assert isinstance(busy.busy_gate(octx(eng, first), first), Gate)
+    eng.db.add_message(OWNER, "in", "", tg_id=12, sender_id=OWNER, ts=time.time())
+    shot = [msg(OWNER, "", mid=12, media=[Media("photo")])]
+    assert isinstance(busy.busy_gate(octx(eng, shot), shot), Gate)
+    b = eng.db.get("busy")
+    assert [h["id"] for h in b["held"]] == [11, 12] and b["nextReplyAt"] <= time.time()
+    await busy.busy_pending(octx(eng))
+    assert ch.sent == [(OWNER, "всё прочла")]
+    assert "скучаю" in str(eng.llm.reqs[-1].messages)
+
+
+async def test_minute_waits_while_asleep(tmp_path, monkeypatch):
+    _free_to_write(monkeypatch)
+    eng, ch = make(tmp_path, [ChatResult("лишнее", [], "x:y")])
+    _pending(eng, [_held_row(eng, "ты где", 21, time.time() - 60)])
+    monkeypatch.setattr(S, "asleep", lambda db: True)
+    await busy.busy_pending(octx(eng))
+    assert ch.sent == [] and eng.db.get("busy")["held"]
+
+
+async def test_old_unheld_question_is_not_in_the_answer_batch(tmp_path, monkeypatch):
+    """Причина хотфикса («отвечает в четвёртый раз»): давнее непридержанное сообщение в пачку не попадает."""
+    _free_to_write(monkeypatch)
+    eng, _ = make(tmp_path, [ChatResult("ага", [], "x:y")])
+    eng.db.add_message(OWNER, "in", "давний вопрос", tg_id=5, sender_id=OWNER, ts=time.time() - 7200)
+    _pending(eng, [_held_row(eng, "ты где", 21, time.time() - 60)])
+    seen = []
+    real = eng.reply
+
+    async def spy(batch):
+        seen.extend(m.text for m in batch)
+        return await real(batch)
+    monkeypatch.setattr(eng, "reply", spy)
+    await busy.busy_pending(octx(eng))
+    assert seen == ["ты где"]
+
+
+async def test_break_through_with_empty_held_clears_pending(tmp_path):
+    eng, _ = make(tmp_path)
+    eng.db.set("busy", {"until": time.time() + 3600, "why": "пары", "pending": True, "nextReplyAt": time.time() + 600, "held": []})
+    batch = [msg(OWNER, "", mid=12, media=[Media("photo")])]
+    assert busy.busy_gate(octx(eng, batch), batch) is None
+    assert not eng.db.get("busy")["pending"]
+
+
+async def test_old_list_mark_from_previous_build_does_not_break_the_gate(tmp_path):
+    eng, _ = make(tmp_path)
     eng.db.set("busy:answering", [21])
-    await eng.reply([msg(OWNER, "привет", mid=30)])
-    assert [r["reply_to"] for r in _out(eng)] == [5]
+    assert busy._answering(octx(eng)) is False

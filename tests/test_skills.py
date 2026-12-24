@@ -2807,6 +2807,7 @@ async def test_sim_busy_catch_up(tmp_path):
     """Прогон: занятость придержала сообщения собеседника — «время прошло», персона отвечает на накопленное (как задача busy_pending)."""
     from tools.builder import sim
     eng, ch = make(tmp_path, [ChatResult("сорян, на паре была", [], "x:y")])
+    eng.db.add_message(OWNER, "in", "ты где", tg_id=3, sender_id=OWNER, ts=time.time() - 300)   # придержанное лежит в messages
     eng.db.set("busy", {"until": time.time() + 3600, "why": "пара", "pending": True, "nextReplyAt": time.time() + 900, "held": [{"id": 3, "ts": time.time() - 300}]})
     await sim._time_passes(eng, OWNER)
     assert [t for _, t in ch.sent] == ["сорян, на паре была"] and not eng.db.get("busy").get("pending")
