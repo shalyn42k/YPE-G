@@ -401,7 +401,7 @@ Status: *done in the tree (step 3, 22.12)*; the dialogue number on the bench (be
 - The facts are numbered lines, `lines(f)` in `timeline.py` (`line(f)` joins them with `; `), one rounding for all of
   them (whole minutes, `// 60`; the marks use it too):
   `F0: since the last message in this chat: 3 h` (from the last message of either of them; always there),
-  `F1: today's first message (before this one) — yours|theirs, 09:10` (by his clock),
+  `F1: today's first message (before this one) — yours|theirs, 09:10` (by his clock; when there is a night break the line adds "— the tail of the night talk; the morning is F3"),
   `F2: after the last pause of 5 h the chat was resumed by you|them at 18:40` (the last resumption within the last 16
   hours, not the calendar day, so a return at 23:40 is still there at 00:10) or, when the message being answered itself
   came after a pause of `gapMin` or more, `F2: after a pause of 5 h the chat was resumed by them with this message`.

@@ -129,7 +129,8 @@ def lines(f: dict) -> list[tuple[str, str]]:
         return out
     if f["first_today"]:
         who = "yours" if f["first_today"] == "you" else "theirs"
-        out.append(("F1", f"F1: {H['F1'][0]} (before this one) — {who}, {timeutil.hm(f['tz'], f['first_today_ts'])}"))
+        tail = " — the tail of the night talk; the morning is F3" if f.get("night_break") else ""   # F1 then names the night, not the morning
+        out.append(("F1", f"F1: {H['F1'][0]} (before this one) — {who}, {timeutil.hm(f['tz'], f['first_today_ts'])}{tail}"))
     if f["resumed_now_min"] is not None:
         out.append(("F2", f"F2: {H['F2'][0]} {fmt_dur(f['resumed_now_min'])} the chat was resumed by them with this message"))
     elif f["first_after_gap"]:
