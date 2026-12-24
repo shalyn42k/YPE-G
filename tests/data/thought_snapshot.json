@@ -1,0 +1,1435 @@
+[
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": 7, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"photo\", \"length\": \"1-2\", \"use\": \"я в пижаме\", \"serious\": false, \"task\": false}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": 7,
+"feel": "смешно",
+"want": "смутить его",
+"form": "photo",
+"length": "1-2",
+"use": "я в пижаме",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"silence\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "silence",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"sticker\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "sticker",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"voice\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "voice",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"gif\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "gif",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"meme\", \"length\": \"1-2\", \"use\": 5, \"serious\": false, \"task\": false}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "meme",
+"length": "1-2",
+"use": "5",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"explode\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": [\"photo\"], \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [\"#29\", 30], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false}",
+{
+"other": "дразнит",
+"answer": [
+29,
+30
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [1, \"2\", \"x\", \"#\"], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false}",
+{
+"other": "дразнит",
+"answer": [
+1,
+2
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false}",
+{
+"other": "дразнит",
+"answer": [],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": null, \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false}",
+{
+"other": "дразнит",
+"answer": [],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": \"#12\", \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": 12,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": 12, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": 12,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": \"abc\", \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": 0, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"3-5\", \"use\": \"\", \"serious\": false, \"task\": false}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "3-5",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1\", \"use\": \"\", \"serious\": false, \"task\": false}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"2-3\", \"use\": \"\", \"serious\": false, \"task\": false}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "2-3",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"пиши 2 - 3 строки\", \"use\": \"\", \"serious\": false, \"task\": false}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "2-3",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"много\", \"use\": \"\", \"serious\": false, \"task\": false}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": 1, \"use\": \"\", \"serious\": false, \"task\": false}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"\", \"use\": \"\", \"serious\": false, \"task\": false}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": true, \"task\": true}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": true,
+"task": true,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": 1, \"task\": 0}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": true,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": null, \"task\": false}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": \"\", \"task\": false}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false, \"need\": \"photo, work\"}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"need": [
+"photo",
+"work"
+],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false, \"need\": [\"Photo\", \" work \", 3]}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"need": [
+"photo",
+"work"
+],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false, \"need\": null}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false, \"need\": \"a;b c\"}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"need": [
+"a",
+"b",
+"c"
+],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false, \"worth\": \"7\"}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"worth": 7,
+"need": [],
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false, \"worth\": 7}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"worth": 7,
+"need": [],
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false, \"worth\": \"12\"}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"worth": 10,
+"need": [],
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false, \"worth\": 400}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"worth": 10,
+"need": [],
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false, \"worth\": \"3.9\"}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"worth": 3,
+"need": [],
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false, \"worth\": \"мало\"}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"worth": null,
+"need": [],
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false, \"worth\": null}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"worth": null,
+"need": [],
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false, \"worth\": -1}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"worth": null,
+"need": [],
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false, \"scene\": \"сцена\"}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"scene": "сцена",
+"need": [],
+"worth": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false, \"scene\": \" Флирт.\"}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"scene": "флирт",
+"need": [],
+"worth": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false, \"scene\": \"нет\"}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"scene": "нет",
+"need": [],
+"worth": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false, \"scene\": \"флирт или сцена\"}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"scene": "нет",
+"need": [],
+"worth": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false, \"scene\": null}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"scene": null,
+"need": [],
+"worth": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false, \"scene\": \"\"}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"scene": null,
+"need": [],
+"worth": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false, \"facts\": \"F1\"}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"facts": [
+"F1"
+],
+"need": [],
+"worth": null,
+"scene": null
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false, \"facts\": [\"f1\", \"F2\"]}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"facts": [
+"F1",
+"F2"
+],
+"need": [],
+"worth": null,
+"scene": null
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false, \"facts\": 1}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"facts": [
+"F1"
+],
+"need": [],
+"worth": null,
+"scene": null
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false, \"facts\": []}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"facts": [],
+"need": [],
+"worth": null,
+"scene": null
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false, \"facts\": null}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"facts": [],
+"need": [],
+"worth": null,
+"scene": null
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false, \"facts\": \"F9\"}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"facts": [
+"F9"
+],
+"need": [],
+"worth": null,
+"scene": null
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false, \"facts\": true}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"facts": [
+"True"
+],
+"need": [],
+"worth": null,
+"scene": null
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false, \"facts\": {\"a\": 1}}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"facts": [
+"{'a': 1}"
+],
+"need": [],
+"worth": null,
+"scene": null
+}
+],
+[
+"{\"other\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false}",
+{
+"other": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"  много   пробелов \\n тут \", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "много пробелов тут",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": 0, \"form\": \"text\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"text\", \"length\": \"1-2\", \"use\": null, \"serious\": false, \"task\": false}",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "text",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"мусор {\"form\": \"explode\", \"want\": \"x\", \"rm -rf\": 1, \"reply_to\": \"#12\"}",
+{
+"reply_to": 12,
+"want": "x",
+"form": "text",
+"answer": [],
+"need": [],
+"other": "",
+"feel": "",
+"length": "",
+"use": "",
+"serious": false,
+"task": false,
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"вот:\n```json\n{\"other\": \"дразнит\", \"answer\": [5], \"reply_to\": null, \"feel\": \"смешно\", \"want\": \"смутить его\", \"form\": \"photo\", \"length\": \"1-2\", \"use\": \"\", \"serious\": false, \"task\": false}\n```",
+{
+"other": "дразнит",
+"answer": [
+5
+],
+"reply_to": null,
+"feel": "смешно",
+"want": "смутить его",
+"form": "photo",
+"length": "1-2",
+"use": "",
+"serious": false,
+"task": false,
+"need": [],
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"form\": \"text\"}",
+{
+"form": "text",
+"answer": [],
+"reply_to": null,
+"need": [],
+"other": "",
+"feel": "",
+"want": "",
+"length": "",
+"use": "",
+"serious": false,
+"task": false,
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{}",
+{
+"form": "text",
+"answer": [],
+"reply_to": null,
+"need": [],
+"other": "",
+"feel": "",
+"want": "",
+"length": "",
+"use": "",
+"serious": false,
+"task": false,
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"не json",
+{
+"form": "text",
+"answer": [],
+"reply_to": null,
+"need": [],
+"other": "",
+"feel": "",
+"want": "",
+"length": "",
+"use": "",
+"serious": false,
+"task": false,
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"",
+{
+"form": "text",
+"answer": [],
+"reply_to": null,
+"need": [],
+"other": "",
+"feel": "",
+"want": "",
+"length": "",
+"use": "",
+"serious": false,
+"task": false,
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"[1,2]",
+{
+"form": "text",
+"answer": [],
+"reply_to": null,
+"need": [],
+"other": "",
+"feel": "",
+"want": "",
+"length": "",
+"use": "",
+"serious": false,
+"task": false,
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"want\": \"a}",
+{
+"form": "text",
+"answer": [],
+"reply_to": null,
+"need": [],
+"other": "",
+"feel": "",
+"want": "",
+"length": "",
+"use": "",
+"serious": false,
+"task": false,
+"worth": null,
+"scene": null,
+"facts": []
+}
+],
+[
+"{\"form\": \"photo\", \"want\": \"x\"} ещё {\"form\": \"voice\"}",
+{
+"form": "text",
+"answer": [],
+"reply_to": null,
+"need": [],
+"other": "",
+"feel": "",
+"want": "",
+"length": "",
+"use": "",
+"serious": false,
+"task": false,
+"worth": null,
+"scene": null,
+"facts": []
+}
+]
+]

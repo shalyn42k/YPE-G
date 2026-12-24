@@ -267,8 +267,8 @@ v2: think → say] → filters → deliver.)
   The note `real_lines` (her real replies) carries a length norm («usually answer with N messages»): in v2 only think sees
   it (the full note sits in `ctx.report["think_notes"]`); say gets the samples and the question habit without it, so
   the length is the thought's. In v1 the note is whole.
-- **Errors.** Only `LLMError` is caught around think; any other error while parsing think's answer drops the turn
-  (a message id returned as `"#29"` no longer does: `#` is stripped). An error in a hook of the turn — a gate, a flag,
+- **Errors.** Only `LLMError` is caught around think (a network failure: `llm_error`, the turn goes on with an empty
+  thought, no parse events). Parsing think's answer (`app/thought.py`) never raises, see the table below. An error in a hook of the turn — a gate, a flag,
   an output filter, a signal or a note, of the core or of a plugin — is caught by `_hook` and written as `hook_error`
   (§12); the turn goes on as if the hook returned nothing, except a failed safety hook (`gate`, `outgoing`): it stops
   the turn or the reply. A turn that is still dropped (the batch is already taken) is retried once after a restart —
@@ -292,8 +292,26 @@ deliver.)
 | deliver | reply | bubbles, media, statuses; a decision log entry (§15) | code |
 
 - **Parsing a model answer never raises.** Every parser of model output returns a safe value on any input; parse
-  errors are logged as events, separate from network errors. *This is the first parsing change (§18, step 4), test
-  before code; the dead field `answer` is removed in the same change.*
+  errors are logged as events, separate from network errors. *Done for the thought (§18, step 4, piece 1); the dead
+  field `answer` is removed in a later piece of the same step.* `parse_thought_full(text)` in `app/thought.py` returns
+  the thought and a list of `(field, error class)`; `parse_thought(text)` returns the thought only. The table
+  `THOUGHT_FIELDS` holds (name, coercion, default) per field; `THOUGHT_KEYS` in `app/turn2.py` stays a written tuple (a doc test reads it)
+  and a test checks that it names the same fields in the same order. The turn writes `thought_field_error`
+  (`field`, `error`) per bad field and `thought_parse_error` (`error`) when the whole JSON did not parse; a network
+  failure is `llm_error` and writes neither. `null` or a missing field is never an error.
+
+  | field | an error is | value then |
+  |---|---|---|
+  | `other`, `feel`, `want`, `use`, `length` | a list or an object (a number becomes a string: `use: 5` is a meme number) | `""` |
+  | `serious`, `task` | none of: bool, 0/1, `"0"`/`"1"`, `"true"`/`"false"` (any case); `""` and `null` are not errors | as before, `bool(x)` |
+  | `answer` | not a list; an item that is not a number (also `"²"`) | the item is dropped |
+  | `reply_to` | not a number (also `"²"`) | `None` |
+  | `worth` | not a number, or a number too long to be finite (400 digits; `""` is not an error; a number above 10 becomes 10, as before) | `None` |
+  | `need`, `facts`, `scene`, `form` | none: unknown values are dropped or normalised as before | the default |
+
+  Changed by this piece: `"false"` in `serious`/`task` was `True`, now `False`; a list in a text field was joined into a
+  string, now `""` with an event. An unknown value in `serious`/`task` (`"yes"`, `2`, a list) keeps `bool(x)` and gets an event.
+  Module-level numbers of `app/`, `core/`, `plugins/` are listed in `tests/data/numbers.json`; `tests/test_numbers.py` fails when one changes unannounced.
 - **Base tools** are a small fixed set: reply, photo, sticker, memory. The set is kept small because with a large one
   the model writes a call as text; the share of such calls is measured on the bench before and after.
 - **Cut priority** for think's context: what is cut first is written down and covered by a test (current: plain
@@ -723,10 +741,12 @@ AI" are requirements for the persona; their place is in the persona files, not i
   mode (history from a db snapshot); every comparison is a paid run, with shalyn42k's consent and a stated amount.
 - **The decision log** (`events`) records per turn: the thought fields, tools called and **their result or error**,
   **media sent from the gallery or as a meme**, **why she stayed silent**, filters that fired, think and say usage, model timeouts, hook
-  errors. *(Not written: a parse error — the thought parser returns an empty thought without an event.)*
+  errors. A parse error is written as `thought_parse_error` / `thought_field_error` (0.5.5, below).
 - **What she saw, what she decided, what she did**: the log keeps the input of the thought — what went into its
   context — next to the thought and the actions, so whoever checks a turn sees the thought and what it was formed
   from. Written now (v2 turn: `app/turn2.py`; shared code: `app/engine.py`):
+  - `thought_field_error`: `chat`, `field`, `error` (class name) — one field of the thought did not parse, it got its default (§4).
+  - `thought_parse_error`: `chat`, `error` (class name) — the thought's JSON did not parse at all, the thought is empty (§4); a model error is `llm_error`, not this.
   - `thought_bad_fact`: `chat`, `fact` — the thought named a time line (`F9`, or `F1` in a group) that this turn does not have; it is dropped.
   - `think_input`: `chat`, `signals`, `context` (the "Context" block, cut by `chat.v2.thinkContextChars`), `history`
     (how many chat messages went in), `batch` (ids of the incoming), `occasion` (a turn with no incoming, first 300

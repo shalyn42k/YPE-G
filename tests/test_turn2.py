@@ -886,7 +886,7 @@ def test_parse_thought_facts_is_tolerant(raw, want):
 
 
 def test_parse_thought_without_facts_has_an_empty_list_and_a_failure_in_the_field_is_not_fatal(monkeypatch, caplog):
-    import app.turn2 as t2
+    import app.thought as t2                         # the parser lives in app/thought.py (step 4, piece 1)
     assert parse_thought('{"form": "text"}')["facts"] == []
     monkeypatch.setattr(t2, "fact_ids", lambda v: 1 / 0)
     with caplog.at_level("WARNING", logger="turn2"):
@@ -1090,3 +1090,156 @@ async def test_a_thought_that_named_f3_sends_the_night_break_line_to_say(tmp_pat
     assert "F3: after the night break — you wrote first, at 07:22, 2 messages before they answered" in say
     assert F1_TEXT not in say and F2_TEXT not in say
     assert next(line for line in say.splitlines() if line.startswith("[Time:")).count("F3:") == 1
+
+
+# --- parsing a thought never raises (step 4, piece 1; docs/architecture.md §4) -------------------------------------------
+EMPTY_THOUGHT = {"other": "", "answer": [], "reply_to": None, "feel": "", "want": "", "form": "text", "length": "", "use": "",
+                 "serious": False, "task": False, "need": [], "worth": None, "scene": None, "facts": []}
+NO_JSON = [("json", "ValueError")]
+# (the model's answer, what differs from the empty thought, the errors as (field, class)); fields not named stay at the default
+GARBAGE = [
+    ("", {}, NO_JSON),
+    ("не json", {}, NO_JSON),
+    ("[1, 2]", {}, NO_JSON),
+    ('{"form": "photo", "want": "x"', {}, NO_JSON),                                  # cut off: no closing brace
+    ('{"want": "a}", "oth', {}, [("json", "JSONDecodeError")]),                      # cut off inside, a brace in the text
+    ('{"a": ' + "[" * 50000 + "]" * 50000 + "}", {}, [("json", "RecursionError")]),
+    ("{}", {}, []),
+    ('{"want": null, "serious": null, "task": null, "worth": null, "use": null, "answer": null, "reply_to": null}', {}, []),
+    ('{"answer": ["²"]}', {}, [("answer", "ValueError")]),
+    ('{"answer": ["#29", "²", 30]}', {"answer": [29, 30]}, [("answer", "ValueError")]),
+    ('{"answer": 5}', {}, [("answer", "TypeError")]),
+    ('{"answer": [[1], 2]}', {"answer": [2]}, [("answer", "ValueError")]),
+    ('{"reply_to": "²"}', {}, [("reply_to", "ValueError")]),
+    ('{"reply_to": "#12"}', {"reply_to": 12}, []),
+    ('{"reply_to": [5]}', {}, [("reply_to", "ValueError")]),
+    ('{"worth": "' + "9" * 400 + '"}', {}, [("worth", "ValueError")]),
+    ('{"worth": ' + "9" * 400 + "}", {}, [("worth", "ValueError")]),
+    ('{"worth": "мало"}', {}, [("worth", "ValueError")]),
+    ('{"worth": [3]}', {}, [("worth", "TypeError")]),
+    ('{"want": ["a", "b"]}', {}, [("want", "TypeError")]),
+    ('{"other": {"x": 1}, "feel": [], "length": ["1"]}', {}, [("other", "TypeError"), ("feel", "TypeError"), ("length", "TypeError")]),
+    ('{"use": ["#5"], "want": "ok"}', {"want": "ok"}, [("use", "TypeError")]),
+    ('{"serious": "yes"}', {"serious": True}, [("serious", "ValueError")]),
+    ('{"task": []}', {}, [("task", "TypeError")]),
+    ('{"serious": 2}', {"serious": True}, [("serious", "ValueError")]),
+    ('{"serious": "", "task": "0", "worth": ""}', {}, []),
+    ('{"form": {"a": 1}, "need": {"x": 1}, "facts": [[["F1"]]]}', {"facts": ["[[['F1']]]"]}, []),
+    ('{"form": ["photo"], "scene": ["сцена"], "want": "x"}', {"want": "x", "scene": "нет"}, []),
+]
+
+
+@pytest.mark.parametrize("raw,diff,errors", GARBAGE, ids=range(len(GARBAGE)))
+def test_garbage_corpus_never_raises_and_reports_errors(raw, diff, errors):
+    """Каждый мусорный ответ: ни одного исключения, ожидаемая мысль и ошибки (поле, класс) отдельно."""
+    from app.turn2 import parse_thought_full
+    t, errs = parse_thought_full(raw)
+    assert t == {**EMPTY_THOUGHT, **diff} and errs == errors
+    assert parse_thought(raw) == t
+
+
+@pytest.mark.parametrize("raw,field,value,err", [
+    ('{"serious": "false"}', "serious", False, None), ('{"task": "false"}', "task", False, None),
+    ('{"serious": "true"}', "serious", True, None), ('{"task": "True"}', "task", True, None),
+    ('{"serious": true}', "serious", True, None), ('{"serious": 1}', "serious", True, None), ('{"task": 0}', "task", False, None),
+    ('{"serious": "yes"}', "serious", True, "ValueError"), ('{"task": ["x"]}', "task", True, "TypeError"),
+    ('{"serious": "1"}', "serious", True, None), ('{"task": "0"}', "task", False, None), ('{"serious": ""}', "serious", False, None),
+    ('{"worth": ""}', "worth", None, None),
+    ('{"want": ["a"]}', "want", "", "TypeError"), ('{"other": {"a": 1}}', "other", "", "TypeError"),
+    ('{"answer": "5"}', "answer", [], "TypeError"), ('{"answer": [5, "x"]}', "answer", [5], "ValueError"),
+    ('{"reply_to": "x"}', "reply_to", None, "ValueError"), ('{"worth": "' + "4" * 400 + '"}', "worth", None, "ValueError"),
+    ('{"worth": "abc"}', "worth", None, "ValueError"), ('{"worth": {"a": 1}}', "worth", None, "TypeError"),
+])
+def test_field_error_table(raw, field, value, err):
+    from app.turn2 import parse_thought_full
+    t, errs = parse_thought_full(raw)
+    assert t[field] == value and errs == ([(field, err)] if err else [])
+
+
+def test_thought_keys_literal_matches_the_field_table():
+    """THOUGHT_KEYS остаётся записанным кортежем (его читает tests/test_docs.py), а таблица полей даёт те же имена в том же порядке."""
+    from app.thought import THOUGHT_FIELDS
+    from app.turn2 import THOUGHT_KEYS
+    assert tuple(f[0] for f in THOUGHT_FIELDS) == THOUGHT_KEYS and len(THOUGHT_KEYS) == 14
+
+
+def test_number_in_a_text_field_stays_a_string():
+    from app.turn2 import parse_thought_full
+    t, errs = parse_thought_full('{"use": 5, "length": 1, "want": 0}')
+    assert t["use"] == "5" and t["length"] == "1" and t["want"] == "" and errs == []
+
+
+def test_null_is_not_a_field_error():
+    from app.turn2 import parse_thought_full
+    t, errs = parse_thought_full(json.dumps({k: None for k in EMPTY_THOUGHT}))
+    assert t == EMPTY_THOUGHT and errs == []
+
+
+def test_worth_over_ten_is_ten():
+    from app.turn2 import parse_thought_full
+    for w in ("12", 12, 400, "10.5"):
+        assert parse_thought_full(json.dumps({"worth": w})) == ({**EMPTY_THOUGHT, "worth": 10}, [])
+    assert parse_thought_full('{"worth": "7"}')[0]["worth"] == 7 and parse_thought_full('{"worth": 0}')[0]["worth"] == 0
+
+
+def test_parse_snapshot_before_equals_after_except_two_named_changes():
+    """Снимок разбора прежним кодом (tests/data/thought_snapshot.json) на мыслях из прежних тестов совпадает.
+    Два названных изменения — «false»/«0» у serious/task (было True) и список в текстовом поле (было склеено в строку) — ниже."""
+    from pathlib import Path
+    snap = json.loads((Path(__file__).parent / "data" / "thought_snapshot.json").read_text(encoding="utf-8"))
+    assert len(snap) >= 60
+    for raw, want in snap:
+        assert parse_thought(raw) == want, raw
+    assert parse_thought('{"serious": "false", "task": "false"}')["serious"] is False
+    assert parse_thought('{"want": ["a", "b"]}')["want"] == ""
+
+
+def test_lengths_and_forms_have_one_home():
+    import app.thought as th
+    import app.turn2 as t2
+    assert t2.LENGTHS is th.LENGTHS and t2.FORMS is th.FORMS and t2.parse_thought is th.parse_thought
+
+
+async def _think_events(tmp_path, raw):
+    eng, ch = make(tmp_path, [ChatResult(raw, [], "x:y"), ChatResult("ага", [], "x:y")], extra=V2)
+    await eng.reply([msg(OWNER, "ну?", mid=5)])
+    return eng, ch
+
+
+async def test_field_errors_become_events_not_a_dropped_turn(tmp_path):
+    eng, ch = await _think_events(tmp_path, '{"form": "text", "worth": "мало", "answer": ["²"], "want": ["a"]}')
+    ev = sorted((json.loads(r["data"])["field"], json.loads(r["data"])["error"]) for r in eng.db.events("thought_field_error"))
+    assert ev == [("answer", "ValueError"), ("want", "TypeError"), ("worth", "ValueError")]
+    assert not eng.db.events("thought_parse_error") and [t for _, t in ch.sent] == ["ага"]
+
+
+async def test_unparsed_json_is_a_parse_error_event(tmp_path):
+    eng, ch = await _think_events(tmp_path, "я подумала и не стала писать json")
+    ev = [json.loads(r["data"]) for r in eng.db.events("thought_parse_error")]
+    assert [e["error"] for e in ev] == ["ValueError"] and not eng.db.events("thought_field_error") and [t for _, t in ch.sent] == ["ага"]
+
+
+async def test_model_error_is_not_a_parse_error(tmp_path):
+    """Сбой сети остаётся llm_error; событий разбора он не пишет (§4: ошибки разбора и сети — отдельно)."""
+    from app.llm.base import LLMError
+    eng, ch = make(tmp_path, [ChatResult("ага", [], "x:y")], extra=V2)
+    orig = eng.llm.chat
+
+    async def chat(req, role="chat", prefer=None):
+        if role == "think":
+            raise LLMError("упала")
+        return await orig(req, role=role, prefer=prefer)
+    eng.llm.chat = chat
+    await eng.reply([msg(OWNER, "ну?", mid=5)])
+    assert eng.db.events("llm_error") and not eng.db.events("thought_parse_error") and not eng.db.events("thought_field_error")
+    assert [t for _, t in ch.sent] == ["ага"]
+
+
+def test_whitespace_flag_and_long_worth_behave_as_before():
+    """A blank-only string in serious/task stays True as before, with an event; a long but finite worth is clamped as
+    before; an infinite one (400 digits) is None with an event instead of raising."""
+    from app.thought import parse_thought_full
+    t, errs = parse_thought_full('{"serious": "  ", "worth": "10000000000"}')
+    assert t["serious"] is True and t["worth"] == 10 and [e[0] for e in errs] == ["serious"]
+    t, errs = parse_thought_full('{"worth": "' + "4" * 400 + '"}')
+    assert t["worth"] is None and [e[0] for e in errs] == ["worth"]

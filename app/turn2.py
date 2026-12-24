@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import re
 from typing import TYPE_CHECKING
@@ -17,6 +16,7 @@ from typing import TYPE_CHECKING
 from . import timeutil
 from .llm.base import ChatRequest, LLMError
 from .text import ACTION_LINE, CHAT_LABEL_GROUP, CHAT_LABEL_PRIVATE, TIME_FACT_HEADS, length_event, place_cap
+from .thought import FORMS, LENGTHS, fact_ids, one_fact, parse_thought, parse_thought_full, scene_value  # noqa: F401  (разбор — app/thought.py)
 
 if TYPE_CHECKING:
     from .engine import Ctx, Engine
@@ -24,7 +24,6 @@ if TYPE_CHECKING:
 log = logging.getLogger("turn2")
 
 THOUGHT_KEYS = ("other", "answer", "reply_to", "feel", "want", "form", "length", "use", "serious", "task", "need", "worth", "scene", "facts")
-FORMS = ("text", "sticker", "photo", "gif", "meme", "voice", "reaction", "silence")
 FORM_TOOLS = {"sticker": ["sticker_send", "sticker_find"], "photo": ["media_send", "photo_take"],   # photo_take — новый кадр (photogen)
               "gif": ["gif_send"],
               "meme": ["media_send"], "voice": ["voice_send"], "reaction": ["react_message"]}
@@ -135,78 +134,9 @@ def _chat(engine: Engine, ctx: Ctx, n: int) -> str:
     return "\n".join(lines) or NO_CHAT
 
 
-LENGTHS = ("1", "1-2", "2-3", "3-5")      # перечень из THINK
-
-
-def scene_value(v) -> str | None:
-    """Поле scene мысли → «нет» | «флирт» | «сцена». Только точное значение (без пробелов, кавычек, точки; регистр не важен);
-    любое другое непустое (отрицание, «флирт или сцена», эхо шаблона, английское) — «нет». Пусто/нет поля — None (по словам)."""
-    sc = str(v if v is not None else "").strip().strip("\"'.").strip().lower()
-    if not sc:
-        return None
-    return sc if sc in ("сцена", "флирт", "нет") else "нет"
-
-
-def one_fact(ids: list[str]) -> list[str]:
-    """Подсказка просит один номер: первый из F1/F2/F3 (в этом порядке), иначе F0 (у «сказать» F0 есть и так), иначе ничего."""
-    pick = next((x for x in ids if x in ("F1", "F2", "F3")), None) or ("F0" if "F0" in ids else None)
-    return [pick] if pick else []
-
-
-def fact_ids(v) -> list[str]:
-    """Поле facts мысли → ["F1", …]. Принимается "F1", "f1", 1, "1", одно значение или список, "F1, F2" и "F1 F2";
-    ненужное в значении (вложенные списки, дроби, bool, слова) отбрасывается. Непустое значение, из которого не вышло ни
-    одного номера, возвращается одной строкой-мусором — think() запишет её как `thought_bad_fact`, а не промолчит.
-    Есть ли такой номер в этом ходе, тоже решает think()."""
-    items = v if isinstance(v, list) else re.split(r"[,;\s]+", v) if isinstance(v, str) else [v]
-    out = []
-    for x in items:
-        m = re.fullmatch(r"[Ff]?(\d+)", x.strip()) if isinstance(x, str) else None
-        n = int(m.group(1)) if m else x if isinstance(x, int) and not isinstance(x, bool) and x >= 0 else None
-        if n is not None and f"F{n}" not in out:
-            out.append(f"F{n}")
-    empty = v is None or (isinstance(v, (str, list)) and not any(str(x).strip() for x in (v if isinstance(v, list) else [v])))
-    return out or ([] if empty else [str(v)[:30]])
-
-
 def known_facts(report: dict) -> set[str]:
     """Номера строк времени в этом ходе: те, что положил time_facts; без него (tools/eval) — F0–F3."""
     return {n for n, _ in report["time_lines"]} if "time_lines" in report else {"F0", "F1", "F2", "F3"}
-
-
-def parse_thought(text: str) -> dict:
-    """JSON мысли → только известные поля нужных типов. Не разобралось — пустая мысль (ответит просто текстом)."""
-    m = re.search(r"\{.*\}", text or "", re.S)
-    try:
-        raw = json.loads(m.group(0)) if m else {}
-    except ValueError:
-        raw = {}
-    t = {k: raw[k] for k in THOUGHT_KEYS if k in raw}
-    if t.get("form") not in FORMS:
-        t["form"] = "text"
-    t["answer"] = [int(str(x).lstrip("#")) for x in (t.get("answer") or []) if str(x).lstrip("#").isdigit()] if isinstance(t.get("answer"), list) else []
-    rt = str(t.get("reply_to") or "").lstrip("#")
-    t["reply_to"] = int(rt) if rt.isdigit() else None
-    nd = t.get("need")
-    nd = re.split(r"[,;\s]+", nd) if isinstance(nd, str) else nd if isinstance(nd, list) else []
-    t["need"] = list(dict.fromkeys(g for x in nd if isinstance(x, str) and (g := x.strip().lower())))
-    for k in ("other", "feel", "want", "length", "use"):
-        t[k] = " ".join(str(t.get(k) or "").split())[:200]
-    ln = t["length"]
-    if ln not in LENGTHS:                  # служебный текст из поля в чат не пускаем: первое число/диапазон из перечня, иначе пусто
-        m = re.search(r"\d+(?:\s*-\s*\d+)?", ln)
-        ln = re.sub(r"\s+", "", m.group(0)) if m else ""
-        t["length"] = ln if ln in LENGTHS else ""
-    t["serious"], t["task"] = bool(t.get("serious")), bool(t.get("task"))
-    w = str(t.get("worth", "")).strip()
-    t["worth"] = max(0, min(10, int(float(w)))) if re.fullmatch(r"\d+(\.\d+)?", w) else None
-    t["scene"] = scene_value(raw.get("scene"))   # «идёт сцена» по смыслу (читает hot()); None — hot() работает по словам
-    try:
-        t["facts"] = fact_ids(raw.get("facts"))
-    except Exception:                              # поле второстепенное: сбой в нём не роняет ход
-        log.warning("мысль: поле facts не разобралось: %r", raw.get("facts"))
-        t["facts"] = []
-    return t
 
 
 def unworthy(ctx, t: dict) -> bool:
@@ -414,7 +344,10 @@ async def think(engine: Engine, ctx: Ctx, sig: list[str], extra: list[str] | Non
     try:
         r = await engine.llm.chat(ChatRequest(system=system, messages=[{"role": "user", "content": user}], max_tokens=500,
                                               reasoning=engine.cfg.get("chat.v2.reasoning", "none")), role="think")
-        t = parse_thought(r.text)
+        t, errs = parse_thought_full(r.text)
+        for f, cls in errs:                              # ошибки разбора — отдельно от сбоя сети (llm_error), §4
+            engine.db.event("thought_parse_error" if f == "json" else "thought_field_error", chat=ctx.chat_id,
+                            **({} if f == "json" else {"field": f}), error=cls)
         ctx.report.setdefault("usage_think", r.usage)
         llm_chain(engine, ctx, "think", result=r)
         journal(engine, "usage", chat=ctx.chat_id, think=True, **(r.usage or {}))
