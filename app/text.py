@@ -52,7 +52,7 @@ def split_bubbles(text: str, max_parts: int = 10, max_line: int = 120) -> list[B
             b.text = ""
             if i + 1 < len(bubbles) and bubbles[i + 1].reply_to is None:
                 bubbles[i + 1].reply_to = int(m.group(1))
-    bubbles = [b for b in bubbles if b.text]
+    bubbles = [b for b in bubbles if b.text and not is_silent(b.text)]   # молчание — по очищенному пузырю (без меток)
     if len(bubbles) > max_parts:      # слишком много — склеиваем хвост
         tail = "\n".join(b.text for b in bubbles[max_parts - 1:])
         bubbles = bubbles[:max_parts - 1] + [Bubble(tail)]
