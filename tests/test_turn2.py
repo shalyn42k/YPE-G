@@ -871,7 +871,8 @@ def test_think_prompt_describes_the_facts_field():
     field = next(ln for ln in THINK.splitlines() if ln.lstrip().startswith('"facts"')).lstrip()
     assert field == ('"facts": the ONE time fact your reply uses, as a list: ["F1"] — who wrote first TODAY; '
                      '["F2"] — who started the talk again after the last pause (or "with this message"); '
-                     '["F3"] — who wrote first after the night break (the morning, who woke whom); '
+                     '["F3"] — who wrote first after the night break (the morning, who woke whom; after a night talk, "today" means '
+                     'since the morning — then "who wrote first today" is F3, not F1); '
                      '["F0"] — how long since the last message; [] if time is not part of the reply. '
                      'One number, not two: a fact you only joke about or mention in passing does not go here,')
     assert "[] if time is not part of the reply" in THINK and "not two that disagree" not in THINK
