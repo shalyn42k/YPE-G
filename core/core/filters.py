@@ -349,7 +349,8 @@ def _contiguous(mine: list[str], his: list[str]) -> bool:
 def no_parrot(ctx, text: str) -> str | None:
     """Эхо фразы собеседника первым пузырём («хочу больше» → «Больше значит»): короткий (до 4 слов) первый пузырь, все
     слова которого — из последнего сообщения собеседника (по началу слова) или связки, а за ним есть ещё пузыри, — не
-    уходит. Последний пузырь не трогаем: ответ не должен остаться пустым. Одиночный пузырь из 1–3 слов с «?» на конце, целиком
+    уходит. Не эхо: ответ на его вопрос (его последнее сообщение на «?», первый пузырь без «?») и одно слово без «?», которого нет у него
+    в точности (другая форма корня: «напомню» на «напомни»). Последний пузырь не трогаем: ответ не должен остаться пустым. Одиночный пузырь из 1–3 слов с «?» на конце, целиком
     лежащий подряд в его последнем сообщении, которое само кончается на «?» («Зассала?» на «Или зассала?»), — эхо: заново. Метка цитаты
     [[reply_to:N]] проверку не выключает (снимается на время проверки и возвращается у прошедшего ответа)."""
     if not text or not ctx.batch:
@@ -366,9 +367,8 @@ def no_parrot(ctx, text: str) -> str | None:
         return text
     skip = lambda b: re.search(r"\[\[|\[(фото|стикер)", b)                  # служебные метки, фото, стикеры — не эхо
     words = re.findall(r"[а-яёa-z]+", bubbles[0].lower().replace("ё", "е"))
-    if len(words) == 1 and re.search(r"[юу]$", words[0]) and any(   # «понимаешь» → «понимаю»: ответ, а не эхо
-            w[:4] == words[0][:4] and re.search(r"(?:е|и|ё)шь$", w) for w in re.findall(r"[а-яё]+", his.lower())):
-        return text
+    if not bubbles[0].rstrip().endswith("?") and (ctx.batch[-1].text or "").rstrip().endswith("?"):
+        return text                                # ответ на его вопрос (форма: знак вопроса), а не эхо
     if GREET.match(" ".join(words)):              # «прив» на «привет», «доброе» на «доброе утро» — приветствие, не эхо
         return text
     if len(bubbles) == 1:
@@ -392,6 +392,8 @@ def no_parrot(ctx, text: str) -> str | None:
     real = [w for w in words if w not in FILLER]
     if not real or len(words) > 4 or skip(bubbles[0]):
         return text
+    if len(words) == 1 and not bubbles[0].rstrip().endswith("?") and words[0] not in re.findall(r"[а-яёa-z]+", his.lower()):
+        return text                               # одно слово (без «?») — эхо, только если ровно это слово есть у него; «напомню» на «напомни» — ответ
     if all(w[:4] in stems for w in real if len(w) >= 3) and any(len(w) >= 3 for w in real):
         ctx.db.event("suppressed", what="parrot", text=bubbles[0][:120])
         if tags[0] and not tags[1]:                   # цитата первого пузыря переходит к следующему

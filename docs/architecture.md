@@ -405,18 +405,22 @@ Status: *done in the tree (step 3, 22.12)*; the dialogue number on the bench (be
   `F2: after the last pause of 5 h the chat was resumed by you|them at 18:40` (the last resumption within the last 16
   hours, not the calendar day, so a return at 23:40 is still there at 00:10) or, when the message being answered itself
   came after a pause of `gapMin` or more, `F2: after a pause of 5 h the chat was resumed by them with this message`.
+  `F3: after the night break — you wrote first, at 07:22, 4 messages before they answered` (0.5.5): the first break of
+  at least `NIGHT_GAP_H = 4` hours since his local midnight that began before `NIGHT_END_H = 6` (his clock; a daytime break is not the night one), if there were messages today before it; who wrote first after
+  it, when, and how many in a row before the other one answered. Searched over every message of today, as F1 (the same
+  `since`), not only the last `LOOKBACK`; no break, or nothing before it today — no line; a group has no F3.
   F1 and F2 count the rows before the current batch (`old`): the batch is already in `messages`, and counted in it
   would be the "first after the pause" itself. Only in a private chat: **a group sees F0 only**, since "who wrote
   first" there is per person while the marks run over the whole chat (a change of behaviour in groups).
-  Besides the old keys `facts()` returns `tz` (his time zone) and `group` (read by `lines()` to cut F1/F2 in a group),
+  Besides the old keys `facts()` returns `tz` (his time zone) and `group` (read by `lines()` to cut F1/F2/F3 in a group),
   `first_today_ts` and `resumed_ts` (the times that `lines()` turns into `hh:mm`) and `resumed_now_min` (the pause before the
-  current message, or `None`; `lines()` reads it for "with this message"); nobody else reads them.
+  current message, or `None`; `lines()` reads it for "with this message") and `night_break` (the night break for F3: who wrote first after it, when, how many in a row, or `None`); nobody else reads them.
 - Think: the `perception` signal takes the time and the joined lines from `facts()`; it formats no time itself (a test
   reads its code with `ast`). The thought field `facts` (`["F1"]`; read tolerantly: `"f1"`, `1`, `"1"`, one value or a
-  list; anything else is dropped) names the ONE line the reply needs (the prompt ties each to a question: `F1` — who wrote first today, `F2` — who resumed after the last pause, `F0` — how long since the last message; `[]` if time is not part of the reply; of two numbers only one goes on — the first of `F1`/`F2`, else `F0` — `one_fact` in `app/turn2.py`). A number the turn does not have (`F9`, `F1` in a
+  list; anything else is dropped) names the ONE line the reply needs (the prompt ties each to a question: `F1` — who wrote first today, `F2` — who resumed after the last pause, `F3` — who wrote first after the night break (the morning), `F0` — how long since the last message; `[]` if time is not part of the reply; of two numbers only one goes on — the first of `F1`/`F2`/`F3`, else `F0` — `one_fact` in `app/turn2.py`). A number the turn does not have (`F9`, `F1` in a
   group) is dropped and written as the event `thought_bad_fact`; a non-empty value that gives no number at all (`"abc"`) is the same event, not silence; a failure while reading the field gives `[]` and a
   log warning. The field is also in the `thought` event.
-- Say (v2 only): the note `time_facts` (not in `REPLACED`) carries both clocks and F0 always; the lines F1/F2 that the
+- Say (v2 only): the note `time_facts` (not in `REPLACED`) carries both clocks and F0 always; the lines F1-F3 that the
   thought named in `facts` are added inside the same brackets (`scene_by_thought` in `app/turn2.py`, after the thought;
   the lines are computed once, by `time_facts`, and kept in `ctx.report["time_lines"]`). No thought or an empty field —
   clocks and F0 only. `tools/eval` calls `think` without `time_facts`, so there the field is read but gets no lines.
@@ -604,6 +608,7 @@ Status: *partial*.
   | `no_thinking`: THINK_WEAK | 3+ different weak signs of the model talking to itself, incl. about the number of its messages (2026-12-20) | `Это 4-е сообщение. В пределах трёх? … объединю. Может:` | `test_reasoning_about_message_count_never_reaches_him` |
   | `no_thinking`: INSTR_* | a list of instructions to itself instead of a reply | `И не пиши ничего лишнего. И не ставь точку.` | `test_instruction_garbage_never_reaches_him` |
   | `no_time_mark` | a pause mark from the history that the model copied into its reply (§7); not a safety filter | `ну ⟪pause 3 h · 14:05⟫ привет` | `test_mark_never_reaches_the_text` |
+  | `no_parrot` (order 65) | the first bubble repeats his words (a short one, all words from his last message by word start; one word without `?` — only the very same word; with `?` — by word start, as before). Not an echo: an answer to his question (his last message ends in `?`, the first bubble does not) and a one-word other form of his root (`напомню` to `напомни`) | `хочу больше` → `Больше значит\n\n…` | `test_parrot_first_bubble_dropped`, `test_parrot_keeps_an_answer_to_his_question`, `test_parrot_one_word_of_another_form_is_an_answer` |
   | `cap_length` (order 999, only with `lengthAfterHooks`) | more reply lines than the thought's `length` + reserve, counted on what goes out (« / » too) | `*a*\n*b*\nраз\nдва\nтри` at allowance 2 | `test_with_key_slash_bubbles_are_counted` |
 
 - **Service messages are not her voice.** A plugin's service text to the owner («передала системе») goes in a form

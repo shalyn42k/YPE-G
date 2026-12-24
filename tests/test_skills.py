@@ -664,7 +664,6 @@ async def test_guest_link_not_followed(tmp_path):
     assert calls == []
 
 
-
 async def test_vision_describes_gif_on_arrival(tmp_path, monkeypatch):
     eng, ch = make(tmp_path, [ChatResult("кот в коробке залипает в монитор", [], "x:y"), ChatResult("ахах", [], "x:y")], extra=OPEN)
     from core.chat import vision
@@ -691,7 +690,6 @@ def test_chatty_short_no_commas():
     assert _chatty("ладно...", cfg, lambda: 0) == ["ладно..."]
     assert _chatty("ладно.", cfg, lambda: 0) == ["ладно."]                       # серьёзная точка остаётся
     assert _chatty("я правда не хочу об этом говорить сейчас.", cfg, lambda: 0) == ["я правда не хочу об этом говорить сейчас."]
-
 
 
 async def test_meme_forward_and_follow_through(tmp_path):
@@ -744,7 +742,6 @@ async def test_ignore_then_block(tmp_path):
     assert STRANGER in ch.blocked
     owner = Ctx(eng, OWNER, "owner", OWNER, [])
     assert "Not allowed" in await boundaries.ignore_person(owner, "x")
-
 
 
 async def test_reach_out_allow_list(tmp_path, monkeypatch):
@@ -2179,24 +2176,32 @@ def test_parrot_first_bubble_dropped(tmp_path):
     assert no_parrot(c("ты помнишь что я говорил"), "помню\n\nпро четверг") == "помню\n\nпро четверг"
 
 
-@pytest.mark.xfail(strict=True, reason="0.5.5: an answer to his yes/no question in his own words is taken for an echo")
 def test_parrot_keeps_an_answer_to_his_question(tmp_path):
-    """Live 23.12: «so it was you who wrote?» → «yes, I wrote» + more bubbles — the first bubble is the answer, not an
-    echo; cutting it leaves the reply without its point (3 of 12 cuts in a day). Echoes stay cut (guard below)."""
+    """An answer to his yes/no question in his own words («so you bought it?» → «yes, I bought it» + more bubbles) — the
+    first bubble is the answer, not an echo; cutting it leaves the reply without its point. Echoes stay cut (guard below)."""
     from core.core.filters import no_parrot
     eng, ch = make(tmp_path)
     c = lambda t: Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, t)])
-    assert no_parrot(c("тогда получается ты написала?"), "да я написала\n\nс семи будила") == "да я написала\n\nс семи будила"
-    assert no_parrot(c("ну что поела?"), "Поела\n\nомлет и творог") == "Поела\n\nомлет и творог"
+    assert no_parrot(c("так ты купила билеты?"), "да купила\n\nна вечерний сеанс") == "да купила\n\nна вечерний сеанс"
+    assert no_parrot(c("ну что, доделала отчёт?"), "Доделала\n\nеле успела к обеду") == "Доделала\n\nеле успела к обеду"
 
 
 def test_parrot_still_cuts_counter_question_and_mocking_echo(tmp_path):
-    """Guard for the 0.5.5 change: his words as a counter-question or a mocking retell stay cut (5 of 12 live cuts)."""
+    """Guard for the 0.5.5 change: his words as a counter-question or a mocking retell stay cut."""
     from core.core.filters import no_parrot
     eng, ch = make(tmp_path)
     c = lambda t: Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, t)])
-    assert no_parrot(c("ты страшная"), "я страшная?\n\nты себя слышал") == "ты себя слышал"
-    assert no_parrot(c("ну я пошутил"), "пошутил он\n\nэто не смешно") == "это не смешно"
+    assert no_parrot(c("ты вредная"), "я вредная?\n\nна себя посмотри") == "на себя посмотри"
+    assert no_parrot(c("ну я опоздал"), "опоздал он\n\nя уже ушла") == "я уже ушла"
+
+
+def test_parrot_one_word_of_another_form_is_an_answer(tmp_path):
+    from core.core.filters import no_parrot
+    eng, ch = make(tmp_path)
+    c = lambda t: Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, t)])
+    assert no_parrot(c("напомни мне про врача"), "напомню\n\nа ты точно запишешься") == "напомню\n\nа ты точно запишешься"
+    assert no_parrot(c("хочу больше"), "Больше значит\n\nтогда держись") == "тогда держись"          # guard: two words — as before
+    assert no_parrot(c("я устал"), "устал\n\nиди ляг") == "иди ляг"                                   # the very same word is an echo
 
 
 def test_emoji_repeat_capped(tmp_path):
@@ -2748,7 +2753,6 @@ def test_about_me_note_third_person_and_former_names(tmp_path):
     eng.cfg.data["account"] = dict(DEFAULTS["account"])   # по умолчанию — только слова без рода
     assert crosschat.about_me_note(c("теперь Лиза её игнорит"), "") is None
     assert "«бот»" in crosschat.about_me_note(c("бот опять молчит"), "")
-
 
 
 async def test_owner_marked_in_group(tmp_path):
@@ -4061,7 +4065,6 @@ async def test_gallery_refused_description_is_asked_plainly(tmp_path):
     assert await G._describe(c, src) == "my photo"
 
 
-
 def test_fresh_scene_card_keeps_scene_on_without_hot_words(tmp_path, monkeypatch):
     """Идёт ролевая по карточке — сцена не выключается от «ладно, только тихо» или игрового «не сейчас»;
     «иду спать» — выключает, и это помнится: «напишешь после душа» без горячих слов сцену не возвращает, новое
@@ -4091,7 +4094,6 @@ def test_fresh_scene_card_keeps_scene_on_without_hot_words(tmp_path, monkeypatch
     assert not hot(Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "ладно только тихо")]))
 
 
-
 async def test_card_is_built_when_a_plan_started_without_hot_words(tmp_path, monkeypatch):
     """Сработал план — карточку сцены строим и без «горячих» слов (иначе круг: сцена по карточке, карточка по сцене)."""
     import time as _t
@@ -4110,7 +4112,6 @@ async def test_card_is_built_when_a_plan_started_without_hot_words(tmp_path, mon
     assert eng.db.get("scene:card")["mode"] == "ролевая"
 
 
-
 def test_no_own_photo_dice_in_roleplay(tmp_path, monkeypatch):
     """В ролевой своё фото — только по просьбе собеседника: кубик «подогреть фото» не бросаем, в подсказке — так и сказано."""
     import time as _t
@@ -4126,7 +4127,6 @@ def test_no_own_photo_dice_in_roleplay(tmp_path, monkeypatch):
     assert "only if they ask" in note and "warm them up" not in note and not called
     eng.db.set("scene:card", {"mode": "секстинг", "ts": _t.time()})
     assert "ПОДОГРЕЙ" in (flirt.scene_note(c, "") or "")
-
 
 
 def test_photo_server_waits_out_vram_shortage(monkeypatch):

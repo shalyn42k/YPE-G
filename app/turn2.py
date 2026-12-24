@@ -63,7 +63,7 @@ Return ONLY JSON, no explanations:
  "serious": true/false — a serious conversation (they feel bad, something important) — then no games,
  "task": true/false — they ask you to do something practical (notes, files, find something),
  "scene": "нет | флирт | сцена" — сцена: an intimate scene/sexting/role-play is going on NOW or he is clearly starting one (or agrees to yours); флирт: playful flirting without a scene; нет: everything else (everyday talk, work, project, code, agents, swearing as emotion) — by the meaning of his LAST message, not by single words,
- "facts": the ONE time fact your reply uses, as a list: ["F1"] — who wrote first TODAY; ["F2"] — who started the talk again after the last pause (or "with this message"); ["F0"] — how long since the last message; [] if time is not part of the reply. One number, not two: a fact you only joke about or mention in passing does not go here,
+ "facts": the ONE time fact your reply uses, as a list: ["F1"] — who wrote first TODAY; ["F2"] — who started the talk again after the last pause (or "with this message"); ["F3"] — who wrote first after the night break (the morning, who woke whom); ["F0"] — how long since the last message; [] if time is not part of the reply. One number, not two: a fact you only joke about or mention in passing does not go here,
  "worth": 0–10 — how much this reply is worth sending at all (0 — empty filler, 10 — you really have something to say)}
 A form other than text — only if it is listed in "allowed this time" (or they ask for a photo/sticker themselves)."""
 
@@ -148,8 +148,8 @@ def scene_value(v) -> str | None:
 
 
 def one_fact(ids: list[str]) -> list[str]:
-    """Подсказка просит один номер: первый из F1/F2, иначе F0 (у «сказать» F0 есть и так), иначе ничего."""
-    pick = next((x for x in ids if x in ("F1", "F2")), None) or ("F0" if "F0" in ids else None)
+    """Подсказка просит один номер: первый из F1/F2/F3 (в этом порядке), иначе F0 (у «сказать» F0 есть и так), иначе ничего."""
+    pick = next((x for x in ids if x in ("F1", "F2", "F3")), None) or ("F0" if "F0" in ids else None)
     return [pick] if pick else []
 
 
@@ -170,8 +170,8 @@ def fact_ids(v) -> list[str]:
 
 
 def known_facts(report: dict) -> set[str]:
-    """Номера строк времени в этом ходе: те, что положил time_facts; без него (tools/eval) — F0–F2."""
-    return {n for n, _ in report["time_lines"]} if "time_lines" in report else {"F0", "F1", "F2"}
+    """Номера строк времени в этом ходе: те, что положил time_facts; без него (tools/eval) — F0–F3."""
+    return {n for n, _ in report["time_lines"]} if "time_lines" in report else {"F0", "F1", "F2", "F3"}
 
 
 def parse_thought(text: str) -> dict:
@@ -334,7 +334,7 @@ async def context_notes(engine: Engine, ctx: Ctx, topic: str) -> list[str]:
 async def scene_by_thought(engine: Engine, ctx: Ctx, topic: str, named: list[tuple[str, str]]) -> list[str]:
     """Пометки для шага «сказать» с учётом мысли (уже в ctx.report). Поле scene: «нет»/«флирт» — пометку сцены убрать;
     «сцена», а пометки не было — собрать её один раз (тот вызов вернул None, побочных действий не было). None — как было.
-    Поле facts: выбранные F1/F2 (строки уже в ctx.report["time_lines"]) идут внутрь скобок пометки time_facts."""
+    Поле facts: выбранные F1–F3 (строки уже в ctx.report["time_lines"]) идут внутрь скобок пометки time_facts."""
     scene = ctx.report.get("scene")
     has = any(name == "scene_note" for name, _ in named)
     if scene is not None and scene != "сцена":
@@ -384,6 +384,12 @@ def groups_line(engine: Engine, ctx: Ctx) -> str:
             "above that this task needs]; [] if unsure.")
 
 
+def _batch_text(engine: Engine, ctx: Ctx) -> str:
+    """Новые сообщения для мысли — тем же оформлением, что у «сказать» (Engine.format_batch: имя, «your owner», кому)."""
+    c = engine.format_batch(ctx.batch, ctx.tier)["content"]
+    return c if isinstance(c, str) else c[0]["text"]
+
+
 async def think(engine: Engine, ctx: Ctx, sig: list[str], extra: list[str] | None = None) -> dict:
     from .engine import journal, llm_chain, llm_error
     p = engine.persona
@@ -397,7 +403,7 @@ async def think(engine: Engine, ctx: Ctx, sig: list[str], extra: list[str] | Non
     chat_txt = _chat(engine, ctx, int(engine.cfg.get("chat.v2.thinkHistory", 12)))
     user = ("Signals:\n- " + "\n- ".join(sig) + ("\n\nContext:\n" + ctx_txt if ctx_txt else "") +
             "\n\nChat (latest messages):\n" + chat_txt +
-            ("\n\nNew from the other person (this is what you answer):\n" + "\n".join(f"#{m.msg_id} {m.text}" for m in ctx.batch)
+            ("\n\nNew from the other person (this is what you answer):\n" + _batch_text(engine, ctx)
              if ctx.batch else "\n\nThe other person has not written — you decide whether to start a conversation. Occasion:\n"
              + " ".join(str(ctx.service).split())[:1500]))
     if engine.cfg.get("debug.thinkInputDb", True):         # what the thought was made of (§15); chat text is in `messages`, SOUL is only hashed

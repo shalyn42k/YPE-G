@@ -2,8 +2,8 @@
 from the `messages` table; the pause marks in the history are placed by the `history.ts` column, and a mark says
 nothing about who wrote.
 
-- `facts(ctx)` — a dict of facts; `lines(f)` — the same as numbered lines F0/F1/F2; `line(f)` — those lines joined;
-  used by `perception` (think) and by the `time_facts` note (say, v2 only; F1/F2 are added to it by `app/turn2.py`
+- `facts(ctx)` — a dict of facts; `lines(f)` — the same as numbered lines F0-F3; `line(f)` — those lines joined;
+  used by `perception` (think) and by the `time_facts` note (say, v2 only; F1/F2/F3 are added to it by `app/turn2.py`
   according to the thought's `facts` field).
 - `TIME_MARK` — the one template of a pause mark; the `no_time_mark` filter cuts from the reply whatever looks like it.
 - The pause threshold is `chat.timeline.gapMin`."""
@@ -20,6 +20,8 @@ TIME_MARK = "⟪pause {dur} · {hm}⟫"
 # the regex comes from the same template: the pieces between {…} as they are, any text without ⟫ or a newline in place of {…}
 MARK_RX = re.compile("[^⟫\n]*?".join(re.escape(p) for p in re.split(r"\{\w+\}", TIME_MARK)))
 LOOKBACK = 400                      # how many of the chat's last messages to read
+NIGHT_GAP_H = 4                     # F3 — a break of at least this many hours is "the night break"
+NIGHT_END_H = 6                     # F3 — the break counts as the night one only if it began before this hour (his local time)
 RESUME_WINDOW = 16 * 3600           # F2 — resumption within the last 16 hours (not a calendar day: it does not vanish after midnight)
 
 
@@ -103,16 +105,23 @@ def facts(ctx) -> dict:
     for a, b in zip(old, old[1:]):
         if b["ts"] - a["ts"] >= gap and ref - b["ts"] <= RESUME_WINDOW:
             after, resumed = {"who": _who(b), "pause_min": minutes(b["ts"] - a["ts"])}, b["ts"]
+    night = None                    # F3: the first break ≥ NIGHT_GAP_H today, if there were messages today before it; a group has no F3
+    if not ctx.is_group:
+        for i, (a, b) in enumerate(zip(old, old[1:]), 1):
+            if a["ts"] >= midnight and timeutil.at(tzh, a["ts"]).hour < NIGHT_END_H and b["ts"] - a["ts"] >= NIGHT_GAP_H * 3600:
+                run = next((j for j in range(i, len(old)) if _who(old[j]) != _who(b)), len(old)) - i
+                night = {"who": _who(b), "ts": b["ts"], "count": run}
+                break
     now_pause = minutes(ref - old[-1]["ts"]) if ctx.batch and old and ref - old[-1]["ts"] >= gap else None
     return {"now_theirs": _clock_text(tzh, now), "now_mine": _clock_text(tzm, now), "tz": tzh,
             "since_last_min": since, "first_today": _who(first) if first else None,
-            "first_today_ts": first["ts"] if first else None, "first_after_gap": after, "resumed_ts": resumed,
+            "first_today_ts": first["ts"] if first else None, "first_after_gap": after, "resumed_ts": resumed, "night_break": night,
             "resumed_now_min": now_pause, "group": ctx.is_group}
 
 
 def lines(f: dict) -> list[tuple[str, str]]:
     """One line per fact — (number, text); the number is part of the text. F0 — since the last message of either of them;
-    F1 — today's first message before this one; F2 — the last resumption after a pause (or "with this message"). A group
+    F1 — today's first message before this one; F2 — the last resumption after a pause (or "with this message"); F3 — who wrote first after the night break (the first break of NIGHT_GAP_H hours that began before NIGHT_END_H today, if there were messages today before it). A group
     gets F0 only: "who was first" there is per person, while the pause marks run over the whole chat."""
     H = TIME_FACT_HEADS
     out = [("F0", f"F0: {H['F0'][0]}: " + fmt_dur(f["since_last_min"]) if f["since_last_min"] is not None
@@ -128,6 +137,10 @@ def lines(f: dict) -> list[tuple[str, str]]:
         a = f["first_after_gap"]
         out.append(("F2", f"F2: {H['F2'][1]} {fmt_dur(a['pause_min'])} the chat was resumed by {a['who']} "
                           f"at {timeutil.hm(f['tz'], f['resumed_ts'])}"))
+    if n := f.get("night_break"):
+        other = "they" if n["who"] == "you" else "you"
+        out.append(("F3", f"F3: {H['F3'][0]} — {n['who']} wrote first, at {timeutil.hm(f['tz'], n['ts'])}, "
+                          f"{n['count']} message{'s' * (n['count'] != 1)} before {other} answered"))
     return out
 
 
@@ -151,7 +164,7 @@ def pause_marks(ctx) -> list[tuple[float, str]]:
 @hook("notes", order=6)
 def time_facts(ctx, topic):
     """Say (v2 turn only): the clock and F0 — always. As a side effect puts the pause marks in the report
-    (app/turn2.py places them in the history of both steps) and all lines F0-F2 (`time_lines`): F1/F2 are added to the
+    (app/turn2.py places them in the history of both steps) and all lines F0-F3 (`time_lines`): F1-F3 are added to the
     note by app/turn2.py if the thought chose them. v1 has no such note: there `status` tells the time."""
     if not ctx.report.get("v2"):
         return None

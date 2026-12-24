@@ -924,7 +924,6 @@ def test_a_group_reads_only_the_window(tmp_path, monkeypatch):
     assert seen[0] is None and seen[1] is not None
 
 
-@pytest.mark.xfail(strict=True, reason="0.5.5: no fact about the first message after the night break yet")
 def test_morning_after_a_night_talk_names_who_woke_whom(tmp_path, monkeypatch):
     """«Who wrote first this morning?» after a night talk: F1 counts from midnight (his 00:14, the tail of the night talk);
     the morning is the first message after the night break — she, 07:22, four times before he answered. F2 names only the
@@ -959,3 +958,35 @@ def test_morning_without_a_night_break_has_no_extra_fact(tmp_path, monkeypatch):
     monkeypatch.setattr("app.timeutil.clock", lambda: now)
     f = facts_of(eng, Ctx(eng, PRIVATE, "owner", USER, [msg(PRIVATE, "e", mid=91, ts=now)]))
     assert not [t for k, t in timeline.lines(f) if "07:22" in t and not t.startswith("F1")]
+
+
+def test_a_day_longer_than_the_window_keeps_f1_and_f2(tmp_path, monkeypatch):
+    """Edge for 6d543f8: today holds more than LOOKBACK messages; the first is his 00:05, then a pause and a resumption.
+    F1 must see the 00:05 (outside the last-LOOKBACK window), F2 — who resumed."""
+    from core.chat import timeline
+    eng, _ = make(tmp_path, extra={"owner": {"tz": "Europe/Warsaw"}})
+    add(eng, PRIVATE, "in", ts_of("2026-12-23T00:05:00+01:00"), "a", USER)
+    add(eng, PRIVATE, "out", ts_of("2026-12-23T00:10:00+01:00"), "b")
+    base = ts_of("2026-12-23T09:00:00+01:00")
+    for i in range(timeline.LOOKBACK + 20):
+        add(eng, PRIVATE, "out" if i % 2 else "in", base + i * 60, "m", USER)
+    now = base + (timeline.LOOKBACK + 40) * 60
+    add(eng, PRIVATE, "in", now, "q", USER, tg_id=95)
+    monkeypatch.setattr("app.timeutil.clock", lambda: now)
+    f = facts_of(eng, Ctx(eng, PRIVATE, "owner", USER, [msg(PRIVATE, "q", mid=95, ts=now)]))
+    assert (f["first_today"], f["first_today_ts"]) == ("them", ts_of("2026-12-23T00:05:00+01:00"))
+    assert f["first_after_gap"] == {"who": "them", "pause_min": 530} and f["resumed_ts"] == base
+
+
+def test_a_daytime_break_is_not_the_night_break(tmp_path, monkeypatch):
+    """F3 only for a break that began before NIGHT_END_H: 09:15 → 18:40 is a daytime break, no F3 line."""
+    from core.chat import timeline
+    eng, _ = make(tmp_path, extra={"owner": {"tz": "Europe/Warsaw"}})
+    add(eng, PRIVATE, "out", ts_of("2026-12-23T09:10:00+01:00"), "a")
+    add(eng, PRIVATE, "in", ts_of("2026-12-23T09:15:00+01:00"), "b", USER)
+    add(eng, PRIVATE, "in", ts_of("2026-12-23T18:40:00+01:00"), "c", USER)
+    now = ts_of("2026-12-23T18:50:00+01:00")
+    add(eng, PRIVATE, "in", now, "d", USER, tg_id=96)
+    monkeypatch.setattr("app.timeutil.clock", lambda: now)
+    f = facts_of(eng, Ctx(eng, PRIVATE, "owner", USER, [msg(PRIVATE, "d", mid=96, ts=now)]))
+    assert f["night_break"] is None and not [k for k, _ in timeline.lines(f) if k == "F3"]

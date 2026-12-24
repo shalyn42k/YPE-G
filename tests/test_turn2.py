@@ -871,6 +871,7 @@ def test_think_prompt_describes_the_facts_field():
     field = next(ln for ln in THINK.splitlines() if ln.lstrip().startswith('"facts"')).lstrip()
     assert field == ('"facts": the ONE time fact your reply uses, as a list: ["F1"] — who wrote first TODAY; '
                      '["F2"] — who started the talk again after the last pause (or "with this message"); '
+                     '["F3"] — who wrote first after the night break (the morning, who woke whom); '
                      '["F0"] — how long since the last message; [] if time is not part of the reply. '
                      'One number, not two: a fact you only joke about or mention in passing does not go here,')
     assert "[] if time is not part of the reply" in THINK and "not two that disagree" not in THINK
@@ -929,7 +930,7 @@ async def test_say_gets_the_facts_the_thought_chose(tmp_path, monkeypatch, facts
     assert note.endswith("]") and (F2_TEXT in note) is f2
 
 
-@pytest.mark.parametrize("junk", [[["F1"]], None, "банан", {"a": 1}, True, 7.5, ["F9"], "F9", 9, "F3", ["", None, []]])
+@pytest.mark.parametrize("junk", [[["F1"]], None, "банан", {"a": 1}, True, 7.5, ["F9"], "F9", 9, "F4", ["", None, []]])
 async def test_junk_in_facts_does_not_break_the_turn(tmp_path, monkeypatch, junk):
     eng, ch, m = _day(tmp_path, monkeypatch, junk)
     await eng.reply([m])
@@ -937,7 +938,7 @@ async def test_junk_in_facts_does_not_break_the_turn(tmp_path, monkeypatch, junk
     assert F1_TEXT not in say and F2_TEXT not in say and "F0: since" in say
     assert [t for _, t in ch.sent] == ["ну"]
     bad = [json.loads(r["data"]) for r in eng.db.events("thought_bad_fact")]
-    if junk in (["F9"], "F9", 9, "F3"):                                             # a number that this turn does not have
+    if junk in (["F9"], "F9", 9, "F4"):                                             # a number that this turn does not have
         assert [b["fact"] for b in bad] == ["F" + str(junk[0] if isinstance(junk, list) else junk).lstrip("F")]
     elif junk is None:
         assert bad == []
@@ -967,9 +968,9 @@ async def test_a_fact_that_this_turn_does_not_have_is_dropped_in_a_group(tmp_pat
 
 
 async def test_without_time_lines_the_facts_field_is_parsed_and_gets_no_lines():
-    """tools/eval calls think() without the time hook: no report["time_lines"] — the field is read, F0..F2 are valid names."""
+    """tools/eval calls think() without the time hook: no report["time_lines"] — the field is read, F0..F3 are valid names."""
     import app.turn2 as t2
-    assert t2.known_facts({}) == {"F0", "F1", "F2"}
+    assert t2.known_facts({}) == {"F0", "F1", "F2", "F3"}
     assert t2.known_facts({"time_lines": [("F0", "F0: x"), ("F1", "F1: y")]}) == {"F0", "F1"}
 
 
@@ -1053,7 +1054,6 @@ async def test_a_reply_that_was_only_an_own_note_line_ends_in_silence_with_why_e
     assert ch.sent == [] and any("empty" in str(dict(e)) for e in eng.db.events("silent")) and not eng.db.events("redo")
 
 
-@pytest.mark.xfail(strict=True, reason="0.5.5: the thought draws the new message itself, past Engine.format_batch — no sender, no owner mark")
 async def test_think_sees_who_wrote_in_a_group_and_that_it_is_the_owner(tmp_path):
     """Group, the owner writes under a Telegram nickname: «say» gets «Миша (your owner — …): …» from format_batch, but the
     thought's «New from the other person» block is «#id text» only (app/turn2.py, think), so the thought takes the owner's
@@ -1072,3 +1072,21 @@ async def test_think_in_the_owners_private_chat_has_no_signature(tmp_path):
     await eng.reply([msg(OWNER, "чё делаешь", mid=10)])
     new = eng.llm.reqs[0].messages[0]["content"].split("New from the other person")[1]
     assert "your owner" not in new and "чё делаешь" in new
+
+
+def test_one_fact_puts_f3_in_the_row_with_f1_and_f2():
+    from app.turn2 import one_fact
+    assert one_fact(["F3", "F2"]) == ["F3"] and one_fact(["F2", "F3"]) == ["F2"] and one_fact(["F0", "F3"]) == ["F3"]
+    assert one_fact(["F0"]) == ["F0"] and one_fact([]) == []
+
+
+async def test_a_thought_that_named_f3_sends_the_night_break_line_to_say(tmp_path, monkeypatch):
+    eng, ch = make(tmp_path, [thought(facts=["F3"]), ChatResult("ну", [], "x:y")], extra=V2)
+    for d, hm in (("in", "00:10"), ("out", "00:20"), ("out", "07:22"), ("out", "07:40"), ("in", "08:10")):
+        eng.db.add_message(OWNER, d, "x", sender_id=OWNER if d == "in" else None, ts=_when(hm))
+    monkeypatch.setattr("app.timeutil.clock", lambda: _when("18:51"))
+    await eng.reply([msg(OWNER, "кто кого будил?", mid=5, ts=_when("18:50"))])
+    say = _say(eng)
+    assert "F3: after the night break — you wrote first, at 07:22, 2 messages before they answered" in say
+    assert F1_TEXT not in say and F2_TEXT not in say
+    assert next(line for line in say.splitlines() if line.startswith("[Time:")).count("F3:") == 1
