@@ -311,3 +311,39 @@ async def test_minute_turn_while_busy_tells_her_she_has_a_minute(tmp_path):
     assert "minute" not in busy.busy_signal(octx(eng))
     eng.db.set("busy:answering", time.time())
     assert "minute" in busy.busy_signal(octx(eng))
+
+
+async def test_minute_turn_cannot_quote_an_old_message_outside_the_batch(tmp_path, monkeypatch):
+    """Ход по пачке цитирует только придержанное: метка на давний номер срезается, текст уходит без цитаты."""
+    _free_to_write(monkeypatch)
+    eng, _ = make(tmp_path, [ChatResult("[[reply_to:8001]] сдала давно, не напоминай", [], "x:y")])
+    eng.db.add_message(OWNER, "in", "ты коллоквиум сдала?", tg_id=8001, sender_id=OWNER, ts=time.time() - 7200)
+    _pending(eng, [_held_row(eng, "скинешь конспект?", 21, time.time() - 60)])
+    await busy.busy_pending(octx(eng))
+    out = _out(eng)
+    assert out and "сдала давно" in out[-1]["text"] and out[-1]["reply_to"] != 8001
+
+
+async def test_minute_turn_keeps_a_quote_of_a_held_message(tmp_path, monkeypatch):
+    _free_to_write(monkeypatch)
+    eng, _ = make(tmp_path, [ChatResult("[[reply_to:21]] скину вечером", [], "x:y")])
+    _pending(eng, [_held_row(eng, "скинешь конспект?", 21, time.time() - 60)])
+    await busy.busy_pending(octx(eng))
+    out = _out(eng)
+    assert out and out[-1]["reply_to"] == 21
+
+
+async def test_ordinary_turn_may_quote_any_message(tmp_path):
+    eng, _ = make(tmp_path)
+    assert busy.busy_cut_quote(octx(eng), "[[reply_to:8001]] да") == "[[reply_to:8001]] да"
+
+
+async def test_extending_busy_with_the_minute_already_due_answers_at_once(tmp_path, monkeypatch):
+    """Продление при nextReplyAt в прошлом: время ответа сохраняется — минутка отвечает сразу, хотя занятость снова идёт."""
+    _free_to_write(monkeypatch)
+    eng, _ = make(tmp_path, [ChatResult("тут я", [], "x:y")])
+    _pending(eng, [_held_row(eng, "привет", 21, time.time() - 60)], nextReplyAt=time.time() - 30)
+    await busy.busy_set(octx(eng), 60, "пары")
+    assert S.busy(eng.db) and eng.db.get("busy")["nextReplyAt"] < time.time()
+    await busy.busy_pending(octx(eng))
+    assert _out(eng)

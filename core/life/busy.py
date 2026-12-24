@@ -13,6 +13,7 @@ from typing import Annotated
 from app.channels.base import Incoming, Media
 from app.engine import Gate
 from app.skills import every, hook, tool
+from app.text import REPLY_TAG
 from core.debug import thoughts
 from core.life import state as S
 
@@ -100,6 +101,17 @@ def busy_release(ctx, report):
         ctx.db.set("busy", {**b, "nextReplyAt": time.time()})
 
 
+@hook("outgoing", order=5)
+def busy_cut_quote(ctx, text: str) -> str:
+    """Ход «ответ после занятости» цитирует только придержанное: метка на номер вне пачки срезается, текст уходит без
+    цитаты. [[reply_to_current]] — последнее сообщение пачки, оно придержанное, не трогается. Метка разбирается позже
+    (split_bubbles после фильтров), поэтому фильтр видит её в тексте."""
+    if not text or ctx.is_group or not ctx.is_owner or not _answering(ctx):
+        return text
+    ids = set(ctx.db.get("busy:answering_ids") or [])
+    return REPLY_TAG.sub(lambda m: m.group(0) if not m.group(1) or int(m.group(1)) in ids else "", text).lstrip()
+
+
 def _answering(ctx) -> bool:
     """Метка стоит только на время хода «ответ после занятости»; оставшаяся от убитого процесса (старше 10 мин) не считается."""
     t = ctx.db.get("busy:answering")
@@ -153,10 +165,12 @@ async def busy_pending(ctx):
         return
     thoughts.decision(ctx, "busy", "write", "ответ на накопившееся")
     ctx.db.set("busy:answering", time.time())
+    ctx.db.set("busy:answering_ids", [m.msg_id for m in batch if m.msg_id is not None])
     try:
         said = await ctx.engine.reply(batch)       # обычный ход: модель видит тексты и картинки, цитаты по номерам настоящие
     finally:
         ctx.db.delete("busy:answering")
+        ctx.db.delete("busy:answering_ids")
     if said:
         S.record_initiate(ctx, ctx.cfg.owner_id, "busy")
 
