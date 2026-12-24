@@ -24,9 +24,9 @@ async def busy_set(ctx, minutes: Annotated[float, "how long you will be busy, mi
     you answer it all at once; important things get through at once. Do not announce it as a system, just live."""
     m = max(0.0, min(720.0, float(minutes or 0)))
     b = S.busy_state(ctx.db)
-    keep = {k: b[k] for k in ("pending", "nextReplyAt", "held") if b.get("held") and k in b}   # придержанное не теряется
+    keep = {k: b[k] for k in ("pending", "nextReplyAt", "held") if b.get("pending") and b.get("held") and k in b}   # неотвеченное придержанное не теряется
     if not m:                                      # свободна: придержанное — сразу в «минутку»
-        ctx.db.set("busy", {"until": 0, **keep, "nextReplyAt": time.time()} if keep else {})
+        ctx.db.set("busy", {"until": 0, "why": b.get("why") or "stuff", **keep, "nextReplyAt": time.time()} if keep else {})
         return "ok, no longer busy"
     ctx.db.set("busy", {"pending": False, "nextReplyAt": 0, **keep, "until": time.time() + m * 60, "why": str(why)[:80]})
     return "ok"
@@ -167,4 +167,7 @@ def busy_signal(ctx):
     if not S.busy(ctx.db):
         return None
     b = S.busy_state(ctx.db)
-    return f"you are busy until {S.hm(S.her_tz(ctx), b.get('until'))}: {b.get('why') or 'stuff'}"
+    line = f"you are busy until {S.hm(S.her_tz(ctx), b.get('until'))}: {b.get('why') or 'stuff'}"
+    if _answering(ctx) and not ctx.is_group:       # ход «после занятости»: пачка — то, что он писал, пока она была занята
+        line += "; you have a minute now — answer the messages that came while you were busy, briefly"
+    return line

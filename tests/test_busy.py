@@ -269,7 +269,7 @@ async def test_busy_set_zero_with_held_answers_them_at_once(tmp_path, monkeypatc
     eng, ch = make(tmp_path, [ChatResult("всё, свободна", [], "x:y")])
     _pending(eng, [_held_row(eng, "ты где", 21, time.time() - 60)], until=time.time() + 600, nextReplyAt=time.time() + 900)
     await busy.busy_set(octx(eng), 0)
-    assert not S.busy(eng.db) and eng.db.get("busy")["nextReplyAt"] <= time.time()
+    assert not S.busy(eng.db) and eng.db.get("busy")["nextReplyAt"] <= time.time() and eng.db.get("busy")["why"] == "пары"
     await busy.busy_pending(octx(eng))
     assert ch.sent == [(OWNER, "всё, свободна")]
 
@@ -293,3 +293,21 @@ async def test_busy_over_while_asleep_keeps_held_for_after_waking(tmp_path, monk
     monkeypatch.setattr(S, "asleep", lambda db: False)
     await busy.busy_pending(octx(eng))
     assert ch.sent == [(OWNER, "доброе")]
+
+
+async def test_busy_set_does_not_revive_held_after_manual_free(tmp_path):
+    """«Освободить» снял pending, held остался: новый busy_set не воскрешает давние номера."""
+    eng, _ = make(tmp_path)
+    eng.db.set("busy", {"until": 0, "why": "пары", "pending": False, "nextReplyAt": 0, "held": [{"id": 21, "ts": time.time() - 3600}]})
+    await busy.busy_set(octx(eng), 30, "пары")
+    b = eng.db.get("busy")
+    assert not b.get("held") and not b["pending"]
+
+
+async def test_minute_turn_while_busy_tells_her_she_has_a_minute(tmp_path):
+    """v2: на время хода «после занятости» мысль знает, что у неё минутка и надо ответить на накопившееся."""
+    eng, _ = make(tmp_path)
+    eng.db.set("busy", {"until": time.time() + 3600, "why": "пары"})
+    assert "minute" not in busy.busy_signal(octx(eng))
+    eng.db.set("busy:answering", time.time())
+    assert "minute" in busy.busy_signal(octx(eng))
