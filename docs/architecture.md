@@ -178,8 +178,8 @@ were not written here before the test existed.
 - Files over the size limit: `app/engine.py` (1058† lines), `plugins/photogen/photogen.py` (~670†),
   `plugins/attitude/attitude.py` (~630†), `plugins/learning/trainer.py` (~620†), `app/channels/telegram.py` (~610†),
   `core/core/forget.py` (~520†), `core/work/files.py` (~520†), `core/people/guests.py` (~510†),
-  `core/debug/panel.py` (~500†), `app/turn2.py` (~526†, after the thought parser moved to `app/thought.py`, 0.5.5), `core/debug/thoughts.py` (~600†). `attitude.py`, `forget.py`
-  and `files.py` were not in this list before the test existed; `turn2.py` went over the limit with step 3.
+  `core/debug/panel.py` (~500†), `app/turn2.py` (526†), `core/debug/thoughts.py` (~600†). `attitude.py`, `forget.py`
+  and `files.py` were not in this list before the test existed; `turn2.py` went over the limit with step 3 (526 after the thought parser moved to `app/thought.py`, 0.5.5).
 - Module-level mutable state†: `app/lifecycle.py`, `app/turn2.py`, `core/chat/voice.py`, `core/debug/thoughts.py`,
   `core/debug/panel.py`, `core/debug/panel_build.py`, `core/life/memlock.py`, `core/work/files.py`,
   `plugins/learning/trainer.py` (a `global` statement, or a mutable container under a lowercase name).
