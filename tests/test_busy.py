@@ -304,13 +304,13 @@ async def test_busy_set_does_not_revive_held_after_manual_free(tmp_path):
     assert not b.get("held") and not b["pending"]
 
 
-async def test_minute_turn_while_busy_tells_her_she_has_a_minute(tmp_path):
-    """v2: на время хода «после занятости» мысль знает, что у неё минутка и надо ответить на накопившееся."""
+async def test_minute_turn_gets_the_same_busy_signal_as_any_turn(tmp_path):
+    """Строки «у тебя минутка» нет: на стенде пользы не показала, возвратов к давней теме с ней больше (24.12)."""
     eng, _ = make(tmp_path)
     eng.db.set("busy", {"until": time.time() + 3600, "why": "пары"})
-    assert "minute" not in busy.busy_signal(octx(eng))
+    plain = busy.busy_signal(octx(eng))
     eng.db.set("busy:answering", time.time())
-    assert "minute" in busy.busy_signal(octx(eng))
+    assert busy.busy_signal(octx(eng)) == plain
 
 
 async def test_minute_turn_cannot_quote_an_old_message_outside_the_batch(tmp_path, monkeypatch):
@@ -321,7 +321,7 @@ async def test_minute_turn_cannot_quote_an_old_message_outside_the_batch(tmp_pat
     _pending(eng, [_held_row(eng, "скинешь конспект?", 21, time.time() - 60)])
     await busy.busy_pending(octx(eng))
     out = _out(eng)
-    assert out and "сдала давно" in out[-1]["text"] and out[-1]["reply_to"] != 8001
+    assert out and "сдала давно" in out[-1]["text"] and out[-1]["reply_to"] is None
 
 
 async def test_minute_turn_keeps_a_quote_of_a_held_message(tmp_path, monkeypatch):

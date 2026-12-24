@@ -109,13 +109,14 @@ def busy_cut_quote(ctx, text: str) -> str:
     if not text or ctx.is_group or not ctx.is_owner or not _answering(ctx):
         return text
     ids = set(ctx.db.get("busy:answering_ids") or [])
-    return REPLY_TAG.sub(lambda m: m.group(0) if not m.group(1) or int(m.group(1)) in ids else "", text).lstrip()
+    cut = REPLY_TAG.sub(lambda m: m.group(0) if not m.group(1) or int(m.group(1)) in ids else "", text)
+    return cut.lstrip() if cut != text else text
 
 
 def _answering(ctx) -> bool:
     """Метка стоит только на время хода «ответ после занятости»; оставшаяся от убитого процесса (старше 10 мин) не считается."""
     t = ctx.db.get("busy:answering")
-    return isinstance(t, (int, float)) and time.time() - t < 600     # список номеров — метка прежней сборки, не считается
+    return isinstance(t, (int, float)) and time.time() - t < 600     # метка — время начала хода; иное значение (не число) не считается
 
 
 def _held_batch(ctx, held) -> list[Incoming]:
@@ -181,7 +182,4 @@ def busy_signal(ctx):
     if not S.busy(ctx.db):
         return None
     b = S.busy_state(ctx.db)
-    line = f"you are busy until {S.hm(S.her_tz(ctx), b.get('until'))}: {b.get('why') or 'stuff'}"
-    if _answering(ctx) and not ctx.is_group:       # ход «после занятости»: пачка — то, что он писал, пока она была занята
-        line += "; you have a minute now — answer the messages that came while you were busy, briefly"
-    return line
+    return f"you are busy until {S.hm(S.her_tz(ctx), b.get('until'))}: {b.get('why') or 'stuff'}"
