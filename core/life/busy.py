@@ -23,8 +23,13 @@ async def busy_set(ctx, minutes: Annotated[float, "how long you will be busy, mi
     """Set yourself busy (work, studies, errands): you answer in snatches — small talk piles up and every 10–30 minutes
     you answer it all at once; important things get through at once. Do not announce it as a system, just live."""
     m = max(0.0, min(720.0, float(minutes or 0)))
-    ctx.db.set("busy", {"until": time.time() + m * 60, "why": str(why)[:80], "pending": False, "nextReplyAt": 0} if m else {})
-    return "ok" if m else "ok, no longer busy"
+    b = S.busy_state(ctx.db)
+    keep = {k: b[k] for k in ("pending", "nextReplyAt", "held") if b.get("held") and k in b}   # придержанное не теряется
+    if not m:                                      # свободна: придержанное — сразу в «минутку»
+        ctx.db.set("busy", {"until": 0, **keep, "nextReplyAt": time.time()} if keep else {})
+        return "ok, no longer busy"
+    ctx.db.set("busy", {"pending": False, "nextReplyAt": 0, **keep, "until": time.time() + m * 60, "why": str(why)[:80]})
+    return "ok"
 
 
 @hook("incoming", order=20)

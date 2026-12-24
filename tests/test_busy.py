@@ -252,3 +252,44 @@ async def test_old_list_mark_from_previous_build_does_not_break_the_gate(tmp_pat
     eng, _ = make(tmp_path)
     eng.db.set("busy:answering", [21])
     assert busy._answering(octx(eng)) is False
+
+
+# --- busy_set не теряет придержанное (условие приёмки ведущего) ---------------------------
+async def test_busy_set_again_keeps_held_and_pending(tmp_path):
+    eng, _ = make(tmp_path)
+    t = time.time() + 900
+    _pending(eng, [{"id": 21, "ts": time.time() - 60}], until=time.time() + 600, nextReplyAt=t)
+    await busy.busy_set(octx(eng), 60, "пары")
+    b = eng.db.get("busy")
+    assert b["pending"] and [h["id"] for h in b["held"]] == [21] and b["nextReplyAt"] == t and b["until"] > time.time() + 3000
+
+
+async def test_busy_set_zero_with_held_answers_them_at_once(tmp_path, monkeypatch):
+    _free_to_write(monkeypatch)
+    eng, ch = make(tmp_path, [ChatResult("всё, свободна", [], "x:y")])
+    _pending(eng, [_held_row(eng, "ты где", 21, time.time() - 60)], until=time.time() + 600, nextReplyAt=time.time() + 900)
+    await busy.busy_set(octx(eng), 0)
+    assert not S.busy(eng.db) and eng.db.get("busy")["nextReplyAt"] <= time.time()
+    await busy.busy_pending(octx(eng))
+    assert ch.sent == [(OWNER, "всё, свободна")]
+
+
+async def test_busy_set_zero_without_held_clears_everything(tmp_path):
+    eng, _ = make(tmp_path)
+    eng.db.set("busy", {"until": time.time() + 600, "why": "пары", "pending": False, "nextReplyAt": 0})
+    await busy.busy_set(octx(eng), 0)
+    assert eng.db.get("busy") == {}
+
+
+async def test_busy_over_while_asleep_keeps_held_for_after_waking(tmp_path, monkeypatch):
+    """Закрепление нынешнего поведения: занятость кончилась во сне — минутка ждёт, придержанное цело;
+    утром отвечают и wake_inbox (ночные), и минутка (придержанное до сна) — два хода подряд возможны."""
+    _free_to_write(monkeypatch)
+    eng, ch = make(tmp_path, [ChatResult("доброе", [], "x:y")])
+    _pending(eng, [_held_row(eng, "ты где", 21, time.time() - 600)])
+    monkeypatch.setattr(S, "asleep", lambda db: True)
+    await busy.busy_pending(octx(eng))
+    assert ch.sent == [] and [h["id"] for h in eng.db.get("busy")["held"]] == [21]
+    monkeypatch.setattr(S, "asleep", lambda db: False)
+    await busy.busy_pending(octx(eng))
+    assert ch.sent == [(OWNER, "доброе")]
