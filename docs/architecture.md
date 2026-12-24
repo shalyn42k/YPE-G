@@ -406,7 +406,7 @@ Status: *done in the tree (step 3, 22.12)*; the dialogue number on the bench (be
   hours, not the calendar day, so a return at 23:40 is still there at 00:10) or, when the message being answered itself
   came after a pause of `gapMin` or more, `F2: after a pause of 5 h the chat was resumed by them with this message`.
   `F3: after the night break — you wrote first, at 07:22, 4 messages before they answered` (0.5.5): the first break of
-  at least `NIGHT_GAP_H = 4` hours since his local midnight that began before `NIGHT_END_H = 6` (his clock; a daytime break is not the night one), if there were messages today before it; who wrote first after
+  at least `chat.timeline.nightGapH` (4) hours since his local midnight that began before `chat.timeline.nightEndH` (6) (his clock; `docs/setup.md`; a daytime break is not the night one), if there were messages today before it; who wrote first after
   it, when, and how many in a row before the other one answered. Searched over every message of today, as F1 (the same
   `since`), not only the last `LOOKBACK`; no break, or nothing before it today — no line; a group has no F3.
   F1 and F2 count the rows before the current batch (`old`): the batch is already in `messages`, and counted in it
