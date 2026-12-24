@@ -62,7 +62,7 @@ Return ONLY JSON, no explanations:
  "serious": true/false — a serious conversation (they feel bad, something important) — then no games,
  "task": true/false — they ask you to do something practical (notes, files, find something),
  "scene": "нет | флирт | сцена" — сцена: an intimate scene/sexting/role-play is going on NOW or he is clearly starting one (or agrees to yours); флирт: playful flirting without a scene; нет: everything else (everyday talk, work, project, code, agents, swearing as emotion) — by the meaning of his LAST message, not by single words,
- "facts": the ONE time fact your reply uses, as a list: ["F1"] — who wrote first TODAY; ["F2"] — who started the talk again after the last pause (or "with this message"); ["F3"] — who wrote first after the night break (the morning, who woke whom); ["F0"] — how long since the last message; [] if time is not part of the reply. One number, not two: a fact you only joke about or mention in passing does not go here,
+ "facts": the ONE time fact your reply uses, as a list: ["F1"] — who wrote first TODAY; ["F2"] — who started the talk again after the last pause (or "with this message"); ["F3"] — who wrote first after the night break (the morning, who woke whom; after a night talk, "today" means since the morning — then "who wrote first today" is F3, not F1); ["F0"] — how long since the last message; [] if time is not part of the reply. One number, not two: a fact you only joke about or mention in passing does not go here,
  "worth": 0–10 — how much this reply is worth sending at all (0 — empty filler, 10 — you really have something to say)}
 A form other than text — only if it is listed in "allowed this time" (or they ask for a photo/sticker themselves)."""
 

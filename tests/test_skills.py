@@ -664,6 +664,7 @@ async def test_guest_link_not_followed(tmp_path):
     assert calls == []
 
 
+
 async def test_vision_describes_gif_on_arrival(tmp_path, monkeypatch):
     eng, ch = make(tmp_path, [ChatResult("кот в коробке залипает в монитор", [], "x:y"), ChatResult("ахах", [], "x:y")], extra=OPEN)
     from core.chat import vision
@@ -690,6 +691,7 @@ def test_chatty_short_no_commas():
     assert _chatty("ладно...", cfg, lambda: 0) == ["ладно..."]
     assert _chatty("ладно.", cfg, lambda: 0) == ["ладно."]                       # серьёзная точка остаётся
     assert _chatty("я правда не хочу об этом говорить сейчас.", cfg, lambda: 0) == ["я правда не хочу об этом говорить сейчас."]
+
 
 
 async def test_meme_forward_and_follow_through(tmp_path):
@@ -742,6 +744,7 @@ async def test_ignore_then_block(tmp_path):
     assert STRANGER in ch.blocked
     owner = Ctx(eng, OWNER, "owner", OWNER, [])
     assert "Not allowed" in await boundaries.ignore_person(owner, "x")
+
 
 
 async def test_reach_out_allow_list(tmp_path, monkeypatch):
@@ -2755,6 +2758,7 @@ def test_about_me_note_third_person_and_former_names(tmp_path):
     assert "«бот»" in crosschat.about_me_note(c("бот опять молчит"), "")
 
 
+
 async def test_owner_marked_in_group(tmp_path):
     """В группе владелец подписан ником из Telegram — модель должна знать, что это владелец («твой владелец»)."""
     eng, ch = make(tmp_path, [ChatResult("NO_REPLY", [], "x:y")])
@@ -4065,6 +4069,7 @@ async def test_gallery_refused_description_is_asked_plainly(tmp_path):
     assert await G._describe(c, src) == "my photo"
 
 
+
 def test_fresh_scene_card_keeps_scene_on_without_hot_words(tmp_path, monkeypatch):
     """Идёт ролевая по карточке — сцена не выключается от «ладно, только тихо» или игрового «не сейчас»;
     «иду спать» — выключает, и это помнится: «напишешь после душа» без горячих слов сцену не возвращает, новое
@@ -4094,6 +4099,7 @@ def test_fresh_scene_card_keeps_scene_on_without_hot_words(tmp_path, monkeypatch
     assert not hot(Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "ладно только тихо")]))
 
 
+
 async def test_card_is_built_when_a_plan_started_without_hot_words(tmp_path, monkeypatch):
     """Сработал план — карточку сцены строим и без «горячих» слов (иначе круг: сцена по карточке, карточка по сцене)."""
     import time as _t
@@ -4112,6 +4118,7 @@ async def test_card_is_built_when_a_plan_started_without_hot_words(tmp_path, mon
     assert eng.db.get("scene:card")["mode"] == "ролевая"
 
 
+
 def test_no_own_photo_dice_in_roleplay(tmp_path, monkeypatch):
     """В ролевой своё фото — только по просьбе собеседника: кубик «подогреть фото» не бросаем, в подсказке — так и сказано."""
     import time as _t
@@ -4127,6 +4134,7 @@ def test_no_own_photo_dice_in_roleplay(tmp_path, monkeypatch):
     assert "only if they ask" in note and "warm them up" not in note and not called
     eng.db.set("scene:card", {"mode": "секстинг", "ts": _t.time()})
     assert "ПОДОГРЕЙ" in (flirt.scene_note(c, "") or "")
+
 
 
 def test_photo_server_waits_out_vram_shortage(monkeypatch):

@@ -419,12 +419,12 @@ Status: *done in the tree (step 3, 22.12)*; the dialogue number on the bench (be
 - The facts are numbered lines, `lines(f)` in `timeline.py` (`line(f)` joins them with `; `), one rounding for all of
   them (whole minutes, `// 60`; the marks use it too):
   `F0: since the last message in this chat: 3 h` (from the last message of either of them; always there),
-  `F1: today's first message (before this one) — yours|theirs, 09:10` (by his clock),
+  `F1: today's first message (before this one) — yours|theirs, 09:10` (by his clock; when there is a night break the line adds "— the tail of the night talk; the morning is F3"),
   `F2: after the last pause of 5 h the chat was resumed by you|them at 18:40` (the last resumption within the last 16
   hours, not the calendar day, so a return at 23:40 is still there at 00:10) or, when the message being answered itself
   came after a pause of `gapMin` or more, `F2: after a pause of 5 h the chat was resumed by them with this message`.
   `F3: after the night break — you wrote first, at 07:22, 4 messages before they answered` (0.5.5): the first break of
-  at least `NIGHT_GAP_H = 4` hours since his local midnight that began before `NIGHT_END_H = 6` (his clock; a daytime break is not the night one), if there were messages today before it; who wrote first after
+  at least `chat.timeline.nightGapH` (4) hours since his local midnight that began before `chat.timeline.nightEndH` (6) (his clock; `docs/setup.md`; a daytime break is not the night one), if there were messages today before it; who wrote first after
   it, when, and how many in a row before the other one answered. Searched over every message of today, as F1 (the same
   `since`), not only the last `LOOKBACK`; no break, or nothing before it today — no line; a group has no F3.
   F1 and F2 count the rows before the current batch (`old`): the batch is already in `messages`, and counted in it
@@ -435,7 +435,7 @@ Status: *done in the tree (step 3, 22.12)*; the dialogue number on the bench (be
   current message, or `None`; `lines()` reads it for "with this message") and `night_break` (the night break for F3: who wrote first after it, when, how many in a row, or `None`); nobody else reads them.
 - Think: the `perception` signal takes the time and the joined lines from `facts()`; it formats no time itself (a test
   reads its code with `ast`). The thought field `facts` (`["F1"]`; read tolerantly: `"f1"`, `1`, `"1"`, one value or a
-  list; anything else is dropped) names the ONE line the reply needs (the prompt ties each to a question: `F1` — who wrote first today, `F2` — who resumed after the last pause, `F3` — who wrote first after the night break (the morning), `F0` — how long since the last message; `[]` if time is not part of the reply; of two numbers only one goes on — the first of `F1`/`F2`/`F3`, else `F0` — `one_fact` in `app/turn2.py`). A number the turn does not have (`F9`, `F1` in a
+  list; anything else is dropped) names the ONE line the reply needs (the prompt ties each to a question: `F1` — who wrote first today, `F2` — who resumed after the last pause, `F3` — who wrote first after the night break (the morning; after a night talk "who wrote first today" is F3 too — shalyn42k, 24.12), `F0` — how long since the last message; `[]` if time is not part of the reply; of two numbers only one goes on — the first of `F1`/`F2`/`F3`, else `F0` — `one_fact` in `app/turn2.py`). A number the turn does not have (`F9`, `F1` in a
   group) is dropped and written as the event `thought_bad_fact`; a non-empty value that gives no number at all (`"abc"`) is the same event, not silence; a failure while reading the field gives `[]` and a
   log warning. The field is also in the `thought` event.
 - Say (v2 only): the note `time_facts` (not in `REPLACED`) carries both clocks and F0 always; the lines F1-F3 that the

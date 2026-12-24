@@ -871,7 +871,8 @@ def test_think_prompt_describes_the_facts_field():
     field = next(ln for ln in THINK.splitlines() if ln.lstrip().startswith('"facts"')).lstrip()
     assert field == ('"facts": the ONE time fact your reply uses, as a list: ["F1"] — who wrote first TODAY; '
                      '["F2"] — who started the talk again after the last pause (or "with this message"); '
-                     '["F3"] — who wrote first after the night break (the morning, who woke whom); '
+                     '["F3"] — who wrote first after the night break (the morning, who woke whom; after a night talk, "today" means '
+                     'since the morning — then "who wrote first today" is F3, not F1); '
                      '["F0"] — how long since the last message; [] if time is not part of the reply. '
                      'One number, not two: a fact you only joke about or mention in passing does not go here,')
     assert "[] if time is not part of the reply" in THINK and "not two that disagree" not in THINK
@@ -1055,15 +1056,15 @@ async def test_a_reply_that_was_only_an_own_note_line_ends_in_silence_with_why_e
 
 
 async def test_think_sees_who_wrote_in_a_group_and_that_it_is_the_owner(tmp_path):
-    """Group, the owner writes under a Telegram nickname: «say» gets «Миша (your owner — …): …» from format_batch, but the
+    """Group, the owner writes under a Telegram nickname: «say» gets «Owl (your owner — …): …» from format_batch, but the
     thought's «New from the other person» block is «#id text» only (app/turn2.py, think), so the thought takes the owner's
     nickname for a stranger. One rendering of incoming messages for both steps; the owner's private chat stays unsigned."""
     from tests.test_skills import GROUP, GUEST
     eng, ch = make(tmp_path, [thought(), ChatResult("ну ты даёшь", [], "x:y")], extra=V2)
-    await eng.reply([msg(GROUP, "заебался фиксить", sender=OWNER, mid=8, sender_name="Миша", mentioned=True),
-                     msg(GROUP, "ахах", sender=GUEST, mid=9, sender_name="Петя")])
+    await eng.reply([msg(GROUP, "устал чинить", sender=OWNER, mid=8, sender_name="Owl", mentioned=True),
+                     msg(GROUP, "ахах", sender=GUEST, mid=9, sender_name="Guest")])
     new = eng.llm.reqs[0].messages[0]["content"].split("New from the other person")[1]
-    assert "Миша (your owner" in new and "Петя" in new and "your owner" not in new.split("Петя")[1].split("\n")[0]
+    assert "Owl (your owner" in new and "Guest" in new and "your owner" not in new.split("Guest")[1].split("\n")[0]
 
 
 async def test_think_in_the_owners_private_chat_has_no_signature(tmp_path):

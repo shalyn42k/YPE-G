@@ -6,7 +6,7 @@ nothing about who wrote.
   used by `perception` (think) and by the `time_facts` note (say, v2 only; F1/F2/F3 are added to it by `app/turn2.py`
   according to the thought's `facts` field).
 - `TIME_MARK` — the one template of a pause mark; the `no_time_mark` filter cuts from the reply whatever looks like it.
-- The pause threshold is `chat.timeline.gapMin`."""
+- The pause threshold is `chat.timeline.gapMin`; the night break of F3 — `chat.timeline.nightGapH` and `nightEndH`."""
 from __future__ import annotations
 
 import re
@@ -20,8 +20,6 @@ TIME_MARK = "⟪pause {dur} · {hm}⟫"
 # the regex comes from the same template: the pieces between {…} as they are, any text without ⟫ or a newline in place of {…}
 MARK_RX = re.compile("[^⟫\n]*?".join(re.escape(p) for p in re.split(r"\{\w+\}", TIME_MARK)))
 LOOKBACK = 400                      # how many of the chat's last messages to read
-NIGHT_GAP_H = 4                     # F3 — a break of at least this many hours is "the night break"
-NIGHT_END_H = 6                     # F3 — the break counts as the night one only if it began before this hour (his local time)
 RESUME_WINDOW = 16 * 3600           # F2 — resumption within the last 16 hours (not a calendar day: it does not vanish after midnight)
 
 
@@ -105,10 +103,11 @@ def facts(ctx) -> dict:
     for a, b in zip(old, old[1:]):
         if b["ts"] - a["ts"] >= gap and ref - b["ts"] <= RESUME_WINDOW:
             after, resumed = {"who": _who(b), "pause_min": minutes(b["ts"] - a["ts"])}, b["ts"]
-    night = None                    # F3: the first break ≥ NIGHT_GAP_H today, if there were messages today before it; a group has no F3
+    night = None                    # F3: the first break ≥ chat.timeline.nightGapH today, if there were messages today before it; a group has no F3
     if not ctx.is_group:
+        night_gap, night_end = float(ctx.cfg.get("chat.timeline.nightGapH")), int(ctx.cfg.get("chat.timeline.nightEndH"))
         for i, (a, b) in enumerate(zip(old, old[1:]), 1):
-            if a["ts"] >= midnight and timeutil.at(tzh, a["ts"]).hour < NIGHT_END_H and b["ts"] - a["ts"] >= NIGHT_GAP_H * 3600:
+            if a["ts"] >= midnight and timeutil.at(tzh, a["ts"]).hour < night_end and b["ts"] - a["ts"] >= night_gap * 3600:
                 run = next((j for j in range(i, len(old)) if _who(old[j]) != _who(b)), len(old)) - i
                 night = {"who": _who(b), "ts": b["ts"], "count": run}
                 break
@@ -121,7 +120,7 @@ def facts(ctx) -> dict:
 
 def lines(f: dict) -> list[tuple[str, str]]:
     """One line per fact — (number, text); the number is part of the text. F0 — since the last message of either of them;
-    F1 — today's first message before this one; F2 — the last resumption after a pause (or "with this message"); F3 — who wrote first after the night break (the first break of NIGHT_GAP_H hours that began before NIGHT_END_H today, if there were messages today before it). A group
+    F1 — today's first message before this one; F2 — the last resumption after a pause (or "with this message"); F3 — who wrote first after the night break (the first break of `chat.timeline.nightGapH` hours that began before `chat.timeline.nightEndH` today, if there were messages today before it). A group
     gets F0 only: "who was first" there is per person, while the pause marks run over the whole chat."""
     H = TIME_FACT_HEADS
     out = [("F0", f"F0: {H['F0'][0]}: " + fmt_dur(f["since_last_min"]) if f["since_last_min"] is not None
@@ -130,7 +129,8 @@ def lines(f: dict) -> list[tuple[str, str]]:
         return out
     if f["first_today"]:
         who = "yours" if f["first_today"] == "you" else "theirs"
-        out.append(("F1", f"F1: {H['F1'][0]} (before this one) — {who}, {timeutil.hm(f['tz'], f['first_today_ts'])}"))
+        tail = " — the tail of the night talk; the morning is F3" if f.get("night_break") else ""   # F1 then names the night, not the morning
+        out.append(("F1", f"F1: {H['F1'][0]} (before this one) — {who}, {timeutil.hm(f['tz'], f['first_today_ts'])}{tail}"))
     if f["resumed_now_min"] is not None:
         out.append(("F2", f"F2: {H['F2'][0]} {fmt_dur(f['resumed_now_min'])} the chat was resumed by them with this message"))
     elif f["first_after_gap"]:

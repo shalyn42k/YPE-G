@@ -979,7 +979,7 @@ def test_a_day_longer_than_the_window_keeps_f1_and_f2(tmp_path, monkeypatch):
 
 
 def test_a_daytime_break_is_not_the_night_break(tmp_path, monkeypatch):
-    """F3 only for a break that began before NIGHT_END_H: 09:15 → 18:40 is a daytime break, no F3 line."""
+    """F3 only for a break that began before chat.timeline.nightEndH: 09:15 → 18:40 is a daytime break, no F3 line."""
     from core.chat import timeline
     eng, _ = make(tmp_path, extra={"owner": {"tz": "Europe/Warsaw"}})
     add(eng, PRIVATE, "out", ts_of("2026-12-23T09:10:00+01:00"), "a")
@@ -990,3 +990,30 @@ def test_a_daytime_break_is_not_the_night_break(tmp_path, monkeypatch):
     monkeypatch.setattr("app.timeutil.clock", lambda: now)
     f = facts_of(eng, Ctx(eng, PRIVATE, "owner", USER, [msg(PRIVATE, "d", mid=96, ts=now)]))
     assert f["night_break"] is None and not [k for k, _ in timeline.lines(f) if k == "F3"]
+
+
+def test_night_break_thresholds_are_settings(tmp_path, monkeypatch):
+    """chat.timeline.nightGapH / nightEndH are read from the settings: with nightEndH = 0 no break counts as the night one."""
+    eng, _ = make(tmp_path, extra={"owner": {"tz": "Europe/Warsaw"}, "chat": {"timeline": {"nightEndH": 0}}})
+    add(eng, PRIVATE, "in", ts_of("2026-12-23T00:14:00+01:00"), "b", USER)
+    add(eng, PRIVATE, "out", ts_of("2026-12-23T07:22:00+01:00"), "d")
+    now = ts_of("2026-12-23T07:30:00+01:00")
+    add(eng, PRIVATE, "in", now, "e", USER, tg_id=92)
+    monkeypatch.setattr("app.timeutil.clock", lambda: now)
+    f = facts_of(eng, Ctx(eng, PRIVATE, "owner", USER, [msg(PRIVATE, "e", mid=92, ts=now)]))
+    assert f["night_break"] is None
+
+
+def test_f1_after_a_night_talk_points_to_f3(tmp_path, monkeypatch):
+    """With a night break F1 (from midnight) is the tail of the night talk: its line says so and points to F3 for the
+    morning; without a night break F1 has no such tail."""
+    from core.chat import timeline
+    eng, _ = make(tmp_path, extra={"owner": {"tz": "Europe/Warsaw"}})
+    add(eng, PRIVATE, "in", ts_of("2026-12-23T00:14:00+01:00"), "b", USER)
+    add(eng, PRIVATE, "out", ts_of("2026-12-23T07:22:00+01:00"), "d")
+    now = ts_of("2026-12-23T07:30:00+01:00")
+    add(eng, PRIVATE, "in", now, "e", USER, tg_id=93)
+    monkeypatch.setattr("app.timeutil.clock", lambda: now)
+    f = facts_of(eng, Ctx(eng, PRIVATE, "owner", USER, [msg(PRIVATE, "e", mid=93, ts=now)]))
+    f1 = next(t for k, t in timeline.lines(f) if k == "F1")
+    assert f1.endswith("00:14 — the tail of the night talk; the morning is F3"), f1

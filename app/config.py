@@ -42,7 +42,7 @@ DEFAULTS: dict[str, Any] = {
                              # мем-чатов — по умолчанию = vision. Сюда можно дешёвый/бесплатный провайдер.
         "fallback": [],      # список запасных моделей, если основная упала
     },
-    "chat": {"timeline": {"gapMin": 30}},   # пауза в переписке, минут: с неё ставится метка паузы и считается «кто начал»
+    "chat": {"timeline": {"gapMin": 30, "nightGapH": 4, "nightEndH": 6}},   # пауза в переписке, минут: с неё метка паузы и «кто начал»; F3: ночной перерыв — от nightGapH часов, начался до nightEndH
     "llm": {"maxTokens": 1500, "temperature": None, "maxToolRounds": 8, "timeoutSec": 90},
     "telegram": {"mode": "userbot"},
     # как о персоне говорят в третьем лице (crosschat, attitude) — целые слова; только без рода: местоимения
