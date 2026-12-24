@@ -52,7 +52,7 @@ def test_module_level_numbers_match_the_list():
 
 def test_the_scan_sees_known_numbers():
     got = scan()
-    assert got["core/chat/timeline.py:NIGHT_GAP_H"] == 4
+    assert got["core/chat/timeline.py:LOOKBACK"] == 400
 
 
 def test_the_scan_catches_a_new_number(tmp_path):

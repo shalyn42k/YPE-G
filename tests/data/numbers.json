@@ -31,8 +31,6 @@
  "core/chat/scene.py:IDEA_EVERY_H": 20,
  "core/chat/scene.py:PUSH_P": 0.25,
  "core/chat/timeline.py:LOOKBACK": 400,
- "core/chat/timeline.py:NIGHT_END_H": 6,
- "core/chat/timeline.py:NIGHT_GAP_H": 4,
  "core/core/filters.py:ECHO_SEC": 180,
  "core/core/filters.py:LEAK_N": 7,
  "core/core/forget.py:CONFIRM_SEC": 600,
