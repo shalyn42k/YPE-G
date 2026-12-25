@@ -198,6 +198,7 @@ def test_closeness_grows_with_chat(tmp_path):
     first = C.closeness_note(g, "")
     assert "stranger" in first and "tell nothing about yourself" in first and "until they say who they are" in first
     assert "If your notes here do not say who they are" in first
+    assert "oblige" not in first and "interrogation" not in first      # how she keeps the distance is the persona's own file
     assert C.closeness_note(Ctx(eng, OWNER, "owner", OWNER, []), "") is None
     for i in range(40):
         eng.db.add_message(GUEST, "in" if i % 2 else "out", f"м{i}", tg_id=1000 + i)

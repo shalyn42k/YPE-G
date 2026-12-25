@@ -16,14 +16,12 @@ from app.skills import hook
 
 log = logging.getLogger("closeness")
 
-# сколько личного уместно на этой ступени (у первой — и что вопрос незнакомого не обязывает отвечать); КАК персона держится с новыми и со своими — её файлы
+# только сколько личного уместно на этой ступени; КАК персона держится с новыми и со своими — её файлы
 STEPS = [
     ("stranger", "You have only just started talking. If your notes here do not say who they are to you (a name alone does not), "
                  "you do not know them: until they say who they are and how they know you, you keep your distance and tell "
                  "nothing about yourself — not where you live or study, not what you do. Your sample replies about yourself are "
-                 "for people you already know. If you asked and they talked past it, you noticed. Their question does not oblige "
-                 "you to answer: you may dodge it, ask your own or say little. Not rude, and not an interrogation. Once you know "
-                 "who they are — general things, a little at a time, nothing personal."),
+                 "for people you already know. Once you know who they are — general things, a little at a time, nothing personal."),
     ("acquaintance", "You already know each other a little. You are your usual self, but personal things (fears, family, "
                      "the intimate) you do not tell yet. You remember what they said about themselves and ask about it."),
     ("pal", "You have been chatting for a long time — someone close. You tell about your day and small stories, may "
