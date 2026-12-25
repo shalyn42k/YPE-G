@@ -114,7 +114,7 @@ memory/    юмор.md  mood.md  life-log.md     — starting notes
 | `MEMORY.md` | no | long-term memory; keep its "how I keep memory" and safety sections | always in the prompt; the nightly memory writes it |
 | `примеры.md` | no | phrases by situation (sections below) | editor, reactions, sleep |
 | `реплики.md` | no | real replies `- they: … → me: …` by topic (`## утро`…), bubbles with « / »; any two labels | each turn: up to `persona.replicas` (10) examples of the persona's manner |
-| `scenarios.md` | no | replica topics and their tags (below) | the trainer's topics; which replicas may be shown outside the owner's chat |
+| `scenarios.md` | no | replica topics and their tags (below) | the trainer's topics; which replicas are kept for flirting and scenes |
 | `words.md` | no | words the code recognises: flirt, explicit talk, scene actions, explicit photo requests | added to the plugins' templates |
 | `реакции.md` | no | how the persona reacts: `## <signal>` sections | turn v2, the "think" step; a section here wins over a plugin's template |
 | `STYLE.ru.md`, `STYLE.en.md` | no | manner in one language; `STYLE.md` then holds only what is common | only the chat language's file is in the prompt |
@@ -131,8 +131,8 @@ folder → `persona/` of enabled plugins. The bot writes only to `paths.state`, 
 if they are the same. A persona file with the same path as a plugin's file overrides it.
 
 **`guest/`** — what other people meet. In a chat with anyone but the owner, and in every group, the files above are not
-read. Three are shared: `words.md` (recognition, never in the prompt), `scenarios.md` and `реплики.md` — lines of topics
-that `scenarios.md` lists without the tag `private`; so check that no such line tells something personal. Write in `guest/` the same character without the
+read. The only exception is `words.md` (recognition, never in the prompt). `реплики.md` is not shared either: it holds
+real lines from the owner's chat. Samples for others go to `guest/реплики.md`, in the same format. Write in `guest/` the same character without the
 owner: who the persona is, how it talks to people, what it may say about the owner ("we are friends", no more) and the
 safety rules (no passwords, addresses, other people's secrets). Without `guest/SOUL.md` other people get only the name,
 age, city and vibe from `persona.json`, and the log has a warning. Changed `SOUL.md` — check whether `guest/SOUL.md` needs
@@ -174,8 +174,8 @@ reaction) or picked it up → good; a bare "ok" (`## meh`) → not like that; si
 reactions instead of a reply).
 
 **`scenarios.md`** — `## <topic>` sections, optionally `! tags: flirt, scene, private`. `private` — about you two,
-never an example in other chats; `scene` — explicit, only once a scene with the owner is going on. **A topic of
-`реплики.md` that is missing from `scenarios.md` counts as private.** No file of your own → the template of the
+`scene` — explicit, used only while a scene is on. Other people never see `реплики.md`, whatever the tags: their samples
+are in `guest/реплики.md`. No file of your own → the template of the
 Learning plugin.
 
 **`реакции.md`** — besides the turn's signals (flirting, explicit talk, stage, mood of the day): `## стадия 1…5`

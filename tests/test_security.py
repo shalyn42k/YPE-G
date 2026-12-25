@@ -291,7 +291,7 @@ def test_persona_text_and_find_with_dotdot_do_not_read_outside(tmp_path):
     assert persona.find("../.env") is None
 
 
-async def test_meme_from_a_private_chat_goes_as_a_file_and_group_meme_is_forwarded(tmp_path):
+async def test_meme_from_a_private_chat_stays_there_and_group_meme_is_forwarded(tmp_path):
     from tests.test_skills import OPEN, STRANGER, make as smake, octx
     from core.chat import memes
     eng, ch = smake(tmp_path, extra={**OPEN, "behavior": {"memes": {"forward": 1.0}}})
@@ -301,7 +301,7 @@ async def test_meme_from_a_private_chat_goes_as_a_file_and_group_meme_is_forward
     p1, _ = memes.add_pic(octx(eng), str(f1), source_chat=OWNER, source_msg=7, is_meme=True)
     eng.db.conn.execute("UPDATE pics SET status='ok', description='кот', tags='кот' WHERE id=?", (p1,))
     await memes.send_pic(Ctx(eng, STRANGER, "guest", STRANGER, []), "кот", True)
-    assert not getattr(ch, "forwards", []) and [(c, k) for c, _, k in ch.files] == [(STRANGER, "photo")]
+    assert not getattr(ch, "forwards", []) and not ch.files
     p2, _ = memes.add_pic(octx(eng), str(f2), source_chat=-1001, source_msg=9, is_meme=True)     # control: a channel
     eng.db.conn.execute("UPDATE pics SET status='ok', description='пес', tags='пес' WHERE id=?", (p2,))
     await memes.send_pic(Ctx(eng, STRANGER, "guest", STRANGER, []), "пес", True)

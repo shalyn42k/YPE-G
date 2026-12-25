@@ -125,7 +125,7 @@ def digest(ctx, topic):
             continue   # уже рассказывала — не шуметь
         first = (name.split()[0] if name else "them")
         lines = "\n".join(f"  [{ago(ctx, r['ts'])}] {first if r['direction'] == 'in' else 'you'}: "
-                          f"{' '.join(((r['text'] or '') + ' ' + media_text(r['media'])).split())[:160]}" for r in rows[-5:])
+                          f"{' '.join(((r['text'] or '') + ' ' + media_text(r['media'], ctx.cfg.owner_id, ctx.cfg.owner_id)).split())[:160]}" for r in rows[-5:])
         out.append(f"(new, you have not told yet) {label}. Latest (this is ALL there was; your replies are exactly these, "
                    f"you wrote nothing else there):\n{lines}")
     if not out:

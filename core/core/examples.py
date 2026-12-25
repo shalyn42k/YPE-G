@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import re
 
+from app.persona import GuestPersona
+
 DEFAULTS = {                    # только общие слова языка; манера персоны (подколы, мемы, образы) — в её примеры.md
     "коротко": ["да", "ага", "щас"],
     "прощание": ["спокойной ночи", "я спать", "до завтра"],
@@ -41,4 +43,7 @@ def quoted(ctx, key: str, n: int = 8) -> str:
 
 def canned(ctx, key: str, cfg_key: str, default: list[str], persona=None) -> list[str]:
     """Готовые фразы: раздел «## <key>» в примеры.md → список из конфига (cfg_key) → нейтральные default."""
+    who = persona or getattr(ctx, "persona", None)
+    if isinstance(who, GuestPersona):                # persona.json phrases are for the owner: guest/примеры.md or the neutral ones
+        return examples(ctx, key, 20, persona) or list(default)
     return examples(ctx, key, 20, persona) or list((getattr(ctx, "cfg", None) and ctx.cfg.get(cfg_key)) or []) or list(default)

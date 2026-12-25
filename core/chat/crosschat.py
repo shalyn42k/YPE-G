@@ -1,6 +1,6 @@
 """Связь между чатами — чтобы в одном чате персона не тупила про то, что идёт в другом.
 
-- В группе: с кем из участников персона сейчас переписывается в личке (последние строки) — «завязывайте», «у вас там»,
+- В группе: с кем из участников персона сейчас переписывается в личке (без самих строк: личка остаётся личкой) — «завязывайте», «у вас там»,
   «сам с собой общается» тогда понятны. Личку владельца сюда не берём.
 - В личке не с владельцем: что только что писали в общей группе (там могли сказать про вас двоих).
 - В группе о персоне говорят в третьем лице («бот», местоимения) и прежними именами аккаунта (account.formerNames —
@@ -51,15 +51,14 @@ def group_dm_note(ctx, topic):
         if not rows:
             continue
         name = short(ctx.cfg.who(uid))
-        out.append(f"• {name} — private chat, latest {S.hm(S.her_tz(ctx), rows[-1]['ts'])}:\n  "
-                   + "\n  ".join(_line(ctx, r, name) for r in rows))
+        out.append(f"• {name} — private chat, latest {S.hm(S.her_tz(ctx), rows[-1]['ts'])}")
         if len(out) >= 3:
             break
     if not out:
         return None
     return ("[You are also talking privately with these group members right now. If the group talks about your private "
-            "chat, \"you two\", screenshots from it or asks you to stop — that is what it is about; you remember what was "
-            "there. Do not retell the private chat in the group without need.\n" + "\n".join(out) + "]")
+            "chat, \"you two\", screenshots from it or asks you to stop — that is what it is about. What was said there "
+            "stays there: do not retell it in the group.\n" + "\n".join(out) + "]")
 
 
 @hook("notes", order=16, guest=True)

@@ -216,19 +216,19 @@ async def test_no_copy_of_owner_replicas(tmp_path):
 
 async def test_flirty_replicas_only_with_owner(tmp_path):
     """Темы с тегом private в scenarios.md — образцы только в личке с владельцем; без файла сценариев всё личное."""
-    eng, ch = make(tmp_path, [ChatResult("ок", [], "x:y"), ChatResult("ок", [], "x:y"), ChatResult("ок", [], "x:y")])
+    eng, ch = make(tmp_path, [ChatResult("ок", [], "x:y")] * 3)
     (tmp_path / "persona" / "реплики.md").write_text(
         "## флирт\n- он: скучал → она: жду пупс\n## утро\n- он: доброе → она: я уже давно встала\n")
     (tmp_path / "persona" / "scenarios.md").write_text("## флирт\n! tags: flirt, private\nx\n## утро\nx\n")
+    await eng.reply([msg(GUEST, "доброе")])
+    assert "давно встала" not in eng.llm.reqs[-1].messages[-1]["content"]          # ordinary samples never leave the owner's chat
+    (tmp_path / "persona" / "guest").mkdir()
+    (tmp_path / "persona" / "guest" / "реплики.md").write_text("## утро\n- он: доброе → она: я уже давно встала\n")
     await eng.reply([msg(GUEST, "доброе")])
     turn = eng.llm.reqs[-1].messages[-1]["content"]
     assert "давно встала" in turn and "пупс" not in turn
     await eng.reply([msg(OWNER, "доброе")])
     assert "пупс" in eng.llm.reqs[-1].messages[-1]["content"]
-    (tmp_path / "persona" / "scenarios.md").unlink()
-    eng.persona.extra = None                         # и без шаблона плагина: файла сценариев нет нигде
-    await eng.reply([msg(GUEST, "доброе")])
-    assert "давно встала" not in eng.llm.reqs[-1].messages[-1]["content"]          # не знаем, что личное, — не берём
 
 
 def test_trainer_retries_broken_reply(tmp_path, monkeypatch):

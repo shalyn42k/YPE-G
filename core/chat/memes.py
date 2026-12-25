@@ -176,10 +176,15 @@ def _hay(r) -> str:
     return " ".join((r["description"], r["text"], r["joke"], r["tags"], r["caption"])).lower()
 
 
+def _seen_here(ctx) -> str:
+    """SQL: a picture somebody sent in a private chat stays between that chat and the owner; from groups and channels — for all."""
+    return f"AND (source_chat<0 OR source_chat={int(ctx.chat_id)}) " if ctx.is_foreign_chat else ""
+
+
 def candidates(ctx, query: str, memes: bool, chat_id: int, allow_nsfw: bool) -> tuple[int, list]:
     rows = ctx.db.conn.execute(
         "SELECT * FROM pics WHERE status='ok' AND is_meme=? " + ("" if allow_nsfw else "AND nsfw=0 ") +
-        "AND id NOT IN (SELECT pic_id FROM pic_sent WHERE chat_id=?)", (int(memes), chat_id)).fetchall()
+        _seen_here(ctx) + "AND id NOT IN (SELECT pic_id FROM pic_sent WHERE chat_id=?)", (int(memes), chat_id)).fetchall()
     rows = [r for r in rows if Path(r["file"]).is_file()]
     words = _stems(query)
     if not words:
@@ -197,7 +202,7 @@ def nsfw_ok(ctx) -> bool:
 async def send_pic(ctx, query: str, memes: bool, pid: int = 0, caption: str = "") -> str:
     allow_nsfw = nsfw_ok(ctx)
     if pid:
-        r = ctx.db.conn.execute("SELECT * FROM pics WHERE id=? AND status='ok'", (pid,)).fetchone()
+        r = ctx.db.conn.execute("SELECT * FROM pics WHERE id=? AND status='ok' " + _seen_here(ctx), (pid,)).fetchone()
         if not r or (r["nsfw"] and not allow_nsfw):
             return "No such one (or not allowed for this person) — nothing was sent."
         pool = [r]
@@ -235,9 +240,9 @@ async def send_pic(ctx, query: str, memes: bool, pid: int = 0, caption: str = ""
 
 
 def list_pics(ctx, memes: bool) -> str:
-    rows = ctx.db.conn.execute("SELECT id, description, text FROM pics WHERE status='ok' AND is_meme=? ORDER BY id DESC LIMIT 40",
+    rows = ctx.db.conn.execute("SELECT id, description, text FROM pics WHERE status='ok' AND is_meme=? " + _seen_here(ctx) + "ORDER BY id DESC LIMIT 40",
                                (int(memes),)).fetchall()
-    total = ctx.db.conn.execute("SELECT COUNT(*) FROM pics WHERE status='ok' AND is_meme=?", (int(memes),)).fetchone()[0]
+    total = ctx.db.conn.execute("SELECT COUNT(*) FROM pics WHERE status='ok' AND is_meme=? " + _seen_here(ctx), (int(memes),)).fetchone()[0]
     if not rows:
         return "Empty so far."
     return f"Total {total}, latest:\n" + "\n".join(f"id {r['id']}: {r['description']}" + (f" «{r['text'][:60]}»" if r["text"] else "")
@@ -343,7 +348,7 @@ def memes_truth(ctx, topic):
     src = [ctx.cfg.who(c) for c in sorted(source_chats(ctx))] if named else []
     groups = sorted({ctx.cfg.who(g) for g in S.known_groups(ctx)}) if named else []
     recent = ctx.db.conn.execute("SELECT id, description, joke FROM pics WHERE status='ok' AND is_meme=1 "
-                                 "ORDER BY id DESC LIMIT 5").fetchall()
+                                 + _seen_here(ctx) + "ORDER BY id DESC LIMIT 5").fetchall()
     return (f"[How it really is (invent nothing beyond this): your collection has {ok} memes and {pics} pictures"
             + (f", {new} more you have not looked at yet" if new else "") + ". "
             + (f"You collect memes from: {', '.join(src)}. " if src else "You have no meme chats yet. " if named else "")
@@ -378,7 +383,7 @@ async def meme_follow_through(ctx, report):
     if best < 1:   # по словам не нашлось — свежий из тех, про которые персона знает
         pool = ctx.db.conn.execute(
             "SELECT * FROM pics WHERE status='ok' AND is_meme=1 " + ("" if allow else "AND nsfw=0 ") +
-            "AND id NOT IN (SELECT pic_id FROM pic_sent WHERE chat_id=?) ORDER BY id DESC LIMIT 5", (ctx.chat_id,)).fetchall()
+            _seen_here(ctx) + "AND id NOT IN (SELECT pic_id FROM pic_sent WHERE chat_id=?) ORDER BY id DESC LIMIT 5", (ctx.chat_id,)).fetchall()
         pool = [r for r in pool if Path(r["file"]).is_file()][:1]
     if not pool:
         return

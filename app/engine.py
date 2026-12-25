@@ -932,7 +932,7 @@ class Engine:
                 who += f" → {to}" if to else ""
             head = (who + (" " + rep if rep else "")).strip()
             tag = f"#{m.msg_id} " if m.msg_id else ""
-            body = " ".join(x for x in (m.text, media_text(m.media)) if x)
+            body = " ".join(x for x in (m.text, media_text(m.media, m.chat_id, self.cfg.owner_id)) if x)
             for md in m.media:
                 if md.kind == "photo" and md.path:
                     img = _image_part(md.path)

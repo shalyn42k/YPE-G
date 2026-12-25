@@ -201,6 +201,8 @@ def hurt_now(ctx, uid: int, now: float | None = None) -> float:
     cap = float(cfg(ctx)["hurtCap"])
     total, apologised = 0.0, False
     for e in (_st(ctx).get("people", {}).get(str(uid)) or {}).get("events", []):
+        if ctx.is_group and e["chat"] != ctx.chat_id:          # a private quarrel does not show in a group
+            continue
         w = 0.5 ** ((now - e["ts"]) / half)
         if e["kind"] in BAD:
             total = min(cap, total + e["hurt"] * w)

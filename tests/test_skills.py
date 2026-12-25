@@ -2739,7 +2739,7 @@ def test_crosschat_group_sees_dm_and_dm_sees_group(tmp_path):
     eng.db.add_message(OWNER, "in", "секрет владельца", sender_id=OWNER)
     g = Ctx(eng, GROUP, "trusted", OWNER, [msg(GROUP, "завязывайте", sender=OWNER, mid=3)])
     n = crosschat.group_dm_note(g, "")
-    assert "Петя" in n and "профи конспирации" in n and "секрет владельца" not in n   # личка владельца — не сюда
+    assert "Петя" in n and "конспирации" not in n and "тайное" not in n and "секрет владельца" not in n   # строки лички в группу не идут; личка владельца — не сюда
     d = Ctx(eng, GUEST, "guest", GUEST, [msg(GUEST, "ну чё", sender=GUEST, mid=4)])
     assert "невменяемая" in crosschat.dm_group_note(d, "")
     assert crosschat.dm_group_note(Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "чё")]), "") is None
@@ -4349,15 +4349,17 @@ async def test_uncapped_service_turn_passes_the_unanswered_limit(tmp_path):
     assert await c.say("напиши ему", uncapped=True) == ["ну ты и спишь"]
 
 
-def test_replicas_unknown_topic_private_for_guests(tmp_path):
-    """Тема, которой нет в scenarios.md (и реплики без темы), — личная: в чужой чат как образец не уходит."""
+def test_replicas_of_ordinary_file_never_go_to_guests(tmp_path):
+    """Обычный реплики.md — только владельцу; остальным образцы берутся из guest/реплики.md."""
     from core.chat import replicas
     eng, ch = make(tmp_path)
     (tmp_path / "persona" / "реплики.md").write_text(
         "- он: эй → она: без темы\n## день\n- он: как дела → она: норм\n## наше\n- он: помнишь → она: ещё бы\n")
     (tmp_path / "persona" / "scenarios.md").write_text("## день\nдень\n")
+    (tmp_path / "persona" / "guest").mkdir()
+    (tmp_path / "persona" / "guest" / "реплики.md").write_text("## гостям\n- он: как дела → она: сойдёт\n")
     guest = Ctx(eng, GROUP, "guest", 555, [msg(GROUP, "как дела", sender=555)])
-    assert {i["topic"] for i in replicas.pick(guest, "как дела")} == {"день"}
+    assert {i["topic"] for i in replicas.pick(guest, "как дела")} == {"гостям"}
     owner = Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "как дела")])
     assert {i["topic"] for i in replicas.pick(owner, "как дела")} == {"", "день", "наше"}
 

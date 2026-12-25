@@ -138,7 +138,7 @@ async def test_owner_private_request_is_unchanged(tmp_path, frozen):
     for turn in ("v1", "v2"):
         random.seed(7)
         eng, _ = world(tmp_path / turn, turn, guest=True)
-        await eng.reply([msg(OWNER, "как работа? что у тебя с мемами в чате?", mid=5)])
+        await eng.reply([msg(OWNER, "как работа? что у тебя с мемами в чате?", mid=5, ts=T)])
         got[turn] = _dump(eng, tmp_path / turn)
     if out := os.environ.get("SNAPSHOT_OUT"):
         Path(out).write_text(json.dumps(got, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
@@ -479,3 +479,86 @@ async def test_same_line_learned_in_two_chats_is_seen_in_both(tmp_path, frozen):
     await notes.people_note(fctx(eng, GUEST), "любит чай")
     await notes.people_note(fctx(eng, GUEST), "любит чай")
     assert notes.section(fctx(eng, GUEST), GUEST, GUEST).count("любит чай") == 1
+
+
+def _pic(eng, tmp_path, source, text):
+    f = tmp_path / f"{text}.jpg"
+    f.write_bytes(text.encode())
+    eng.db.conn.execute("INSERT INTO pics(file, ext, size, kind, description, text, joke, tags, caption, is_meme, nsfw, status, "
+                        "source_chat, added) VALUES (?,'.jpg',?,'photo',?,'','','','',1,0,'ok',?,?)", (str(f), abs(source), text, source, T))
+    return eng.db.conn.execute("SELECT max(id) FROM pics").fetchone()[0]
+
+
+@pytest.mark.parametrize("turn", ["v1", "v2"])
+async def test_ordinary_samples_do_not_reach_others(tmp_path, frozen, turn):
+    """Real replies are lines of the owner's private chat, whatever topic they are filed under."""
+    eng, _ = world(tmp_path, turn)
+    _w(tmp_path / "persona", "реплики.md", f"## общее\n- он: как дела дома → я: {MARK}_everyday\n")
+    _w(tmp_path / "persona", "guest/реплики.md", "## общее\n- он: как дела → я: гостевой образец\n")
+    await eng.reply([msg(GUEST, "как дела дома?", mid=5)])
+    clean(eng)
+    assert "гостевой образец" in asked(eng)
+
+
+@pytest.mark.parametrize("turn", ["v1", "v2"])
+@pytest.mark.parametrize("where,quoted", [(OWNER, False), (OTHER, False), (GUEST, True)])
+async def test_screenshot_quote_in_the_whole_request(tmp_path, frozen, turn, where, quoted):
+    from app.channels.base import Media
+    eng, _ = world(tmp_path, turn)
+    shot = Media("photo", meta={"description": "скрин чата", "mine": "herwords there", "mine_chat": where})
+    eng.db.add_message(GUEST, "in", "глянь", sender_id=GUEST, ts=T - 5, tg_id=5, media=[{"kind": "photo", "meta": shot.meta}])
+    await eng.reply([msg(GUEST, "глянь", mid=5, media=[shot])])
+    assert "SCREENSHOT" in asked(eng) and ("herwords there" in asked(eng)) is quoted
+
+
+def test_group_does_not_quote_private_chats_of_its_members(tmp_path, frozen):
+    from core.chat import crosschat
+    eng, _ = world(tmp_path)
+    eng.db.add_message(GROUP, "in", "всем привет", sender_id=GUEST, ts=T - 60, tg_id=71)
+    eng.db.add_message(GUEST, "in", f"{MARK}_dm_guest", sender_id=GUEST, ts=T - 50, tg_id=72)
+    note = crosschat.group_dm_note(Ctx(eng, GROUP, "guest", OTHER, [msg(GROUP, "аня", sender=OTHER)]), "")
+    assert "Петя" in note and MARK not in note
+
+
+async def test_meme_from_a_private_chat_stays_there(tmp_path, frozen):
+    from core.chat import memes
+    eng, ch = world(tmp_path)
+    mine = _pic(eng, tmp_path, OWNER, f"{MARK} кот")
+    _pic(eng, tmp_path, OTHER, f"{MARK} другой кот")
+    pub = _pic(eng, tmp_path, -500, "публичный кот")
+    g = fctx(eng, GUEST)
+    assert [r["id"] for r in memes.candidates(g, "кот", True, GUEST, False)[1]] == [pub]
+    assert MARK not in (memes.memes_truth(g, "мемы") or "") + memes.list_pics(g, True)
+    assert "nothing was sent" in await memes.send_pic(g, "", True, mine)
+    own = Ctx(eng, OWNER, "owner", OWNER, [])
+    assert len(memes.candidates(own, "кот", True, OWNER, True)[1]) == 3
+
+
+def test_private_quarrel_does_not_show_in_a_group(tmp_path, frozen):
+    from plugins.attitude import attitude as at
+    eng, _ = world(tmp_path)
+    ev = lambda chat, hurt: {"ts": T - 60, "chat": chat, "kind": "грубость", "hurt": hurt, "what": "x"}
+    kind = next(iter(at.BAD))
+    people = {str(GUEST): {"name": "Петя", "events": [{**ev(GUEST, 3), "kind": kind}]}}
+    eng.db.set(at.KEY, {"people": people})
+    group = Ctx(eng, GROUP, "guest", GUEST, [msg(GROUP, "аня", sender=GUEST)])
+    assert at.hurt_now(group, GUEST) == 0 and at.hurt_now(fctx(eng, GUEST), GUEST) == 3
+    people[str(GUEST)]["events"] = [{**ev(GROUP, 2), "kind": kind}]
+    eng.db.set(at.KEY, {"people": people})
+    assert at.hurt_now(group, GUEST) == 2 and at.hurt_now(fctx(eng, GUEST), GUEST) == 2      # the group -> his private chat
+
+
+def test_phrases_of_persona_json_are_for_the_owner(tmp_path, frozen):
+    from core.core.examples import canned
+    eng, _ = world(tmp_path, extra={"behavior": {"tease": [MARK], "sleep": {"groggy": [MARK]}}})
+    assert canned(fctx(eng, GUEST), "сонная", "behavior.sleep.groggy", []) == []
+    assert canned(fctx(eng, GUEST), "поторопить", "behavior.tease", []) == ["guesthurry marker"]
+    assert canned(Ctx(eng, OWNER, "owner", OWNER, []), "сонная", "behavior.sleep.groggy", []) == [MARK]
+
+
+def test_owner_digest_still_quotes_her_words_from_a_screenshot(tmp_path, frozen):
+    from core.people import guests
+    eng, _ = world(tmp_path)
+    eng.db.add_message(GUEST, "in", "глянь", sender_id=GUEST, ts=T - 60, tg_id=77, media=[
+        {"kind": "photo", "meta": {"description": "скрин", "mine": "herwords", "mine_chat": OTHER}}])
+    assert "herwords" in guests.digest(Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "что нового у людей?")]), "")

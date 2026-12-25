@@ -31,7 +31,6 @@ log = logging.getLogger("persona")
 
 DEFAULT_FILES = ["IDENTITY.md", "SOUL.md", "USER.md", "MEMORY.md", "STYLE.md"]
 GUEST = "guest"                                  # the folder inside every layer that a foreign chat reads
-SHARED = ("реплики.md", "scenarios.md")          # read from the ordinary layers: core/chat/replicas.py drops private topics
 
 # служебное в корне любого слоя персоны — не файлы персоны: база, сессия Telegram (ключ входа), бэкапы, медиа, галерея,
 # скрытые файлы. memory/ и MEMORY.md сюда не входят: это заготовки памяти — часть персонажа.
@@ -104,7 +103,7 @@ class Persona:
 
     def guest(self, intro: str = "") -> "Persona":
         """What a chat that is not the owner's private one reads: guest/ of every layer and nothing else from the ordinary
-        files (except SHARED and words()). intro stands for a missing guest/SOUL.md — the ordinary one is never taken."""
+        files (except words()). intro stands for a missing guest/SOUL.md — the ordinary one is never taken."""
         if self._guest is None:
             files = list(self.files) if "SOUL.md" in self.files else [*self.files, "SOUL.md"]
             self._guest = GuestPersona(self.root, self.state, files, self.lore_budget, full=self, intro=intro)
@@ -275,16 +274,11 @@ class GuestPersona(Persona):
             log.warning("no guest/SOUL.md: foreign chats get only name, age, city and vibe from the persona's settings")
         return self.intro
 
-    def find(self, rel: str) -> Path | None:
-        return self.full.find(rel) if rel in SHARED else super().find(rel)
-
     def text(self, rel: str, default: str = "") -> str:
         if rel == "SOUL.md" and not self.find(rel):
             return self._no_soul()
         return super().text(rel, default)
 
     def doc(self, rel: str) -> Doc | None:
-        if rel in SHARED:
-            return self.full.doc(rel)
         d = super().doc(rel)
         return Doc(rel, {}, [], self._no_soul()) if d is None and rel == "SOUL.md" else d

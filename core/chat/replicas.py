@@ -36,8 +36,7 @@ def load(ctx) -> list[dict]:
 
 def topic_tags(ctx) -> dict[str, set[str]] | None:
     """Теги тем из scenarios.md: private — про вас двоих, в других чатах не образец; scene — откровенное, только когда
-    сцена с владельцем уже идёт (тогда — первыми). Файла нет — None: тогда всё считается личным (не протечёт).
-    A topic missing from the file counts as private too (see pick)."""
+    сцена с владельцем уже идёт (тогда — первыми). Файла нет — None. Other chats read guest/реплики.md only."""
     body = ctx.persona.text(SCEN)
     if not body:
         return None
@@ -67,9 +66,9 @@ def pick(ctx, text: str, k: int = 10, rnd=random) -> list[dict]:
     lang = chat_lang(ctx)
     items = [i for i in items if detect(i["she"], 6) in (lang, None)]
     tags = topic_tags(ctx)
-    if ctx.is_foreign_chat:                         # foreign chat: only topics listed in scenarios.md and not private;
-        private = with_tag(ctx, "private", tags)       # an unknown topic (or a line with no topic) counts as private
-        items = [i for i in items if i["topic"] in (tags or {}) and i["topic"] not in private]
+    if ctx.is_foreign_chat:                         # its реплики.md is already guest/ only; a private tag still holds
+        private = with_tag(ctx, "private", tags)
+        items = [i for i in items if i["topic"] not in private]
     scene_only = with_tag(ctx, "scene", tags)
     from core.chat.flirt import detail_ok
     scene = not ctx.is_foreign_chat and detail_ok(ctx)

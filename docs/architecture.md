@@ -503,13 +503,16 @@ a group the owner is in. It is decided by the chat id (`Ctx.is_foreign_chat`), n
 `ctx.send` carry the owner's tier into other chats. In a foreign chat the prompt is built only from what is explicitly
 allowed (decision 39):
 - **Persona files** — only from `guest/` inside each persona layer (`Persona.guest()`, `ctx.persona`). The ordinary
-  `SOUL.md`, `USER.md`, `MEMORY.md`, rules and facts are not read. Exceptions: `words.md` (recognition, never in a
-  prompt), `реплики.md` and `scenarios.md` (private topics are dropped by `core/chat/replicas.py`). No `guest/SOUL.md` —
+  `SOUL.md`, `USER.md`, `MEMORY.md`, rules and facts are not read. The exception is `words.md` (recognition, never in
+  a prompt); reply samples for others are `guest/реплики.md`. Phrases of `persona.json` are not used there either. No `guest/SOUL.md` —
   name, age, city and vibe from the settings and one warning in the log.
 - **Hooks** at `notes`, `signals`, `system` run only with `guest=True`. The list is pinned by
   `test_exactly_these_hooks_are_open_to_foreign_chats`. Being busy, asleep or in a mood is told without the reason.
 - **The notebook** (`core/people/notes.py`) shows a foreign chat only the lines written from it: code puts
   `[chat <id>]` at the end of such a line. The file itself is always read and written whole.
+- **A private chat stays private for a group**: a group turn knows with whom she also talks privately, not what was said
+  (`core/chat/crosschat.py`); a quarrel counts only where it happened; a meme somebody sent her privately is not shown
+  or sent elsewhere; her lines on a screenshot are quoted only in the chat they came from.
 - A background task that writes to another chat takes the persona of that chat: `ctx.persona_for(chat_id)`.
 
 Left open on purpose: the owner's name; what the owner writes in a shared group; the reason of `reach_out` (the owner
