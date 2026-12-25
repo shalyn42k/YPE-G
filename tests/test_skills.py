@@ -826,11 +826,11 @@ async def test_editor_keeps_star_actions_in_roleplay(tmp_path):
 
 
 async def test_editor_short_on_joke(tmp_path):
-    eng, ch = make(tmp_path, [ChatResult("повар", [], "x:y")], extra={**OPEN, "style": {"editor": {"enabled": True}}})
+    eng, ch = make(tmp_path, [ChatResult("коту", [], "x:y")], extra={**OPEN, "style": {"editor": {"enabled": True}}})
     from core.core import editor
-    c = Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "бездарна, кто тебя замуж возьмет ахаха")])
+    c = Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "готовишь ты ужасно, кому ты такая нужна ахаха")])
     out = await editor.editor(c, "ой да ладно тебе, я вообще-то готовлю нормально, просто картошка сгорела один раз")
-    assert out == "повар" and "banter" in eng.llm.reqs[0].system
+    assert out == "коту" and "banter" in eng.llm.reqs[0].system
 
 
 async def test_meme_reaction_not_retell(tmp_path, monkeypatch):
@@ -955,15 +955,15 @@ def test_openers_not_the_same_again(tmp_path):
 def test_personal_message_gets_warm_not_dry(tmp_path, monkeypatch):
     """Собеседник про своё (детство, чувства) — без «ответь 1–3 словами», без злого мата, с подсказкой ответить по-живому."""
     from core.chat.notes import personal
-    assert personal("Я в барби в детстве играл") and personal("мне чёт грустно") and personal("я скучаю")
+    assert personal("Я в детстве марки собирал") and personal("мне чёт грустно") and personal("я скучаю")
     assert not personal("Как конь") and not personal("Кстати") and not personal("ты где?")
-    assert not personal("Ну мне человечек просит / Мне то похуй")              # «я/мне» — ещё не личное
+    assert not personal("Ну мне сосед звонит / Мне то пофиг")              # «я/мне» — ещё не личное
     eng, ch = make(tmp_path, extra={"behavior": {"voice": {"tinyReply": 0.99, "mat": 0.4}}})
     (tmp_path / "persona" / "примеры.md").write_text("## мат\n- пиздец\n- блять\n")
     eng.db.set("proactive", {"mood": "так себе", "angry": True})
     monkeypatch.setattr("random.random", lambda: 0.01)
     from core.chat import notes
-    c = Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "Я в барби в детстве играл")])
+    c = Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "Я в детстве марки собирал")])
     out = notes.dice(c, "")
     assert "something personal" in out and "1–3 words" not in out and "on edge" not in out
     c = Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "Как конь")])
