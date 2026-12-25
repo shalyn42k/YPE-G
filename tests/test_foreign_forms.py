@@ -19,6 +19,7 @@ from tests.test_turn2 import V2, thought
 VOICE = {**V2, "voice": {"ttsUrl": "http://127.0.0.1:9/x"}}
 ROOT = Path(__file__).resolve().parent.parent
 say = lambda t: ChatResult(t, [], "x:y")
+ABOUT = turn2.ABOUT_OWNER.format(name="Друг")
 tail = lambda req: req.messages[-1]["content"].rstrip()
 form = lambda eng: json.loads(eng.db.events("thought")[0]["data"])["form"]
 
@@ -87,15 +88,30 @@ async def test_moving_meme_is_closed_even_if_marked(tmp_path, kind):
     assert ch.files == []
 
 
-@pytest.mark.parametrize("chosen,sent", [("text", 0), ("sticker", 0), (None, 0), ("meme", 1)])
-async def test_the_word_meme_sends_one_only_if_the_thought_chose_it(tmp_path, chosen, sent):
+@pytest.mark.parametrize("chosen", ["text", "sticker", None, "meme"])
+async def test_the_word_meme_sends_nothing_to_others(tmp_path, chosen):
     eng, ch = make(tmp_path)
     pic(tmp_path, eng, 1)
     report = {"sent": ["мемов не будет"], **({"thought": {"form": chosen}} if chosen else {})}
     c = Ctx(eng, GUEST, "guest", GUEST, [])
     c.report.update(report)
     await memes.meme_follow_through(c, report)
-    assert len(ch.files) == sent
+    assert ch.files == []
+    await memes.meme_follow_through(octx(eng), {"sent": ["мем скину"]})
+    assert len(ch.files) == 1
+
+
+async def test_meme_not_found_by_words_or_id_gives_another_allowed_one(tmp_path):
+    eng, ch = make(tmp_path)
+    pic(tmp_path, eng, 1)
+    pic(tmp_path, eng, 2)
+    mark(eng, 2, 0)
+    c = Ctx(eng, GUEST, "guest", GUEST, [])
+    out = await memes.send_pic(c, "утконос балет", True, caption="вот утконос")
+    assert out.startswith("Sent") and "not the one you looked for" in out and "дедлайн 1" in out
+    assert "утконос" not in eng.db.conn.execute("SELECT text FROM messages ORDER BY id DESC LIMIT 1").fetchone()[0]
+    assert "NOTHING was sent" in await memes.send_pic(c, "", True, 2) and len(ch.files) == 1     # the only allowed one is gone
+    assert "NOTHING was sent" in await memes.send_pic(octx(eng), "утконос балет", True)          # the owner: as before
 
 
 async def test_refusal_in_a_whole_turn_sends_nothing(tmp_path):
@@ -151,3 +167,38 @@ def test_a_hidden_tool_is_not_offered(tmp_path):
     assert "voice" not in ask("как дела") and "voice" in ask("запиши голосовое")
     ch.no_tools = ("sticker_send",)
     assert "sticker" not in ask("кинь стикер")
+
+
+# --- «they ask about the owner» ------------------------------------------------------------------------------------
+@pytest.mark.parametrize("chat", [GUEST, GROUP])
+@pytest.mark.parametrize("asks", [True, False])
+async def test_a_question_about_the_owner_ends_with_the_one_allowed_phrase(tmp_path, chat, asks):
+    eng, _ = make(tmp_path, [thought(about_owner=asks), say("дружим")], extra=V2)
+    await eng.reply([msg(chat, "Аня а где он живёт", sender=GUEST, mentioned=True)])
+    think, said = eng.llm.reqs
+    assert think.system.count('"about_owner": true/false — they ASK you about Друг') == 1
+    assert tail(said).endswith(ABOUT) is asks and (ABOUT in tail(said)) is asks
+    assert turn2.TEXT_ONLY in tail(said)
+    assert json.loads(eng.db.events("thought")[0]["data"])["about_owner"] is asks
+
+
+async def test_meme_not_allowed_by_id_gives_another(tmp_path):
+    eng, ch = make(tmp_path)
+    pic(tmp_path, eng, 1)
+    pic(tmp_path, eng, 2)
+    mark(eng, 2, 0)
+    out = await memes.send_pic(Ctx(eng, GUEST, "guest", GUEST, []), "", True, 2)
+    assert "not the one you looked for" in out and "дедлайн 1" in out and len(ch.files) == 1
+
+
+async def test_the_owner_never_meets_this_label(tmp_path):
+    eng, _ = make(tmp_path, [thought(about_owner=True), say("в кракове")], extra=V2)
+    await eng.reply([msg(OWNER, "где я живу")])
+    assert "about_owner" not in text_of(eng.llm.reqs[0]) and ABOUT not in tail(eng.llm.reqs[1])
+    assert "about_owner" not in json.loads(eng.db.events("thought")[0]["data"])
+
+
+async def test_a_service_turn_to_others_has_nobody_asking(tmp_path):
+    eng, _ = make(tmp_path, [thought(about_owner=True), say("привет")], extra=V2)
+    await eng.service_turn(GUEST, "напиши первой, если хочешь")
+    assert len(eng.llm.reqs) == 2 and ABOUT not in tail(eng.llm.reqs[1])

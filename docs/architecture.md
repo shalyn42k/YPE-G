@@ -178,7 +178,7 @@ were not written here before the test existed.
 - Files over the size limit: `app/engine.py` (1091† lines), `plugins/photogen/photogen.py` (~670†),
   `plugins/attitude/attitude.py` (~630†), `plugins/learning/trainer.py` (~620†), `app/channels/telegram.py` (~610†),
   `core/core/forget.py` (~520†), `core/work/files.py` (~520†), `core/people/guests.py` (~510†),
-  `core/debug/panel.py` (~500†), `app/turn2.py` (549†), `core/debug/thoughts.py` (~600†). `attitude.py`, `forget.py`
+  `core/debug/panel.py` (~500†), `app/turn2.py` (567†), `core/debug/thoughts.py` (~600†). `attitude.py`, `forget.py`
   and `files.py` were not in this list before the test existed; `turn2.py` went over the limit with step 3 (526 after the thought parser moved to `app/thought.py`, 0.5.5).
 - Module-level mutable state†: `app/lifecycle.py`, `app/turn2.py`, `core/chat/voice.py`, `core/debug/thoughts.py`,
   `core/debug/panel.py`, `core/debug/panel_build.py`, `core/life/memlock.py`, `core/work/files.py`,
@@ -242,7 +242,7 @@ v2: think → say] → filters → deliver.)
   `ctx.report["say_facts"]` lines (up to three, for say, in `turn`).
 - **Think** sees: the think prompt, tool groups, persona core, reactions, liked examples, signals, the last 12 replies,
   and a context block cut at 3000 characters (diary, people notes, yesterday's recap — whatever fits). It does not see
-  `MEMORY.md`, the owner profile or the manner. It returns 14† fields (`THOUGHT_KEYS`), the last of them `facts` (the ONE numbered
+  `MEMORY.md`, the owner profile or the manner. It returns 15† fields (`THOUGHT_KEYS`), among them `facts` (the ONE numbered
   time line the reply needs, §7); five (`other`, `feel`, `want`, `length`, `use`) are cut to 200 characters; `answer` is read by nobody.
 - **Say** sees the persona prompt, memory, the owner profile, rules, the session history, tools and a retelling of
   the thought. In v2 it gets the time as the `time_facts` note (both clocks and F0, plus the time line the thought chose, §7) and the pause marks in the history; it sees
@@ -303,7 +303,7 @@ deliver.)
   | field | an error is | value then |
   |---|---|---|
   | `other`, `feel`, `want`, `use`, `length` | a list or an object (a number becomes a string: `use: 5` is a meme number) | `""` |
-  | `serious`, `task` | none of: bool, 0/1, `"0"`/`"1"`, `"true"`/`"false"` (any case); `""` and `null` are not errors | as before, `bool(x)` |
+  | `serious`, `task`, `about_owner` | none of: bool, 0/1, `"0"`/`"1"`, `"true"`/`"false"` (any case); `""` and `null` are not errors | as before, `bool(x)` |
   | `answer` | not a list; an item that is not a number (also `"²"`) | the item is dropped |
   | `reply_to` | not a number (also `"²"`) | `None` |
   | `worth` | not a number, or a number too long to be finite (400 digits; `""` is not an error; a number above 10 becomes 10, as before) | `None` |
@@ -517,7 +517,9 @@ allowed (decision 39):
 - **Voice, memes, stickers, gifs on request**: the thought in a foreign chat is told which forms it really has
   (`turn2.foreign_forms`: the tool is given to this tier, the speech server is set); another form becomes `text`. With the
   form `text` the say step has no tool to send with, so its last line says so (`TEXT_ONLY`). A meme mentioned in words is
-  sent after the reply only if the thought chose a meme. The thought reads `guest/SOUL.md`, not `guest/правила/`: what may
+  never sent after the reply; when nothing fits her words, the tool gives another allowed one at once.
+- **A question about the owner**: only a foreign chat asks the thought for `about_owner`; if it is true, the say step ends
+  with `ABOUT_OWNER`: at most who they are to you, as the persona's own files put it. The rule alone, at the top of the prompt, let a made-up place through. The thought reads `guest/SOUL.md`, not `guest/правила/`: what may
   be said about the owner belongs in SOUL.
 - **The persona's photos** go to the owner's private chat only. The lock is in the channel: `send_file` and `forward`
   raise `PermissionError` elsewhere unless `what="meme"`, which only `memes.send_pic` passes, for a meme whose file is

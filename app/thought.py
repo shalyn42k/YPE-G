@@ -140,7 +140,7 @@ THOUGHT_FIELDS = (
     ("other", _text, ""), ("answer", _answer, []), ("reply_to", _reply_to, None), ("feel", _text, ""), ("want", _text, ""),
     ("form", _form, "text"), ("length", _length, ""), ("use", _text, ""), ("serious", _flag, False), ("task", _flag, False),
     ("need", _need, []), ("worth", _worth, None), ("scene", lambda v: (scene_value(v), None), None),
-    ("facts", lambda v: (fact_ids(v), None), []),
+    ("facts", lambda v: (fact_ids(v), None), []), ("about_owner", _flag, False),
 )
 
 

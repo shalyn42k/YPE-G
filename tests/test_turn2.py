@@ -868,7 +868,7 @@ async def test_scene_without_a_cap_only_in_the_owner_private_chat(tmp_path, who)
 # --- the thought field `facts` (step 3, device A; docs/architecture.md §4, §7) -------------------------------------------
 def test_think_prompt_describes_the_facts_field():
     from app.turn2 import THINK, THOUGHT_KEYS
-    assert "facts" in THOUGHT_KEYS and len(THOUGHT_KEYS) == 14
+    assert "facts" in THOUGHT_KEYS and len(THOUGHT_KEYS) == 15
     field = next(ln for ln in THINK.splitlines() if ln.lstrip().startswith('"facts"')).lstrip()
     assert field == ('"facts": the ONE time fact your reply uses, as a list: ["F1"] — who wrote first TODAY; '
                      '["F2"] — who started the talk again after the last pause (or "with this message"); '
@@ -1096,7 +1096,7 @@ async def test_a_thought_that_named_f3_sends_the_night_break_line_to_say(tmp_pat
 
 # --- parsing a thought never raises (step 4, piece 1; docs/architecture.md §4) -------------------------------------------
 EMPTY_THOUGHT = {"other": "", "answer": [], "reply_to": None, "feel": "", "want": "", "form": "text", "length": "", "use": "",
-                 "serious": False, "task": False, "need": [], "worth": None, "scene": None, "facts": []}
+                 "serious": False, "task": False, "need": [], "worth": None, "scene": None, "facts": [], "about_owner": False}
 NO_JSON = [("json", "ValueError")]
 # (the model's answer, what differs from the empty thought, the errors as (field, class)); fields not named stay at the default
 GARBAGE = [
@@ -1162,7 +1162,7 @@ def test_thought_keys_literal_matches_the_field_table():
     """THOUGHT_KEYS остаётся записанным кортежем (его читает tests/test_docs.py), а таблица полей даёт те же имена в том же порядке."""
     from app.thought import THOUGHT_FIELDS
     from app.turn2 import THOUGHT_KEYS
-    assert tuple(f[0] for f in THOUGHT_FIELDS) == THOUGHT_KEYS and len(THOUGHT_KEYS) == 14
+    assert tuple(f[0] for f in THOUGHT_FIELDS) == THOUGHT_KEYS and len(THOUGHT_KEYS) == 15
 
 
 def test_number_in_a_text_field_stays_a_string():
@@ -1191,7 +1191,7 @@ def test_parse_snapshot_before_equals_after_except_two_named_changes():
     snap = json.loads((Path(__file__).parent / "data" / "thought_snapshot.json").read_text(encoding="utf-8"))
     assert len(snap) >= 60
     for raw, want in snap:
-        assert parse_thought(raw) == want, raw
+        assert parse_thought(raw) == {**want, "about_owner": False}, raw          # the field added later: absent means False
     assert parse_thought('{"serious": "false", "task": "false"}')["serious"] is False
     assert parse_thought('{"want": ["a", "b"]}')["want"] == ""
 

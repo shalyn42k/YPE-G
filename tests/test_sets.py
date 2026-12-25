@@ -195,12 +195,15 @@ def test_closeness_grows_with_chat(tmp_path):
     from app.llm.base import ChatResult
     eng, ch = make(tmp_path, [ChatResult("ок", [], "x:y")])
     g = Ctx(eng, GUEST, "guest", GUEST, [])
-    assert "stranger" in C.closeness_note(g, "")
+    first = C.closeness_note(g, "")
+    assert "stranger" in first and "tell nothing about yourself" in first and "until they say who they are" in first
+    assert "If your notes here do not say who they are" in first
     assert C.closeness_note(Ctx(eng, OWNER, "owner", OWNER, []), "") is None
     for i in range(40):
         eng.db.add_message(GUEST, "in" if i % 2 else "out", f"м{i}", tg_id=1000 + i)
     eng.db.conn.execute("UPDATE messages SET ts=? WHERE chat_id=?", (_t.time() - 3 * 86400, GUEST))
     assert "acquaintance" in C.closeness_note(g, "") and "stranger" not in C.closeness_note(g, "")
+    assert "tell nothing about yourself" not in C.closeness_note(g, "")
 
 
 def test_group_gets_reactions_and_stickers_not_photos(tmp_path):

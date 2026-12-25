@@ -529,7 +529,9 @@ async def test_meme_from_a_private_chat_stays_there(tmp_path, frozen):
     g = fctx(eng, GUEST)
     assert [r["id"] for r in memes.candidates(g, "кот", True, GUEST, False)[1]] == [pub]
     assert MARK not in (memes.memes_truth(g, "мемы") or "") + memes.list_pics(g, True)
-    assert "nothing was sent" in await memes.send_pic(g, "", True, mine)
+    out = await memes.send_pic(g, "", True, mine)                      # asked by the private one's id: only the public one goes out
+    assert MARK not in out and "публичный кот" in out and g.report["meme_sent"] == pub
+    assert "NOTHING was sent" in await memes.send_pic(g, "", True, mine)
     own = Ctx(eng, OWNER, "owner", OWNER, [])
     assert len(memes.candidates(own, "кот", True, OWNER, True)[1]) == 3
 

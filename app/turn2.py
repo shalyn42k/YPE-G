@@ -23,7 +23,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("turn2")
 
-THOUGHT_KEYS = ("other", "answer", "reply_to", "feel", "want", "form", "length", "use", "serious", "task", "need", "worth", "scene", "facts")
+THOUGHT_KEYS = ("other", "answer", "reply_to", "feel", "want", "form", "length", "use", "serious", "task", "need", "worth", "scene", "facts",
+                "about_owner")
 FORM_TOOLS = {"sticker": ["sticker_send", "sticker_find"], "photo": ["media_send", "photo_take"],   # photo_take — новый кадр (photogen)
               "gif": ["gif_send"],
               "meme": ["media_send"], "voice": ["voice_send"], "reaction": ["react_message"]}
@@ -68,6 +69,18 @@ A form other than text — only if it is listed in "allowed this time" (or they 
 ASK_OWNER = "a photo/sticker"                          # in a foreign chat — the forms it really has (foreign_forms)
 TEXT_ONLY = ("[Only text goes out this time: do not say you are sending or have sent anything, and do not promise a voice "
              "message, a meme or a picture for later.]")
+# foreign chats: a field of the thought and the last line of the say step (the rule itself is in the persona's guest/SOUL.md,
+# but at the end of a long prompt a short «far» or a made-up district still slipped into the reply)
+ASK_ABOUT = """ "about_owner": true/false — they ASK you about {name} (whatever they call them: by name, "your boyfriend", "your friend", the one this account belongs to): work, home, how far, family, health, what they do. Only mentioned in passing — false,
+"""
+ABOUT_OWNER = ("[They ask about {name}. At most say who they are to you — only what your own files let you tell others. No place and "
+               "no distance (not even «far» or «near»), no job, family or health — not as a guess and not as a joke: you do not "
+               "know these here. Say no in your own way and go on with the conversation.]")
+
+
+def owner_name(engine) -> str:
+    return engine.cfg.get("owner.name") or "the owner"
+
 
 SAY = ("[Your thought for this reply — hidden, do not retell or mention it]\n{thought}\n"
        "[Now write the reply in your own voice, as in your STYLE: following this thought, no longer than you decided.]")
@@ -342,6 +355,7 @@ async def think(engine: Engine, ctx: Ctx, sig: list[str], extra: list[str] | Non
         forms = foreign_forms(engine, ctx)
         ask = THINK.replace("photo | ", "").replace(
             f" (or they ask for {ASK_OWNER} themselves)", f" (or they ask for it themselves: {', '.join(forms)})" if forms else "")
+        ask = ask.replace('\n "facts":', "\n" + ASK_ABOUT.format(name=owner_name(engine)) + ' "facts":')
     system = ask + ("\n" + gl if gl else "") + "\n\n=== WHO YOU ARE ===\n" + who
     system += "\n\n=== YOUR REACTIONS ===\n" + rx if rx else ""
     if ex := liked_examples(ctx):
@@ -384,7 +398,8 @@ async def think(engine: Engine, ctx: Ctx, sig: list[str], extra: list[str] | Non
         engine.db.event("thought_bad_fact", chat=ctx.chat_id, fact=x)
     t["facts"] = one_fact([x for x in t["facts"] if x in known_facts(ctx.report)])
     ctx.report["thought"] = t
-    engine.db.event("thought", chat=ctx.chat_id, **{k: t.get(k) for k in ("other", "feel", "want", "form", "length", "reply_to", "need", "facts")})
+    engine.db.event("thought", chat=ctx.chat_id, **{k: t.get(k) for k in ("other", "feel", "want", "form", "length", "reply_to", "need", "facts",
+                                                                     *(("about_owner",) if ctx.is_foreign_chat else ()))})
     return t
 
 
@@ -477,6 +492,9 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
         last = f"[Messages: {t['length']} — not more.]"
     if ctx.is_foreign_chat and t["form"] == "text":      # the say step has no tool to send with: the rules say «send it»
         last = f"{last}\n{TEXT_ONLY}" if last else TEXT_ONLY
+    if ctx.is_foreign_chat and ctx.batch and t.get("about_owner"):
+        about = ABOUT_OWNER.format(name=owner_name(engine))
+        last = f"{last}\n{about}" if last else about
     turn_msg = append_line(_prepend(user_msg, SAY.format(thought="\n\n".join(notes))), last)
     system = [ctx.persona.stable()]
     for h in engine.reg.hooks_for("system", foreign=ctx.is_foreign_chat):

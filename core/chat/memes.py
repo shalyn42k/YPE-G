@@ -225,19 +225,24 @@ async def send_pic(ctx, query: str, memes: bool, pid: int = 0, caption: str = ""
     allow_nsfw = nsfw_ok(ctx)
     if pid:
         r = ctx.db.conn.execute("SELECT * FROM pics WHERE id=? AND status='ok' " + _seen_here(ctx), (pid,)).fetchone()
-        if not r or (r["nsfw"] and not allow_nsfw):
+        pool = [] if not r or (r["nsfw"] and not allow_nsfw) else [r]
+        if not pool and not (memes and ctx.is_foreign_chat):
             return "No such one (or not allowed for this person) — nothing was sent."
-        pool = [r]
     else:
         best, pool = candidates(ctx, query, memes, ctx.chat_id, allow_nsfw)
-        if not pool:
-            what = "meme" if memes else "picture"
-            return (f"No fitting {what} (or you already sent them all to this person) — NOTHING was sent. Do not say you "
-                    "sent it; just answer in words.")
+    other = ""
     if ctx.is_foreign_chat:                       # before the status «sending a photo»
-        pool = [r for r in pool if _is_meme_file(ctx, r)]
-        if not pool:
+        found, pool = pool, [r for r in pool if _is_meme_file(ctx, r)]
+        if not pool and memes:                    # few are marked for others: words rarely match, and she was asked for «any funny one»
+            pool = [r for r in candidates(ctx, "", True, ctx.chat_id, allow_nsfw)[1] if _is_meme_file(ctx, r)]
+            other = " (not the one you looked for: another from your collection, without your caption)"
+            caption = ""                          # it was written for the other meme
+        if found and not pool:
             return NOT_A_MEME
+    if not pool:
+        what = "meme" if memes else "picture"
+        return (f"No fitting {what} (or you already sent them all to this person) — NOTHING was sent. Do not say you "
+                "sent it; just answer in words.")
     r = random.choice(pool)
     what = "meme" if _is_meme_file(ctx, r) else "photo"
     how = "sent"
@@ -264,7 +269,7 @@ async def send_pic(ctx, query: str, memes: bool, pid: int = 0, caption: str = ""
     label = "мем" if memes else "картинка"
     ctx.db.add_message(ctx.chat_id, "out", f"[{label}: {r['description']}" + (f" — «{r['text']}»" if r["text"] else "") + "]"
                        + (f" {strip_tags(caption)}" if caption else ""), relay=ctx.relay)
-    return f"Sent ({how}): {r['description']}" + (f" (joke: {r['joke']})" if r["joke"] else "") + \
+    return f"Sent ({how}){other}: {r['description']}" + (f" (joke: {r['joke']})" if r["joke"] else "") + \
         ". If there is nothing to add — NO_REPLY."
 
 
@@ -404,8 +409,8 @@ async def meme_follow_through(ctx, report):
     """Сказала про мем, а не кинула — докидывает самый подходящий (по словам персоны)."""
     if report.get("meme_sent"):
         return
-    if ctx.is_foreign_chat and (report.get("thought") or {}).get("form") != "meme":
-        return                                                # «no memes for you» is also talk about a meme
+    if ctx.is_foreign_chat:
+        return                                                # «no memes for you» is also talk about a meme; the tool finds one itself
     said = " ".join(x if isinstance(x, str) else str(x) for x in (report.get("sent") or []))
     if not said or not MEME_TALK.search(said) or S.asleep(ctx.db):
         return
