@@ -326,7 +326,9 @@ async def think(engine: Engine, ctx: Ctx, sig: list[str], extra: list[str] | Non
     who = "\n\n".join(d.body for f in ("IDENTITY.md", "SOUL.md") if (d := p.doc(f)) and d.body)
     rx = reactions(p)
     gl = groups_line(engine, ctx) if ctx.is_owner else ""
-    system = THINK + ("\n" + gl if gl else "") + "\n\n=== WHO YOU ARE ===\n" + who + ("\n\n=== YOUR REACTIONS ===\n" + rx if rx else "")
+    ask = THINK.replace("photo | ", "") if ctx.is_foreign_chat else THINK     # her photos are closed there
+    system = ask + ("\n" + gl if gl else "") + "\n\n=== WHO YOU ARE ===\n" + who
+    system += "\n\n=== YOUR REACTIONS ===\n" + rx if rx else ""
     if ex := liked_examples(ctx):
         system += "\n\n=== THE OWNER ON YOUR LINES ===\n" + ex
     ctx_txt = "\n".join(extra or [])[:int(engine.cfg.get("chat.v2.thinkContextChars", 3000))]
@@ -356,6 +358,8 @@ async def think(engine: Engine, ctx: Ctx, sig: list[str], extra: list[str] | Non
         llm_error(engine, ctx, e)
         llm_chain(engine, ctx, "think", exc=e)
         t = parse_thought("")
+    if t["form"] == "photo" and ctx.is_foreign_chat:     # the channel would refuse it anyway: answer in words
+        t["form"], t["use"] = "text", ""
     if ctx.is_owner and t.get("need"):                  # только известные группы; неизвестное — как «пусто»
         known = tool_groups(engine, ctx)
         t["need"] = [g for g in t["need"] if g in known]

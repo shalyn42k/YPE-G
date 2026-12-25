@@ -2,7 +2,7 @@
 Каталог — state["gallery"] = {"items": [{id, file, ext, size, kind: me|other, description, added, lastSent, private?}]}.
 private: true — фото только для владельца (в его личку), другим и в группы не уходит и не предлагается.
 flirt: true — ещё уже: только владельцу и только когда вы флиртуете (в последних сообщениях флирт, стадия отношений ≥ 2).
-Файлы — paths.gallery. Фото/видео — только владельцу и доверенным (проверяет и канал)."""
+Файлы — paths.gallery. Фото/видео — только в личку владельца (проверяет и канал); в любом другом чате — только мемы."""
 from __future__ import annotations
 
 import datetime as dt
@@ -26,6 +26,9 @@ log = logging.getLogger("gallery")
 STOP = {"фото", "фотка", "фотку", "видео", "меня", "себя", "мой", "моё", "моя", "мои", "тикток", "селфи", "флирт",
         "флиртовое", "перед", "для", "тебя", "него", "свое", "своё", "какое", "нибудь", "что"}
 NOT_FOR_GUESTS = "Not with this person — this is only for the owner. Just answer in text."
+ONLY_MEMES = ("Only memes go to this person: your own photos and pictures are not sent to them — NOTHING was sent. "
+              "Do not say you sent it and do not promise one: answer in words.")
+PHOTOS_CLOSED = "your own photos are not sent to this person — do not promise them"     # the fact of a foreign chat
 
 
 NOT_PHOTO = re.compile(r"\bmii\b|аватар|avatar|\bpfp\b|мультяш|cartoon|рисун|drawing|sticker|стикер|аниме-верс", re.I)
@@ -69,8 +72,9 @@ async def media_save(ctx, path: Annotated[str, "path to the file from an incomin
                      kind: Annotated[Literal["me", "other", "meme", "pic"],
                                      "me — you are in the photo; other — the owner's personal; meme — a meme/funny; pic — just a cool picture/video"],
                      description: Annotated[str, "what is in the photo/video, 3–12 words"] = "") -> str:
-    """Save a photo/video/gif for yourself. meme and pic go to your collection: later you can send them to anyone
-    (described automatically). me and other — only from the chat with the owner. Call it silently."""
+    """Save a photo/video/gif for yourself. meme and pic go to your collection (described automatically): later memes
+    can be sent to anyone, pictures only to the owner. me and other — only from the chat with the owner. Call it
+    silently."""
     if kind in ("me", "other") and (ctx.is_group or ctx.tier not in ("owner", "trusted")):
         return "Only memes and pictures here (kind meme / pic)."
     media_root = (runtime_dir(ctx.cfg) / "media").resolve()
@@ -120,7 +124,8 @@ async def media_send(ctx, kind: Annotated[Literal["me", "other", "meme", "pic", 
     A photo of yourself (me) — only if it matches what you just said about yourself: where you are, what you are doing,
     what you are wearing (said "I'm at the shop" — do not send a photo from bed). And not instead of answering their
     question. The same photo to this chat — at most once a day (unless they asked for exactly that one: then by id).
-    Memes and pictures (meme/pic) — to anyone; what the owner sent you (other) — only to them.
+    Memes — to anyone. Your photos, pictures and what the owner sent you — only in the owner's private chat: anywhere
+    else only kind meme works.
     A meme id is the number from a hint or the list (list with kind meme)."""
     return await send_media(ctx, kind, query, id, caption, list)
 
@@ -138,6 +143,8 @@ async def send_media(ctx, kind: str = "", query: str = "", id: str = "", caption
     """Тело media_send. fresh — только для кадра, который персона сама что-то минуту назад сняла в этом чате
     (зовёт gallery_send, модели параметра не видно): в личке владельца не перепроверять флирт и слать сразу, а не в
     очередь after_text хода. Доступ гостю и в группе от fresh не меняется."""
+    if ctx.is_foreign_chat and kind != "meme":        # first of all: no list, no search, no status
+        return ONLY_MEMES
     if kind in ("meme", "pic"):
         from core.chat import memes
         if list:
@@ -146,14 +153,9 @@ async def send_media(ctx, kind: str = "", query: str = "", id: str = "", caption
     g = gal(ctx)
     if kind in ("me", "") and (ctx.report.get("photogen") or ctx.report.get("photogen_pending")) and not list:
         return "A new photo of yourself is already going out in this reply — a second one was NOT sent. One photo at a time."
-    if not ctx.is_owner or ctx.is_group:
-        if kind == "other":
-            return "The owner's photos and what they sent you are not shown to others. You can send your own (kind \"me\") or answer in words."
-        kind = "me"
-        g = {"items": [i for i in g["items"] if i["kind"] == "me" and not i.get("private")]}
     if not g["items"]:
         return "The gallery is empty. Save photos with media_save."
-    fresh_own = fresh and ctx.is_owner and not ctx.is_group     # свой свежий кадр — только в чат владельца
+    fresh_own = fresh and ctx.is_owner                        # свой свежий кадр; сюда доходит только личка владельца
     if list or not (kind or query or id):
         shown = [i for i in g["items"] if os.path.exists(i["file"]) and (not i.get("flirt") or fresh_own or flirt_open(ctx))
                  and (not kind or i["kind"] == kind)]
@@ -417,12 +419,28 @@ async def quote_myself(ctx, query: Annotated[str, "words from your old message"]
     if not hit:
         return "No such message of yours found"
     if mode == "forward":
+        if ctx.is_foreign_chat:                       # a forward may carry a photo: the channel lets only memes through
+            return "NOT forwarded: forwarding works only in the owner's private chat. Use mode reply."
         await ctx.channel.forward(ctx.chat_id, hit["tg_id"])
         return "Forwarded. Add your words, if any, in your normal reply."
     # сам текст не шлём: ответ уйдёт обычным путём хода (фильтры, утечки, лимиты), метка сделает цитату
     return (f"Found your message #{hit['tg_id']}. Write your reply now as normal text starting with [[reply_to:{hit['tg_id']}]] — "
             "it will quote that message. Do not call this tool again this turn.")
 
+
+
+@hook("notes", order=2, guest=True)
+def photos_closed_note(ctx, topic):
+    """The fact for the step that writes the reply (and for the old turn): photos are closed in this chat."""
+    if not ctx.is_foreign_chat:
+        return None
+    ctx.report.setdefault("think_notes", {})["photos_closed_note"] = ""     # the thought gets it as a signal, once
+    return f"[{PHOTOS_CLOSED.capitalize()}.]"
+
+
+@hook("signals", order=6, guest=True)
+def photos_closed_signal(ctx):
+    return PHOTOS_CLOSED if ctx.is_foreign_chat else None
 
 
 @hook("notes", order=60)

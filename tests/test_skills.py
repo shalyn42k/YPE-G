@@ -535,7 +535,7 @@ async def test_guest_cannot_get_owner_media(tmp_path):
     from core.chat import gallery
     eng.db.set("gallery", {"items": [{"id": "g1", "file": "/nope", "ext": ".jpg", "size": 1, "kind": "other", "description": "его кот"}]})
     c = Ctx(eng, STRANGER, "guest", STRANGER, [])
-    assert "not shown to others" in await gallery.media_send(c, kind="other")
+    assert "NOTHING was sent" in await gallery.media_send(c, kind="other")
     assert "его кот" not in await gallery.media_send(c, list=True)
 
 
@@ -2971,7 +2971,7 @@ async def test_same_photo_not_twice_a_day_in_chat(tmp_path):
     assert "already sent" in await media_send(c, kind="me")
     assert "Sent" in await media_send(c, id="b")
     g = Ctx(eng, GUEST, "trusted", GUEST, [msg(GUEST, "фотку")])
-    assert "Sent" in await media_send(g, kind="me")                       # в другой чат — своя сутки
+    assert "NOTHING was sent" in await media_send(g, kind="me")           # в чужой чат фото персоны не уходят
 
 
 async def test_lang_switches_on_short_russian_burst(tmp_path):

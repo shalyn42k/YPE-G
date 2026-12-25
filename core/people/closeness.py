@@ -2,14 +2,19 @@
 
 Ступень — по тому, сколько вы переписывались и как давно знакомы (сообщения в этом чате, дни с первого):
 незнакомый → знакомый → приятель → друг. Пороги — behavior.people.closeness: [[сообщений, дней], …] на ступени 1–3.
+Ступень можно поставить вручную: people.guests|trusted.<id>.closeness — имя из STEPS (только личка этого человека).
 Это про открытость и тон, а не про флирт: флирт, ревность и «вы двое» — только с владельцем (отношения).
 Что персона о человеке знает — её записная книжка (memory/друзья.md, people_note); ночной разбор её дополняет.
 """
 from __future__ import annotations
 
+import logging
 import time
+from functools import lru_cache
 
 from app.skills import hook
+
+log = logging.getLogger("closeness")
 
 # только сколько личного уместно на этой ступени; КАК персона держится с новыми и со своими — её файлы
 STEPS = [
@@ -31,7 +36,34 @@ def stats(ctx, chat_id: int) -> tuple[int, float]:
     return int(r["n"] or 0), days
 
 
+@lru_cache(maxsize=None)                          # once per person and value
+def _warn_unknown(chat_id: int, value: str) -> None:
+    log.warning("people.%s.closeness: unknown step %s — counted as usual; steps: %s", chat_id, value,
+                ", ".join(name for name, _ in STEPS))
+
+
+def by_hand(ctx, chat_id: int) -> int | None:
+    """people.guests|trusted.<id>.closeness — the step set by hand for a private chat with someone else."""
+    if chat_id <= 0 or chat_id == ctx.cfg.owner_id:
+        return None
+    for group in ("trusted", "guests"):
+        info = ctx.cfg.get(f"people.{group}", {}).get(str(chat_id))
+        if info is None:
+            continue
+        value = info.get("closeness") if isinstance(info, dict) else None
+        if value is None:
+            return None
+        names = [name for name, _ in STEPS]
+        if value in names:
+            return names.index(value)
+        _warn_unknown(chat_id, repr(value))
+        return None
+    return None
+
+
 def step(ctx, chat_id: int) -> int:
+    if (manual := by_hand(ctx, chat_id)) is not None:
+        return manual
     n, days = stats(ctx, chat_id)
     marks = ctx.cfg.get("behavior.people.closeness") or DEFAULT
     return sum(1 for m, d in marks if n >= m and days >= d)

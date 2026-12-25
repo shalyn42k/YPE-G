@@ -263,6 +263,11 @@ class BotChannel:
     def _reply(reply_to: int | None) -> dict | None:
         return {"message_id": reply_to, "allow_sending_without_reply": True} if reply_to else None
 
+    def _check_photo(self, chat_id: int, what: str) -> None:
+        # the same lock as in telegram.py: not a meme — only into the owner's private chat
+        if what != "meme" and chat_id != self.cfg.owner_id:
+            raise PermissionError("фото — только в личку владельца")
+
     async def send_text(self, chat_id: int, text: str, reply_to: int | None = None) -> int | None:
         self._check_out(chat_id)
         r = await self.api.call("sendMessage", chat_id=chat_id, text=text, reply_parameters=self._reply(reply_to),
@@ -278,8 +283,9 @@ class BotChannel:
         return bool(r.get("ok"))
 
     async def send_file(self, chat_id: int, path: str, kind: str = "photo", caption: str | None = None,
-                        reply_to: int | None = None) -> int | None:
+                        reply_to: int | None = None, what: str = "photo") -> int | None:
         self._check_out(chat_id)
+        self._check_photo(chat_id, what)
         if kind == "document" and self.cfg.tier(chat_id if chat_id > 0 else 0, chat_id if chat_id < 0 else None) != "owner":
             raise PermissionError("документы — только владельцу")
         low = path.lower()
@@ -299,8 +305,10 @@ class BotChannel:
                                   reply_parameters=self._reply(reply_to))
         return r["message_id"]
 
-    async def forward(self, chat_id: int, msg_id: int, from_chat: int | None = None) -> int | None:
+    async def forward(self, chat_id: int, msg_id: int, from_chat: int | None = None,
+                      what: str = "photo") -> int | None:
         self._check_out(chat_id)
+        self._check_photo(chat_id, what)
         r = await self.api("forwardMessage", chat_id=chat_id, from_chat_id=from_chat or chat_id, message_id=msg_id)
         return (r.get("result") or {}).get("message_id") if r.get("ok") else None
 

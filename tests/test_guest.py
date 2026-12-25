@@ -179,9 +179,9 @@ ALLOWED = {
               "now:now_everywhere", "memory:unsaid", "sleep:sleep_note", "sleep:woke_note", "mood:mood_note", "attitude:attitude_note",
               "openers:openers_note", "facts:turn_facts", "react_media:on_media", "lang:lang_note", "notes:status",
               "notes:dice", "notes:asked_before", "crosschat:group_dm_note", "crosschat:dm_group_note",
-              "crosschat:about_me_note", "memes:meme_hint", "memes:memes_truth"},
+              "crosschat:about_me_note", "memes:meme_hint", "memes:memes_truth", "gallery:photos_closed_note"},
     "signals": {"signals:perception", "signals:turn_facts", "signals:dice", "sleep:sleep_signal", "mood:mood_signal",
-                "busy:busy_signal", "attitude:attitude_signal"},
+                "busy:busy_signal", "attitude:attitude_signal", "gallery:photos_closed_signal"},
     "system": {"lang:style_for_lang"},
 }
 

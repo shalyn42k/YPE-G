@@ -178,7 +178,7 @@ were not written here before the test existed.
 - Files over the size limit: `app/engine.py` (1091† lines), `plugins/photogen/photogen.py` (~670†),
   `plugins/attitude/attitude.py` (~630†), `plugins/learning/trainer.py` (~620†), `app/channels/telegram.py` (~610†),
   `core/core/forget.py` (~520†), `core/work/files.py` (~520†), `core/people/guests.py` (~510†),
-  `core/debug/panel.py` (~500†), `app/turn2.py` (526†), `core/debug/thoughts.py` (~600†). `attitude.py`, `forget.py`
+  `core/debug/panel.py` (~500†), `app/turn2.py` (530†), `core/debug/thoughts.py` (~600†). `attitude.py`, `forget.py`
   and `files.py` were not in this list before the test existed; `turn2.py` went over the limit with step 3 (526 after the thought parser moved to `app/thought.py`, 0.5.5).
 - Module-level mutable state†: `app/lifecycle.py`, `app/turn2.py`, `core/chat/voice.py`, `core/debug/thoughts.py`,
   `core/debug/panel.py`, `core/debug/panel_build.py`, `core/life/memlock.py`, `core/work/files.py`,
@@ -236,7 +236,7 @@ v2: think → say] → filters → deliver.)
 
 - **Two pipelines.** `chat.turn` switches between v1 (`app/engine.py`) and v2 (`app/turn2.py`). shalyn42k's persona
   runs v2 since 2026-12-20; the default is still v1. v2 is built on v1: v1 hooks are struck by name (a list of 14
-  function names, `REPLACED`). There are 48† `notes`/`system` hooks (45† and 3†). In v2, core notes, except `REPLACED`,
+  function names, `REPLACED`). There are 49† `notes`/`system` hooks (46† and 3†). In v2, core notes, except `REPLACED`,
   go into the context of think and say (`_named_notes`, `scene_by_thought`, `say_history` in `app/turn2.py`); v2
   skips plugin notes and `system` (`_named_notes`, `turn`) — in v2 a plugin speaks through signals and
   `ctx.report["say_facts"]` lines (up to three, for say, in `turn`).
@@ -514,6 +514,11 @@ allowed (decision 39):
   (`core/chat/crosschat.py`); a quarrel counts only where it happened; a meme somebody sent her privately is not shown
   or sent elsewhere; her lines on a screenshot are quoted only in the chat they came from.
 - A background task that writes to another chat takes the persona of that chat: `ctx.persona_for(chat_id)`.
+- **The persona's photos** go to the owner's private chat only. The lock is in the channel: `send_file` and `forward`
+  raise `PermissionError` elsewhere unless `what="meme"`, which only `memes.send_pic` passes, for a meme whose file is
+  not one of her photos. In front of it: `media_send` takes only `kind="meme"`, `photo_take` is an owner tool that
+  refuses before the generator, the thought's form `photo` becomes `text`, and one line tells the model so. Memes,
+  stickers, gifs and voice messages go as before. Not covered: the "brain" log chat (`debug.thoughtsChat`).
 
 Left open on purpose: the owner's name; what the owner writes in a shared group; the reason of `reach_out` (the owner
 asks "write to her…", the model picks the words); old replies in the history of the same chat.
@@ -624,7 +629,7 @@ Status: *partial*.
 - **Engine text for the model is in English**, with no grammatical gender, no character, no emojis or names.
   *(mostly done; leftovers: Russian enum values in the think prompt, `plugins/learning`.)*
 - **Engine prompts live in files** (`app/prompts/*.md`, `plugins/<x>/prompts/*.md`). *(not done: strings in
-  `turn2.py` and elsewhere; 45† notes hooks and 14† signals hooks (9† in core, 5† in plugins) can add to a prompt; the
+  `turn2.py` and elsewhere; 46† notes hooks and 15† signals hooks (10† in core, 5† in plugins) can add to a prompt; the
   same fact is often written twice, as a note for v1 and a signal for v2.)*
 - **Model profiles** `models/<name>.json` for temperature, reasoning, limits, quirks. *(not done)*
 - **Structured output instead of regex parsing** wherever the model returns data. *(partial: the thought only.)*

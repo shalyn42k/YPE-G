@@ -231,13 +231,13 @@ def asked_nude(ctx) -> bool:
 
 
 def allowed(ctx, folder: str) -> tuple[str | None, str]:
-    """(папка, почему нет). Чужим и в группах — только «всем»; кто вообще может — plugins.photogen.who."""
-    who = cfg(ctx).get("who") or ["owner"]
-    tier = "group" if ctx.is_group else ctx.tier
-    if tier not in who:
-        return None, "You cannot take a new photo here — send what you have from the gallery (media_send) or answer in words."
-    if not ctx.is_owner or ctx.is_group:
-        folder = "всем"
+    """(папка, почему нет). Только личка владельца: чужой чат отсекается здесь, до генератора, — фото персоны туда не
+    уходят, платить не за что. Владельцу — по plugins.photogen.who."""
+    if ctx.is_foreign_chat:
+        return None, ("Your own photos are not sent to this person — NOTHING was taken and NOTHING was sent. Do not "
+                      "promise one: answer in words.")
+    if ctx.tier not in (cfg(ctx).get("who") or ["owner"]):
+        return None, "You cannot take a new photo here — NOTHING was sent. Answer in words."
     return (folder if folder in FOLDERS else "всем"), ""
 
 
@@ -411,13 +411,13 @@ async def instead(ctx, c: dict, scene: str, caption: str, what: str, excuse: str
             "or say it did not work out.")
 
 
-@tool(access="guest")
+@tool(access="owner")
 async def photo_take(ctx, scene: Annotated[str, "what is in the shot, in your own words: where you are, what you do, what you "
                                                    "wear, how it is shot (arm's-length selfie or in a mirror) and the focus (the "
                                                    "face is optional: it can be just part of you) — as it is now in the "
                                                    "conversation; in a scene — the pose and place you are in now"],
                      folder: Annotated[Literal["всем", "только мне", "флирт"],
-                                       "who may see it: «всем» — everyone; «только мне» — only the owner; «флирт» — only the owner, hot and revealing"] = "всем",
+                                       "only the owner gets any of them: «всем» — an ordinary photo; «только мне» — a personal one; «флирт» — only the owner, hot and revealing"] = "всем",
                      caption: Annotated[str, "usually empty; a caption only about what is in the photo"] = "",
                      explicit: Annotated[bool, "explicit (without clothes) — only to the owner in private, folder «флирт»"] = False,
                      base: Annotated[str, "only with explicit: the id of your gallery photo that fits — edit that one instead "
@@ -434,7 +434,7 @@ async def photo_take(ctx, scene: Annotated[str, "what is in the shot, in your ow
     folder, no = allowed(ctx, folder)
     if not folder:
         return no
-    if explicit and (folder != "флирт" or not ctx.is_owner or ctx.is_group):
+    if explicit and (folder != "флирт" or not ctx.is_owner):
         return "Such a photo cannot be taken here — NOTHING was sent. Answer in words or send what you have."
     if folder == "флирт" and not flirt_open(ctx):   # не уйдёт — не платить за кадр
         return ("Such a photo — only while you are flirting, and you are not now. NOTHING was sent or taken. Do not say "

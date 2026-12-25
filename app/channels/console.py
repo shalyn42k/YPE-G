@@ -78,7 +78,13 @@ class ConsoleChannel:
         self._print(f"  [{chat_id}] реакция {emoji} на #{msg_id}")
         return True
 
-    async def send_file(self, chat_id, path, kind="photo", caption=None, reply_to=None):
+    def _check_photo(self, chat_id: int, what: str) -> None:
+        # the same lock as in telegram.py, so that tests and the console see it
+        if what != "meme" and chat_id != self.owner_id:
+            raise PermissionError("фото — только в личку владельца")
+
+    async def send_file(self, chat_id, path, kind="photo", caption=None, reply_to=None, what="photo"):
+        self._check_photo(chat_id, what)
         mid = next(self._ids)
         self.files.append((chat_id, path, kind))
         self._print(f"  [{chat_id}] 📎 {kind}: {path} {caption or ''}")
@@ -134,7 +140,8 @@ class ConsoleChannel:
     async def contacts(self):
         return list(getattr(self, "contact_list", []))
 
-    async def forward(self, chat_id, msg_id, from_chat=None):
+    async def forward(self, chat_id, msg_id, from_chat=None, what="photo"):
+        self._check_photo(chat_id, what)
         self.forwards = getattr(self, "forwards", []) + [(chat_id, from_chat, msg_id)]
         self._print(f"  [{chat_id}] ↪ forwarded #{msg_id}" + (f" из {from_chat}" if from_chat else ""))
         return next(self._ids)

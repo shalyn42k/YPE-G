@@ -421,6 +421,11 @@ class TelethonChannel:
         if self.cfg.tier(chat_id if chat_id > 0 else 0, chat_id if chat_id < 0 else None) is None:
             raise PermissionError(f"чат {chat_id} не в вайтлисте")
 
+    def _check_photo(self, chat_id: int, what: str) -> None:
+        # the persona's photos and whatever is not named a meme — only into the owner's private chat (groups are not it)
+        if what != "meme" and chat_id != self.cfg.owner_id:
+            raise PermissionError("фото — только в личку владельца")
+
     async def send_text(self, chat_id: int, text: str, reply_to: int | None = None) -> int | None:
         self._check_out(chat_id)
         await self._online()
@@ -438,8 +443,9 @@ class TelethonChannel:
             return False
 
     async def send_file(self, chat_id: int, path: str, kind: str = "photo", caption: str | None = None,
-                        reply_to: int | None = None) -> int | None:
+                        reply_to: int | None = None, what: str = "photo") -> int | None:
         self._check_out(chat_id)
+        self._check_photo(chat_id, what)
         if kind == "document" and self.cfg.tier(chat_id if chat_id > 0 else 0, chat_id if chat_id < 0 else None) != "owner":
             raise PermissionError("документы — только владельцу")   # что именно можно слать — решают инструменты
         await self._online()
@@ -516,8 +522,10 @@ class TelethonChannel:
         return m.id
 
     # --- прочее ------------------------------------------------------------------------------
-    async def forward(self, chat_id: int, msg_id: int, from_chat: int | None = None) -> int | None:
+    async def forward(self, chat_id: int, msg_id: int, from_chat: int | None = None,
+                      what: str = "photo") -> int | None:
         self._check_out(chat_id)
+        self._check_photo(chat_id, what)
         await self._online()
         m = await self.client.forward_messages(chat_id, msg_id, from_chat or chat_id)
         return m.id if m else None

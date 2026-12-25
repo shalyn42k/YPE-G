@@ -199,6 +199,22 @@ def nsfw_ok(ctx) -> bool:
     return ctx.is_owner and not ctx.is_group and not S.minor(ctx)
 
 
+def _is_meme_file(ctx, row) -> bool:
+    """A meme that may leave the owner's private chat: marked as a meme, and its file is neither inside the persona's
+    photo folders nor one of the gallery's items (compared after resolve: a link does not hide a photo). The collection
+    itself lives in a subfolder of paths.gallery (_dir) — that subfolder is not the persona's photos."""
+    from core.chat.gallery import _gdir, gal
+    from core.chat.gallery_inbox import root
+    f = Path(row["file"]).resolve()
+    photos = (f.is_relative_to(_gdir(ctx).resolve()) and not f.is_relative_to(_gdir(ctx).resolve() / "pics")
+              or f.is_relative_to(root(ctx).resolve()))
+    return row["is_meme"] == 1 and not photos and f not in {Path(i["file"]).resolve() for i in gal(ctx)["items"]}
+
+
+NOT_A_MEME = ("This is not a meme, and only memes can be sent to this person — NOTHING was sent. "
+              "Do not say you sent it: answer in words.")
+
+
 async def send_pic(ctx, query: str, memes: bool, pid: int = 0, caption: str = "") -> str:
     allow_nsfw = nsfw_ok(ctx)
     if pid:
@@ -212,7 +228,12 @@ async def send_pic(ctx, query: str, memes: bool, pid: int = 0, caption: str = ""
             what = "meme" if memes else "picture"
             return (f"No fitting {what} (or you already sent them all to this person) — NOTHING was sent. Do not say you "
                     "sent it; just answer in words.")
+    if ctx.is_foreign_chat:                       # before the status «sending a photo»
+        pool = [r for r in pool if _is_meme_file(ctx, r)]
+        if not pool:
+            return NOT_A_MEME
     r = random.choice(pool)
+    what = "meme" if _is_meme_file(ctx, r) else "photo"
     how = "sent"
     fwd = (ctx.cfg.get("behavior.memes") or {}).get("forward", 0.5)
     sent = None
@@ -221,12 +242,13 @@ async def send_pic(ctx, query: str, memes: bool, pid: int = 0, caption: str = ""
     # someone's private message and account to another person
     if r["source_chat"] and r["source_chat"] < 0 and r["source_msg"] and random.random() < fwd:
         try:
-            sent = await ctx.channel.forward(ctx.chat_id, r["source_msg"], r["source_chat"])
+            sent = await ctx.channel.forward(ctx.chat_id, r["source_msg"], r["source_chat"], what=what)
             how = f"forwarded from «{ctx.cfg.who(r['source_chat'])}»"
         except Exception as e:   # удалили / нет доступа — кинем файлом
             ctx.db.event("job_error", job="meme_forward", error=str(e)[:200])
     if not sent:
-        await ctx.channel.send_file(ctx.chat_id, r["file"], kind=r["kind"], caption=strip_tags(caption)[:900] or None)
+        await ctx.channel.send_file(ctx.chat_id, r["file"], kind=r["kind"], caption=strip_tags(caption)[:900] or None,
+                                    what=what)
     ctx.engine.media_sent(ctx, r["kind"], r["id"])      # a file or a forward: the meme went out
     if sent and caption:
         await ctx.channel.send_text(ctx.chat_id, caption[:900])

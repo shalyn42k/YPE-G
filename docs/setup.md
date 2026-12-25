@@ -192,8 +192,10 @@ to the persona's files cannot switch off, for example, the explicit-sticker filt
 gender; gendered forms go in the persona's own `words.md`. Without `## nsfw_sticker` in any layer no stickers are sent
 until explicit stickers are allowed.
 
-**Gallery** — three folders in the working folder: `галерея/всем` (anyone), `галерея/только мне` (only you, in
-private), `галерея/флирт` (only you, while flirting). See Photos in the [README](README.md).
+**Gallery** — three folders in the working folder: `галерея/всем` (ordinary ones: you, in any talk; nobody else gets her photos), `галерея/только мне` (only you, in
+private), `галерея/флирт` (only you, while flirting). The persona's photos go to your private chat only — to nobody
+else and into no group, whatever the folder; memes, stickers, gifs and voice messages go to others as before. See
+Photos in the [README](README.md).
 
 ### `persona.json`
 
@@ -261,7 +263,7 @@ changes here. Secrets (API keys, bot token, api_id/hash) — only in `.env`; the
 |---|---|
 | `persona` | persona id (`PERSONA=<id>` or `--persona` win) |
 | `owner` | `name`, `id` (Telegram id), `tz`, `city`; `langLevel` — your level in the chat languages (`{"en": "B2"}`) |
-| `people` | `trusted / guests / groups` — `{"<id>": {"name": "…", "tz": "Europe/Warsaw"}}`; `tz` — this person's clock in their private chat (default: the persona's own clock; the owner's is never shown); `open: true` — anyone may write (as a guest); `bots` — ids of bot accounts the channel cannot tell from people (userbots; the Bot API ones are dropped by the channel itself): the grudges plugin never records their words as an offence, and they do not count as someone ignoring the persona (default: none). A user-account bot without the Telegram bot flag is told from a person only by this list, which is empty by default |
+| `people` | `trusted / guests / groups` — `{"<id>": {"name": "…", "tz": "Europe/Warsaw"}}`; `tz` — this person's clock in their private chat (default: the persona's own clock; the owner's is never shown); `closeness` — in `trusted` / `guests`: set by hand how close the persona is with this person in their private chat (`stranger`, `acquaintance`, `pal`, `friend`; no field — counted from the messages and days; an unknown word — counted too, with a warning in the log); `open: true` — anyone may write (as a guest); `bots` — ids of bot accounts the channel cannot tell from people (userbots; the Bot API ones are dropped by the channel itself): the grudges plugin never records their words as an offence, and they do not count as someone ignoring the persona (default: none). A user-account bot without the Telegram bot flag is told from a person only by this list, which is empty by default |
 | `telegram` | `mode`: `bot` (`BOT_TOKEN`) or `userbot`; `mentionRegex` for groups; `reactionAliases` — see below |
 | `account` | `formerNames` — what this account was called before; `thirdPerson` — words people use about the persona in the third person (whole words; the default has only genderless ones like "bot", "ai"; add your language's pronouns in `persona.json`) |
 | `models`, `providers`, `llm` | models by role, providers, limits |

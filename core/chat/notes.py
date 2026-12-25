@@ -134,12 +134,12 @@ def dice(ctx, topic):
     guest = not ctx.is_owner
     last_id = ctx.last.msg_id if ctx.last else None
     sh = share_cfg(ctx)
-    has_me = not guest or ctx.tier == "trusted"
+    has_me = not ctx.is_foreign_chat                        # her photos go to the owner's private chat only
     me_hit = on_topic_me(ctx, own) if has_me else None      # своё фото / мем — только если есть что-то про то, о чём собеседник
     meme_hit = on_topic_meme(ctx, own)
     has_me, has_memes = bool(me_hit), bool(meme_hit)
     if yand and not his_sticker and r < 0.45:
-        if r < 0.25:
+        if r < 0.25 or ctx.is_foreign_chat:
             out.append("[You are in a yandere mood: this time answer with a STICKER instead of text (sticker_send, about: obsessive/possessive/\"you're mine\"/hurt — as fits) and reply NO_REPLY. No questions.]")
             pick = "яндере: стикер"
         else:
