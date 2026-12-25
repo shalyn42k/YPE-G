@@ -91,7 +91,8 @@ makes a persona unique lives in its folder, the code only holds mechanics.
 Examples: `personas/max` — the full file set; `personas/mai` — two languages (`STYLE.ru.md` / `STYLE.en.md`),
 real replies in `реплики.md`, scene sections in `реакции.md`; both have `guest/`. Check a folder:
 `python -m tools.builder check <folder>`. The check also looks at `guest/` (below); the builder never creates that folder
-itself — material from a private chat must not get there.
+itself — material from a private chat must not get there. A build from the panel does not carry over
+the previous persona's `guest/` and warns when an old one is still in place or there is none.
 Three ways to start: copy an example; build a draft from your own Telegram chat export (menu → 🎭 Persona →
 🛠 Build from chat export, or `python -m tools.builder build <export> --who "<name>"`); or answer the
 [questionnaire](#questionnaire). A persona based on a real person's messages — only with that person's consent.

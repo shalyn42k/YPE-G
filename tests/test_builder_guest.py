@@ -4,6 +4,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 from app.channels.base import Incoming
 from app.llm.base import ChatResult
 from tests.test_personas import MAX, make_max
@@ -72,8 +74,35 @@ def test_check_applies_the_same_rules_inside_guest(tmp_path):
         assert need in got, need
 
 
-def test_max_passes_the_guest_check():
-    assert _guest_lines(MAX) == []
+@pytest.mark.parametrize("name", ["max", "mai"])
+def test_examples_pass_the_guest_check(name):
+    assert (MAX.parent / name / "guest" / "SOUL.md").is_file() and _guest_lines(MAX.parent / name) == []
+
+
+def _panel(tmp_path, monkeypatch, state):
+    """A new persona is built in the panel over an old one that has guest/."""
+    from core.debug import panel_build as PB
+    old, new = tmp_path / "old", tmp_path / "work" / "persona"
+    _w(old, "SOUL.md", "старая\n")
+    _w(old, "guest/SOUL.md", "старая для всех\n")
+    _w(new, "SOUL.md", "новая\n")
+    data = {"persona.dir": str(old), "persona.id": "p", "paths.data": str(tmp_path / "data"), "paths.state": str(state or old)}
+    cfg = type("C", (), {"get": lambda self, k, d=None: data.get(k, d), "set": lambda self, k, v, save=True: data.update({k: v})})()
+    ctx = type("X", (), {"cfg": cfg, "persona": type("P", (), {})(), "db": type("D", (), {"event": lambda self, *a, **kw: None})()})()
+    monkeypatch.setattr(PB, "st", lambda c: {"persona": str(new), "dir": str(tmp_path / "work")})
+    return PB.apply(ctx), old, tmp_path / "data" / "personas" / "p"
+
+
+def test_panel_build_does_not_carry_the_old_guest(tmp_path, monkeypatch):
+    out, old, dst = _panel(tmp_path, monkeypatch, tmp_path / "state")
+    assert (dst / "SOUL.md").read_text(encoding="utf-8") == "новая\n" and not (dst / "guest").exists()
+    assert "no guest/ for the new persona" in out and (old / "guest" / "SOUL.md").is_file()
+
+
+def test_panel_build_in_place_warns_about_the_old_guest(tmp_path, monkeypatch):
+    out, old, _ = _panel(tmp_path, monkeypatch, None)
+    assert "previous character" in out and str(old / "guest") in out
+    assert (old / "guest" / "SOUL.md").read_text(encoding="utf-8") == "старая для всех\n"      # the owner's file: not removed silently
 
 
 async def test_guest_turn_reads_max_guest_folder_only(tmp_path):

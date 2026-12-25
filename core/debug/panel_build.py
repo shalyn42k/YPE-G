@@ -245,7 +245,7 @@ def apply(ctx) -> str:
         dst = _private_dir(ctx)
         if not dst.exists() and cur.is_dir() and cur.resolve() != dst.resolve():
             shutil.copytree(cur, dst, ignore=lambda d, names: [n for n in names if Path(d).resolve() == cur.resolve()
-                                                                and any(fnmatch.fnmatch(n, p) for p in RUNTIME)])
+                                                                and (n == "guest" or any(fnmatch.fnmatch(n, p) for p in RUNTIME))])
     bak = runtime_dir(ctx.cfg) / "backups" / f"persona-{time.strftime('%Y%m%d-%H%M%S')}"
     n = 0
     for f in sorted(src.rglob("*.md")):
@@ -274,6 +274,10 @@ def apply(ctx) -> str:
         if shadow:
             out += ("\n⚠️ these files are in the working folder and override the new ones: " + ", ".join(shadow[:20])
                     + (f" and {len(shadow) - 20} more" if len(shadow) > 20 else "") + f" ({state})")
+    if not (src / "guest").is_dir():                            # the builder makes no guest/: other people must not get the old character
+        old = [str(d / "guest") for d in dict.fromkeys((dst.resolve(), state)) if (d / "guest").is_dir()]
+        out += ("\n⚠️ other people still get the previous character from " + ", ".join(old) + ": rewrite or remove it" if old else
+                "\n⚠️ no guest/ for the new persona: other people get only the name, age, city and vibe") + " (docs/setup.md, guest/)"
     return out
 
 
