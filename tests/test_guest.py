@@ -421,7 +421,7 @@ def test_memes_truth_names_no_chats_to_others(tmp_path, frozen):
     from core.chat import memes
     own, other = (memes.memes_truth(Ctx(eng, c, t, c, []), "какие мемы") for c, t in ((OWNER, "owner"), (GUEST, "guest")))
     assert "Chats you are in" in own and "You collect memes from" in own
-    assert "Chats you are in" not in other and "You collect memes from" not in other and "your collection has" in other
+    assert "Chats you are in" not in other and "You collect memes from" not in other and "memes you can send to this person: none" in other
 
 
 def test_group_does_not_get_what_happened_in_private(tmp_path, frozen):
@@ -485,7 +485,7 @@ def _pic(eng, tmp_path, source, text):
     f = tmp_path / f"{text}.jpg"
     f.write_bytes(text.encode())
     eng.db.conn.execute("INSERT INTO pics(file, ext, size, kind, description, text, joke, tags, caption, is_meme, nsfw, status, "
-                        "source_chat, added) VALUES (?,'.jpg',?,'photo',?,'','','','',1,0,'ok',?,?)", (str(f), abs(source), text, source, T))
+                        "source_chat, added, foreign_ok) VALUES (?,'.jpg',?,'photo',?,'','','','',1,0,'ok',?,?,1)", (str(f), abs(source), text, source, T))
     return eng.db.conn.execute("SELECT max(id) FROM pics").fetchone()[0]
 
 

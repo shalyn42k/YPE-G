@@ -65,6 +65,9 @@ Return ONLY JSON, no explanations:
  "facts": the ONE time fact your reply uses, as a list: ["F1"] — who wrote first TODAY; ["F2"] — who started the talk again after the last pause (or "with this message"); ["F3"] — who wrote first after the night break (the morning, who woke whom; after a night talk, "today" means since the morning — then "who wrote first today" is F3, not F1); ["F0"] — how long since the last message; [] if time is not part of the reply. One number, not two: a fact you only joke about or mention in passing does not go here,
  "worth": 0–10 — how much this reply is worth sending at all (0 — empty filler, 10 — you really have something to say)}
 A form other than text — only if it is listed in "allowed this time" (or they ask for a photo/sticker themselves)."""
+ASK_OWNER = "a photo/sticker"                          # in a foreign chat — the forms it really has (foreign_forms)
+TEXT_ONLY = ("[Only text goes out this time: do not say you are sending or have sent anything, and do not promise a voice "
+             "message, a meme or a picture for later.]")
 
 SAY = ("[Your thought for this reply — hidden, do not retell or mention it]\n{thought}\n"
        "[Now write the reply in your own voice, as in your STYLE: following this thought, no longer than you decided.]")
@@ -320,13 +323,25 @@ def _batch_text(engine: Engine, ctx: Ctx) -> str:
     return c if isinstance(c, str) else c[0]["text"]
 
 
+def foreign_forms(engine: Engine, ctx: Ctx) -> list[str]:
+    """Forms a foreign chat can really get now: the tool is given to this tier (a group behind the whitelist has none)
+    and, for the voice, the speech server is set."""
+    names = {s["name"] for s in engine._tools(ctx)}
+    return [f for f in ("sticker", "gif", "meme", "voice") if FORM_TOOLS[f][0] in names          # the one that sends
+            and (f != "voice" or engine.cfg.get("voice.ttsUrl"))]
+
+
 async def think(engine: Engine, ctx: Ctx, sig: list[str], extra: list[str] | None = None) -> dict:
     from .engine import journal, llm_chain, llm_error
     p = ctx.persona
     who = "\n\n".join(d.body for f in ("IDENTITY.md", "SOUL.md") if (d := p.doc(f)) and d.body)
     rx = reactions(p)
     gl = groups_line(engine, ctx) if ctx.is_owner else ""
-    ask = THINK.replace("photo | ", "") if ctx.is_foreign_chat else THINK     # her photos are closed there
+    ask, forms = THINK, []
+    if ctx.is_foreign_chat:                              # her photos are closed there; the rest — what the chat really has
+        forms = foreign_forms(engine, ctx)
+        ask = THINK.replace("photo | ", "").replace(
+            f" (or they ask for {ASK_OWNER} themselves)", f" (or they ask for it themselves: {', '.join(forms)})" if forms else "")
     system = ask + ("\n" + gl if gl else "") + "\n\n=== WHO YOU ARE ===\n" + who
     system += "\n\n=== YOUR REACTIONS ===\n" + rx if rx else ""
     if ex := liked_examples(ctx):
@@ -360,6 +375,8 @@ async def think(engine: Engine, ctx: Ctx, sig: list[str], extra: list[str] | Non
         t = parse_thought("")
     if t["form"] == "photo" and ctx.is_foreign_chat:     # the channel would refuse it anyway: answer in words
         t["form"], t["use"] = "text", ""
+    if ctx.is_foreign_chat and t["form"] in ("sticker", "gif", "meme", "voice") and t["form"] not in forms:
+        t["form"], t["use"] = "text", ""                 # no tool for it here: the say step would end in silence
     if ctx.is_owner and t.get("need"):                  # только известные группы; неизвестное — как «пусто»
         known = tool_groups(engine, ctx)
         t["need"] = [g for g in t["need"] if g in known]
@@ -458,6 +475,8 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
     if t["form"] in ("text", "photo") and t.get("length") and not t.get("task") and not ctx.service and not ctx.report.get("uncapped") \
             and not no_cap:
         last = f"[Messages: {t['length']} — not more.]"
+    if ctx.is_foreign_chat and t["form"] == "text":      # the say step has no tool to send with: the rules say «send it»
+        last = f"{last}\n{TEXT_ONLY}" if last else TEXT_ONLY
     turn_msg = append_line(_prepend(user_msg, SAY.format(thought="\n\n".join(notes))), last)
     system = [ctx.persona.stable()]
     for h in engine.reg.hooks_for("system", foreign=ctx.is_foreign_chat):

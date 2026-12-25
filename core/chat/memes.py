@@ -6,7 +6,7 @@
   maxPerDay  — сколько забирать в день (150); maxVideoMB — видео больше не качать (20);
   hint       — шанс подсказки «есть мем в тему» в ходе (0.15); только если с сообщением собеседника совпала треть слов.
 Каждый файл описывает vision-модель (роль vision): мем ли это, что на нём, надпись, в чём шутка, темы, 18+.
-Мемы и картинки можно кидать всем (18+ — только владельцу). Одному человеку один и тот же — не повторяет.
+Владельцу — любые; другим людям — только мемы-картинки с признаком foreign_ok (см. _seen_here). Одному человеку один и тот же — не повторяет.
 Ночью (04:50) по новым мемам обновляет memory/юмор.md — чувство юмора персоны; оно всегда у неё в голове.
 """
 from __future__ import annotations
@@ -36,7 +36,10 @@ DESCRIBE = """Describe the picture for the personal collection of someone who co
  "text": "the text on the picture verbatim (in the original language) or empty",
  "joke": "what the joke is, 1 sentence in Russian, or empty",
  "tags": "5–10 comma-separated words: topics, emotions, situations when it fits to send it",
- "nsfw": true/false — explicit/18+}"""
+ "nsfw": true/false — explicit/18+,
+ "for_anyone": true/false — true ONLY if it can be sent to any person, even a stranger or a teenager: no insults by
+   nationality, race, sex or orientation; no violence, death, suicide, war, prison, politics, drugs, sex or strong
+   swearing; no real private people, their names or chats. In doubt — false}"""
 HUMOR = """You are {name}. Below are memes you saw recently (description, text, what the joke is) and your note about your
 own humour. Update the note memory/юмор.md: first person, briefly (up to 50 lines) — what you find funny, which formats
 and topics, running references and jokes from these memes you can drop into a conversation, what is cringe. Keep what is
@@ -161,8 +164,8 @@ async def describe_pics(ctx):
             ctx.db.event("job_error", job="describe_pics", error=str(e)[:200])
             continue
         ctx.db.conn.execute(
-            "UPDATE pics SET status='ok', is_meme=COALESCE(is_meme, ?), nsfw=?, description=?, text=?, joke=?, tags=? WHERE id=?",
-            (int(bool(d.get("meme"))), int(bool(d.get("nsfw"))),
+            "UPDATE pics SET status='ok', is_meme=COALESCE(is_meme, ?), nsfw=?, foreign_ok=?, description=?, text=?, joke=?, tags=? WHERE id=?",
+            (int(bool(d.get("meme"))), int(bool(d.get("nsfw"))), int(d.get("for_anyone") is True and not d.get("nsfw")),
              (r["description"] or str(d.get("description", "")))[:300], str(d.get("text", ""))[:400],
              str(d.get("joke", ""))[:300], str(d.get("tags", ""))[:200], r["id"]))
 
@@ -177,8 +180,11 @@ def _hay(r) -> str:
 
 
 def _seen_here(ctx) -> str:
-    """SQL: a picture somebody sent in a private chat stays between that chat and the owner; from groups and channels — for all."""
-    return f"AND (source_chat<0 OR source_chat={int(ctx.chat_id)}) " if ctx.is_foreign_chat else ""
+    """SQL, one lock for the search, the sending by id, the lists and the counts. A foreign chat gets only what is marked
+    as fit for anyone (pics.foreign_ok; not marked — closed) and is a still picture: a video is described by one frame.
+    A picture somebody sent in a private chat stays between that chat and the owner."""
+    return (f"AND foreign_ok=1 AND kind='photo' AND (source_chat<0 OR source_chat={int(ctx.chat_id)}) "
+            if ctx.is_foreign_chat else "")
 
 
 def candidates(ctx, query: str, memes: bool, chat_id: int, allow_nsfw: bool) -> tuple[int, list]:
@@ -364,7 +370,7 @@ def memes_truth(ctx, topic):
     if not re.search(r"мем|канал|групп|чат|коллекц|картинк|прикол|ржак|листа", topic):
         return None
     q = lambda sql, *a: ctx.db.conn.execute(sql, a).fetchone()[0]
-    ok = q("SELECT COUNT(*) FROM pics WHERE status='ok' AND is_meme=1")
+    ok = q("SELECT COUNT(*) FROM pics WHERE status='ok' AND is_meme=1 " + _seen_here(ctx))
     pics = q("SELECT COUNT(*) FROM pics WHERE status='ok' AND is_meme=0")
     new = q("SELECT COUNT(*) FROM pics WHERE status='new'")
     named = not ctx.is_foreign_chat                    # others are not told which chats she is in
@@ -372,13 +378,16 @@ def memes_truth(ctx, topic):
     groups = sorted({ctx.cfg.who(g) for g in S.known_groups(ctx)}) if named else []
     recent = ctx.db.conn.execute("SELECT id, description, joke FROM pics WHERE status='ok' AND is_meme=1 "
                                  + _seen_here(ctx) + "ORDER BY id DESC LIMIT 5").fetchall()
-    return (f"[How it really is (invent nothing beyond this): your collection has {ok} memes and {pics} pictures"
-            + (f", {new} more you have not looked at yet" if new else "") + ". "
+    have = (f"your collection has {ok} memes and {pics} pictures" + (f", {new} more you have not looked at yet" if new else "")
+            if named else f"memes you can send to this person: {ok or 'none'}")
+    # the two-step turn: whether a meme goes out is decided by the thought, the order to send comes with its form
+    order = "." if ctx.is_foreign_chat and ctx.report.get("v2") else \
+        " — if you bring up a meme, you SEND it (media_send kind \"meme\" with id), with a couple of words or none."
+    return (f"[How it really is (invent nothing beyond this): {have}. "
             + (f"You collect memes from: {', '.join(src)}. " if src else "You have no meme chats yet. " if named else "")
             + (f"Chats you are in and have seen something: {', '.join(groups[:12])}. " if groups else "")
             + "What you have not seen — do not pretend you have: say so honestly (not looked yet, empty there). "
-            + "**Do not retell memes in words** — if you bring up a meme, you SEND it (media_send kind \"meme\" with id), "
-              "with a couple of words or none."
+            + "**Do not retell memes in words**" + order
             + (" The latest memes you looked at (you can talk about them):\n" + "\n".join(
                 f"  id {r['id']}: {r['description']}" + (f" — joke: {r['joke']}" if r["joke"] else "") for r in recent) if recent else "")
             + "]")
@@ -395,6 +404,8 @@ async def meme_follow_through(ctx, report):
     """Сказала про мем, а не кинула — докидывает самый подходящий (по словам персоны)."""
     if report.get("meme_sent"):
         return
+    if ctx.is_foreign_chat and (report.get("thought") or {}).get("form") != "meme":
+        return                                                # «no memes for you» is also talk about a meme
     said = " ".join(x if isinstance(x, str) else str(x) for x in (report.get("sent") or []))
     if not said or not MEME_TALK.search(said) or S.asleep(ctx.db):
         return

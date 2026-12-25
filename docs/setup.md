@@ -43,6 +43,8 @@ only `*.db` can lose the latest changes. Either **stop the persona and copy the 
 consistent copy while it runs: `sqlite3 data/<id>/ypeg.db ".backup copy.db"` (in Python, `conn.backup(other)`).
 Version 0.5.4 adds one migration at the first start (`user_version` 2 → 3): `ALTER TABLE messages ADD COLUMN relay`. It only
 adds a column, so the previous version still runs on such a database and ignores the column; there is no automatic way back.
+The next version adds one more in the same way (3 → 4): `ALTER TABLE pics ADD COLUMN foreign_ok`. Memes collected before
+it are not marked, so other people get none of them until `foreign_ok=1` is set; new ones are marked by the vision model.
 
 ## Running without Docker
 

@@ -137,9 +137,8 @@ def pic(tmp_path, eng, pid, file=None, is_meme=1, source=-888, msg=None):    # f
     if not file:
         f.write_bytes(JPG + bytes(pid))
     eng.db.conn.execute(
-        "INSERT INTO pics(id, file, ext, size, kind, description, is_meme, nsfw, status, source_chat, source_msg, added)"
-        " "
-        "VALUES (?,?,?,?,?,?,?,0,'ok',?,?,0)",
+        "INSERT INTO pics(id, file, ext, size, kind, description, is_meme, nsfw, status, source_chat, source_msg, added, "
+        "foreign_ok) VALUES (?,?,?,?,?,?,?,0,'ok',?,?,0,1)",
         (pid, str(f), ".jpg", 100 + pid, "photo", f"кот дедлайн {pid}", is_meme, source, msg))
 
 

@@ -552,7 +552,7 @@ MEME_CHAT = -888
 
 async def test_memes_collect_describe_send(tmp_path):
     eng, ch = make(tmp_path, [ChatResult('{"meme": true, "description": "кот в очках за ноутбуком", "text": "когда дедлайн завтра", '
-                                         '"joke": "паника перед дедлайном", "tags": "работа, дедлайн, паника, учёба", "nsfw": false}', [], "x:y")],
+                                         '"joke": "паника перед дедлайном", "tags": "работа, дедлайн, паника, учёба", "nsfw": false, "for_anyone": true}', [], "x:y")],
                    extra={**OPEN, "behavior": {"memes": {"chats": [MEME_CHAT], "forward": 0}}})
     from core.chat import memes, gallery
     img = tmp_path / "in.jpg"

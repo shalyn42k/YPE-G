@@ -299,11 +299,11 @@ async def test_meme_from_a_private_chat_stays_there_and_group_meme_goes_as_a_fil
     f1.write_bytes(b"a" * 10)
     f2.write_bytes(b"b" * 11)
     p1, _ = memes.add_pic(octx(eng), str(f1), source_chat=OWNER, source_msg=7, is_meme=True)
-    eng.db.conn.execute("UPDATE pics SET status='ok', description='кот', tags='кот' WHERE id=?", (p1,))
+    eng.db.conn.execute("UPDATE pics SET status='ok', foreign_ok=1, description='кот', tags='кот' WHERE id=?", (p1,))
     await memes.send_pic(Ctx(eng, STRANGER, "guest", STRANGER, []), "кот", True)
     assert not getattr(ch, "forwards", []) and not ch.files
     p2, _ = memes.add_pic(octx(eng), str(f2), source_chat=-1001, source_msg=9, is_meme=True)     # control: a channel
-    eng.db.conn.execute("UPDATE pics SET status='ok', description='пес', tags='пес' WHERE id=?", (p2,))
+    eng.db.conn.execute("UPDATE pics SET status='ok', foreign_ok=1, description='пес', tags='пес' WHERE id=?", (p2,))
     await memes.send_pic(Ctx(eng, STRANGER, "guest", STRANGER, []), "пес", True)
     assert not getattr(ch, "forwards", []) and [x[0] for x in ch.files] == [STRANGER]        # a forward would name the group
     await memes.send_pic(Ctx(eng, OWNER, "owner", OWNER, []), "пес", True)

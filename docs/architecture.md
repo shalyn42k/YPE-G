@@ -178,7 +178,7 @@ were not written here before the test existed.
 - Files over the size limit: `app/engine.py` (1091† lines), `plugins/photogen/photogen.py` (~670†),
   `plugins/attitude/attitude.py` (~630†), `plugins/learning/trainer.py` (~620†), `app/channels/telegram.py` (~610†),
   `core/core/forget.py` (~520†), `core/work/files.py` (~520†), `core/people/guests.py` (~510†),
-  `core/debug/panel.py` (~500†), `app/turn2.py` (530†), `core/debug/thoughts.py` (~600†). `attitude.py`, `forget.py`
+  `core/debug/panel.py` (~500†), `app/turn2.py` (549†), `core/debug/thoughts.py` (~600†). `attitude.py`, `forget.py`
   and `files.py` were not in this list before the test existed; `turn2.py` went over the limit with step 3 (526 after the thought parser moved to `app/thought.py`, 0.5.5).
 - Module-level mutable state†: `app/lifecycle.py`, `app/turn2.py`, `core/chat/voice.py`, `core/debug/thoughts.py`,
   `core/debug/panel.py`, `core/debug/panel_build.py`, `core/life/memlock.py`, `core/work/files.py`,
@@ -514,12 +514,18 @@ allowed (decision 39):
   (`core/chat/crosschat.py`); a quarrel counts only where it happened; a meme somebody sent her privately is not shown
   or sent elsewhere; her lines on a screenshot are quoted only in the chat they came from.
 - A background task that writes to another chat takes the persona of that chat: `ctx.persona_for(chat_id)`.
+- **Voice, memes, stickers, gifs on request**: the thought in a foreign chat is told which forms it really has
+  (`turn2.foreign_forms`: the tool is given to this tier, the speech server is set); another form becomes `text`. With the
+  form `text` the say step has no tool to send with, so its last line says so (`TEXT_ONLY`). A meme mentioned in words is
+  sent after the reply only if the thought chose a meme. The thought reads `guest/SOUL.md`, not `guest/правила/`: what may
+  be said about the owner belongs in SOUL.
 - **The persona's photos** go to the owner's private chat only. The lock is in the channel: `send_file` and `forward`
   raise `PermissionError` elsewhere unless `what="meme"`, which only `memes.send_pic` passes, for a meme whose file is
   not one of her photos. In front of it: `media_send` takes only `kind="meme"`, `photo_take` is an owner tool that
   refuses before the generator, the thought's form `photo` becomes `text`, and one line tells the model so. Stickers,
   gifs and voice messages go as before. A meme goes there as a file, never as a forward: a forward names the group it
-  came from. 18+ memes and stickers follow the chat, not the sender's tier. Not covered: the "brain" log chat
+  came from, and only if it is marked as fit for anyone (`pics.foreign_ok`; not marked — closed) and is a still picture:
+  one SQL condition, `memes._seen_here`. 18+ memes and stickers follow the chat, not the sender's tier. Not covered: the "brain" log chat
   (`debug.thoughtsChat`).
 
 Left open on purpose: the owner's name; what the owner writes in a shared group; the reason of `reach_out` (the owner
