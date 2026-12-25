@@ -49,7 +49,7 @@ def _to_db(ctx) -> bool:
 def _enabled(ctx) -> bool:
     """«Мозг» включён и ему есть куда писать: в бота (токен) и/или в базу (debug.thoughtsDb)."""
     return (_bot() or _to_db(ctx)) and ctx.cfg.get("debug.thoughts", True) \
-        and not ctx.db.get("thoughts_off", False) and not ctx.persona.find("memory/.thoughts-off")
+        and not ctx.db.get("thoughts_off", False) and not ctx.engine.persona.find("memory/.thoughts-off")
 
 
 _SECRETS = [

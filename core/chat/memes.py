@@ -244,7 +244,7 @@ def list_pics(ctx, memes: bool) -> str:
                                                       for r in rows)
 
 
-@hook("notes", order=45)
+@hook("notes", order=45, guest=True)
 def meme_hint(ctx, topic):
     """Иногда: «у тебя есть мем в тему» — персона сама решает, кидать ли."""
     if ctx.service or not ctx.batch or S.asleep(ctx.db) or len(topic) < 8:
@@ -330,7 +330,7 @@ async def memes_on_join(ctx, info):
     info["memes"] = n
 
 
-@hook("notes", order=44)
+@hook("notes", order=44, guest=True)
 def memes_truth(ctx, topic):
     """Когда речь про мемы/каналы/группы — как на самом деле (иначе модель сочиняет, что «листает и ржёт»)."""
     if not re.search(r"мем|канал|групп|чат|коллекц|картинк|прикол|ржак|листа", topic):
@@ -339,13 +339,14 @@ def memes_truth(ctx, topic):
     ok = q("SELECT COUNT(*) FROM pics WHERE status='ok' AND is_meme=1")
     pics = q("SELECT COUNT(*) FROM pics WHERE status='ok' AND is_meme=0")
     new = q("SELECT COUNT(*) FROM pics WHERE status='new'")
-    src = [ctx.cfg.who(c) for c in sorted(source_chats(ctx))]
-    groups = sorted({ctx.cfg.who(g) for g in S.known_groups(ctx)})
+    named = not ctx.is_foreign_chat                    # others are not told which chats she is in
+    src = [ctx.cfg.who(c) for c in sorted(source_chats(ctx))] if named else []
+    groups = sorted({ctx.cfg.who(g) for g in S.known_groups(ctx)}) if named else []
     recent = ctx.db.conn.execute("SELECT id, description, joke FROM pics WHERE status='ok' AND is_meme=1 "
                                  "ORDER BY id DESC LIMIT 5").fetchall()
     return (f"[How it really is (invent nothing beyond this): your collection has {ok} memes and {pics} pictures"
             + (f", {new} more you have not looked at yet" if new else "") + ". "
-            + (f"You collect memes from: {', '.join(src)}. " if src else "You have no meme chats yet. ")
+            + (f"You collect memes from: {', '.join(src)}. " if src else "You have no meme chats yet. " if named else "")
             + (f"Chats you are in and have seen something: {', '.join(groups[:12])}. " if groups else "")
             + "What you have not seen — do not pretend you have: say so honestly (not looked yet, empty there). "
             + "**Do not retell memes in words** — if you bring up a meme, you SEND it (media_send kind \"meme\" with id), "

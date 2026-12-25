@@ -54,7 +54,7 @@ def situation_flags(ctx):
         for k in his_kind(ctx):
             out.add(KIND_FLAG.get(k, "batch" if k.startswith("пишет пачкой") else ""))
     from core.chat.scene import card
-    c = card(ctx) if not ctx.is_group else {}
+    c = card(ctx) if not ctx.is_foreign_chat else {}             # the scene card is the owner's private chat
     if c.get("mode") in SCENE_FLAG:
         out.add(SCENE_FLAG[c["mode"]])
         if c["mode"] != "флирт":
@@ -62,7 +62,7 @@ def situation_flags(ctx):
     return out - {""}
 
 
-@hook("signals", order=1)
+@hook("signals", order=1, guest=True)
 def perception(ctx):
     observe(ctx)
     f = timeline.facts(ctx)
@@ -101,7 +101,7 @@ def their_style(ctx, n: int = 12) -> str | None:
     return "how they write: " + ", ".join(out)
 
 
-@hook("signals", order=5)
+@hook("signals", order=5, guest=True)
 def turn_facts(ctx):
     out = []
     media = facts.sent_media(ctx)
@@ -121,7 +121,7 @@ def turn_facts(ctx):
     return out
 
 
-@hook("signals", order=40)
+@hook("signals", order=40, guest=True)
 def dice(ctx):
     """Кубики тюнинга: что МОЖНО в этот раз (числа — из persona.json, слова — из md персоны)."""
     if not ctx.batch:
@@ -140,7 +140,7 @@ def dice(ctx):
         can.append("a sticker (instead of text or with a couple of words)")
     elif r < 0.35 and on("core.chat.stickers"):
         can.append("a gif")
-    if ctx.is_owner and not ctx.is_group:
+    if not ctx.is_foreign_chat:
         from core.chat.notes import on_topic_me, on_topic_meme
         if on("core.chat.gallery") and (me := on_topic_me(ctx, ctx.text)):
             can.append(f"a photo of yourself: «{me}»")

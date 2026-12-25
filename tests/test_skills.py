@@ -855,7 +855,7 @@ async def test_goodbye_sets_sleep_and_group_knows(tmp_path, monkeypatch):
     assert S.asleep(eng.db)
     g = Ctx(eng, GROUP, "guest", GUEST, [msg(GROUP, "ты где", sender=GUEST)])
     note = now.now_everywhere(g, "")
-    assert "you are asleep" in note and "покойной тебе" in note
+    assert "you are asleep" in note and "покойной тебе" not in note          # her words to the owner stay with him
 
 
 async def test_journal_shared_across_chats(tmp_path):
@@ -2292,8 +2292,8 @@ async def test_grudge_ignored_in_dm_but_writes_in_group(tmp_path, monkeypatch):
     eng.db.add_message(GROUP, "in", m.text, tg_id=50, sender_id=OWNER, ts=m.ts)
     await eng.reply([m])
     assert ch.sent and ch.sent[0][0] == GROUP
-    assert "has not answered you in private" in str(eng.llm.reqs[0].messages[-1])
-    assert "подкалываю при всех" in str(eng.llm.reqs[0].messages[-1])          # манера — из реакции.md персоны, не из кода
+    assert "has not answered you in private" not in str(eng.llm.reqs[0].messages[-1])   # a group is a foreign chat:
+    assert "подкалываю при всех" not in str(eng.llm.reqs[0].messages[-1])              # grudge_* stays with the owner
     # личка: пауза «2 без ответа» (~9 ч) ещё не прошла, но собеседник пишет в группе — персона пишет сейчас
     monkeypatch.setattr("core.life.state.quiet_now", lambda ctx: False)
     eng.db.set("proactive", {"day": __import__("core.life.state", fromlist=["x"]).day("Europe/Warsaw"), "mood": "обычный",
@@ -2713,7 +2713,8 @@ def test_owner_lang_level_note(tmp_path):
 
 
 def test_screenshot_note_says_whose_chat_and_caption(tmp_path):
-    """Скрин лички персоны кинули в группу с подписью — персона знает, с кем эта переписка и что подпись про персону."""
+    """Скрин лички персоны кинули в группу с подписью — персона знает, что переписка её и подпись про неё; с кем она, в
+    чужом чате не говорится (docs/architecture.md §9), в личке владельца — говорится."""
     eng, ch = make(tmp_path, [], extra=OPEN)
     from core.chat import vision
     eng.db.add_message(GUEST, "out", "по идее должна уметь делать красиво")
@@ -2723,7 +2724,9 @@ def test_screenshot_note_says_whose_chat_and_caption(tmp_path):
     shot = Media("photo", meta={"description": "скрин", "mine": hit, "mine_chat": where})
     c = Ctx(eng, GROUP, "trusted", OWNER, [msg(GROUP, "Че она сама с собой общается", sender=OWNER, mid=5, media=[shot])])
     note = vision.screenshot_of_me(c, "")
-    assert "private chat with Петя" in note and "сама с собой" in note and "about YOU" in note and "everyone in the group" in note
+    assert "Петя" not in note and "сама с собой" in note and "about YOU" in note and "everyone in the group" in note
+    own = vision.screenshot_of_me(Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "глянь", media=[shot])]), "")
+    assert "private chat with Петя" in own and hit in own
 
 
 def test_crosschat_group_sees_dm_and_dm_sees_group(tmp_path):
@@ -3831,7 +3834,7 @@ def test_editor_keeps_answers_to_his_question_and_wake_note_no_blame(monkeypatch
     class DB(dict):
         def get(self, k, d=None):
             return dict.get(self, k, d)
-    ctx = SimpleNamespace(db=DB({"sleep:woke:1": 1000.0}), chat_id=1, cfg=SimpleNamespace(get=lambda k, d=None: d))
+    ctx = SimpleNamespace(db=DB({"sleep:woke:1": 1000.0}), chat_id=1, is_foreign_chat=False, cfg=SimpleNamespace(get=lambda k, d=None: d))
     monkeypatch.setattr(sleep.S, "her_tz", lambda c: "UTC")
     n = sleep.woke_note(ctx, "")
     assert "not them being silent" in n and "Answer what they asked" in n

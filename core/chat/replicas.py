@@ -67,12 +67,12 @@ def pick(ctx, text: str, k: int = 10, rnd=random) -> list[dict]:
     lang = chat_lang(ctx)
     items = [i for i in items if detect(i["she"], 6) in (lang, None)]
     tags = topic_tags(ctx)
-    if not (ctx.is_owner and not ctx.is_group):     # foreign chat: only topics listed in scenarios.md and not private;
+    if ctx.is_foreign_chat:                         # foreign chat: only topics listed in scenarios.md and not private;
         private = with_tag(ctx, "private", tags)       # an unknown topic (or a line with no topic) counts as private
         items = [i for i in items if i["topic"] in (tags or {}) and i["topic"] not in private]
     scene_only = with_tag(ctx, "scene", tags)
     from core.chat.flirt import detail_ok
-    scene = ctx.is_owner and not ctx.is_group and detail_ok(ctx)
+    scene = not ctx.is_foreign_chat and detail_ok(ctx)
     if not scene:
         items = [i for i in items if i["topic"] not in scene_only]
     recent = " ".join(r["text"] or "" for r in ctx.db.recent_messages(ctx.chat_id, 60, since=time.time() - 86400)
@@ -108,7 +108,7 @@ def norms(ctx, items: list[dict] | None = None) -> dict:
             "q": sum(_q(i["she"]) for i in items) / len(items)}
 
 
-@hook("notes", order=39)
+@hook("notes", order=39, guest=True)
 def real_lines(ctx, topic):
     """Образцы настоящей манеры персоны (не копировать дословно — так она пишет)."""
     if not ctx.batch:

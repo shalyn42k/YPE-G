@@ -22,8 +22,10 @@ DEFAULTS = {                    # только общие слова языка;
 }
 
 
-def examples(ctx, key: str, n: int = 8) -> list[str]:
-    doc = ctx.persona.doc("примеры.md") if getattr(ctx, "persona", None) else None
+def examples(ctx, key: str, n: int = 8, persona=None) -> list[str]:
+    """persona — whose files to read, when the line goes to another chat than ctx's."""
+    persona = persona or getattr(ctx, "persona", None)
+    doc = persona.doc("примеры.md") if persona else None
     if doc:
         m = re.search(rf"^##\s*{re.escape(key)}\b[^\n]*\n(.*?)(?=^##\s|\Z)", doc.body, re.M | re.S | re.I)
         if m:
@@ -37,6 +39,6 @@ def quoted(ctx, key: str, n: int = 8) -> str:
     return ", ".join(f"«{x}»" if not x.startswith("«") else x for x in examples(ctx, key, n))
 
 
-def canned(ctx, key: str, cfg_key: str, default: list[str]) -> list[str]:
+def canned(ctx, key: str, cfg_key: str, default: list[str], persona=None) -> list[str]:
     """Готовые фразы: раздел «## <key>» в примеры.md → список из конфига (cfg_key) → нейтральные default."""
-    return examples(ctx, key, 20) or list((getattr(ctx, "cfg", None) and ctx.cfg.get(cfg_key)) or []) or list(default)
+    return examples(ctx, key, 20, persona) or list((getattr(ctx, "cfg", None) and ctx.cfg.get(cfg_key)) or []) or list(default)

@@ -37,7 +37,7 @@ def step(ctx, chat_id: int) -> int:
     return sum(1 for m, d in marks if n >= m and days >= d)
 
 
-@hook("notes", order=3)
+@hook("notes", order=3, guest=True)
 def closeness_note(ctx, topic):
     if ctx.is_group or ctx.is_owner or ctx.tier not in ("guest", "trusted"):
         return None

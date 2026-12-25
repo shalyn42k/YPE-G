@@ -89,12 +89,12 @@ async def signals(engine: Engine, ctx: Ctx) -> list[str]:
     from .engine import _hook
     out: list[str] = []
     by: list[tuple[str, str]] = []
-    for h in engine.reg.hooks_for("signals"):
+    for h in engine.reg.hooks_for("signals", foreign=ctx.is_foreign_chat):
         s = await _hook(ctx, h)
         got = [s] if isinstance(s, str) else list(s) if isinstance(s, (list, tuple)) else []
         got = [x.strip() for x in got if isinstance(x, str) and x.strip()]
         out += got
-        by += [(h.module, x) for x in got]
+        by += [(h.name, x) for x in got]
     ctx.report["signals"] = out
     ctx.report["signals_by"] = by                       # чей сигнал (тест «выключил плагин — следа нет»)
     return out
@@ -229,7 +229,7 @@ def liked_examples(ctx) -> str:
     from core.chat.feedback import SECTIONS, _same_lang
     from core.chat.lang import chat_lang
     from core.core.examples import examples
-    if not ctx.engine.reg.is_on("core.chat.feedback"):
+    if ctx.is_foreign_chat or not ctx.engine.reg.is_on("core.chat.feedback"):
         return ""
     lang = chat_lang(ctx)
     good = _same_lang(examples(ctx, SECTIONS["good"], 30), lang)[:8]
@@ -245,7 +245,7 @@ def liked_examples(ctx) -> str:
 async def _named_notes(engine: Engine, ctx: Ctx, topic: str, only: str | None = None) -> list[tuple[str, str]]:
     from .engine import _hook
     out = []
-    for h in engine.reg.hooks_for("notes"):
+    for h in engine.reg.hooks_for("notes", foreign=ctx.is_foreign_chat):
         if h.func.__name__ in REPLACED or h.module.startswith(("plugins.", "ypeg_plugins.")):
             continue
         if only and h.func.__name__ != only:
@@ -322,7 +322,7 @@ def _batch_text(engine: Engine, ctx: Ctx) -> str:
 
 async def think(engine: Engine, ctx: Ctx, sig: list[str], extra: list[str] | None = None) -> dict:
     from .engine import journal, llm_chain, llm_error
-    p = engine.persona
+    p = ctx.persona
     who = "\n\n".join(d.body for f in ("IDENTITY.md", "SOUL.md") if (d := p.doc(f)) and d.body)
     rx = reactions(p)
     gl = groups_line(engine, ctx) if ctx.is_owner else ""
@@ -444,8 +444,8 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
         return []
     notes = [render(t), *ctxn]
     notes += [str(x) for x in (ctx.report.get("say_facts") or [])][:3]   # факты плагинов для «сказать» (обида, не пересказывать личку)
-    notes += engine.persona.situational(topic, flags)
-    if lore := engine.persona.lore(topic):
+    notes += ctx.persona.situational(topic, flags)
+    if lore := ctx.persona.lore(topic):
         notes.append("## What you know about yourself on this topic (факты/)\n" + lore)
     # сцена и capInScene=false: ни строки о числе сообщений, ни среза — одно условие на оба (читает и prep)
     no_cap = ctx.report["no_cap"] = (ctx.report.get("scene") == "сцена" and ctx.is_owner and not ctx.is_group   # только его личка
@@ -455,8 +455,8 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
             and not no_cap:
         last = f"[Messages: {t['length']} — not more.]"
     turn_msg = append_line(_prepend(user_msg, SAY.format(thought="\n\n".join(notes))), last)
-    system = [engine.persona.stable()]
-    for h in engine.reg.hooks_for("system"):
+    system = [ctx.persona.stable()]
+    for h in engine.reg.hooks_for("system", foreign=ctx.is_foreign_chat):
         if h.module.startswith(("plugins.", "ypeg_plugins.")):
             continue                                    # плагины в v2 говорят только сигналами
         s = await _hook(ctx, h)

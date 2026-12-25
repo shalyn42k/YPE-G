@@ -176,10 +176,12 @@ async def busy_pending(ctx):
         S.record_initiate(ctx, ctx.cfg.owner_id, "busy")
 
 
-@hook("signals", order=25)
+@hook("signals", order=25, guest=True)
 def busy_signal(ctx):
     """v2: занятость — факт."""
     if not S.busy(ctx.db):
         return None
+    if ctx.is_foreign_chat:
+        return "you are busy"                                       # the reason may come from the owner's chat
     b = S.busy_state(ctx.db)
     return f"you are busy until {S.hm(S.her_tz(ctx), b.get('until'))}: {b.get('why') or 'stuff'}"

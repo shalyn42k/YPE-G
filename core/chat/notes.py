@@ -32,9 +32,12 @@ QUESTION = re.compile(r"\?|\b(что|чё|чо|как|почему|зачем|к
 
 
 
-@hook("notes", order=5)
+@hook("notes", order=5, guest=True)
 def status(ctx, topic):
-    tzh, tzm = S.his_tz(ctx), S.her_tz(ctx)
+    tzh, tzm = ctx.their_tz, S.her_tz(ctx)
+    if ctx.is_foreign_chat:                       # no name, city or clock of the owner
+        return (f"[Now for them it is {S.hm(tzh)}, {S.weekday(tzh)}; for you ({ctx.cfg.get('persona.city') or 'your place'}) "
+                f"{S.hm(tzm)}.]")
     hh, hm_ = S.hour_in(tzh), S.hour_in(tzm)
     d = ((hm_ - hh) % 24 + 24) % 24
     who, mine = ctx.cfg.get("owner.city") or "their place", ctx.cfg.get("persona.city") or "your place"
@@ -74,7 +77,7 @@ def share_cfg(ctx) -> dict:
     return {**SHARE, **{k: float(v) for k, v in (ctx.cfg.get("behavior.share") or {}).items() if k in SHARE}}
 
 
-@hook("notes", order=40)
+@hook("notes", order=40, guest=True)
 def dice(ctx, topic):
     """Кубики хода: короткое на короткое, реакция/стикер/голос/текст, реплаи, повторы словечек."""
     if ctx.service or not ctx.batch or S.asleep(ctx.db):
@@ -207,7 +210,9 @@ def dice(ctx, topic):
             ctx.dice(f"реплай на что-то выше: шанс 20% · выпало {rr * 100:.0f} → ❌")
     # словечки, которые персона уже повторяла за 20 ч
     cnt: dict[str, int] = {}
-    for x in ctx.db.conn.execute("SELECT text FROM messages WHERE direction='out' AND ts>?", (time.time() - 20 * 3600,)):
+    here = (" AND chat_id=?", (ctx.chat_id,)) if ctx.is_foreign_chat else ("", ())   # other chats' words stay there
+    for x in ctx.db.conn.execute("SELECT text FROM messages WHERE direction='out' AND ts>?" + here[0],
+                                 (time.time() - 20 * 3600, *here[1])):
         t = (x["text"] or "").lower()
         if t.startswith("["):
             continue
@@ -227,7 +232,7 @@ def dice(ctx, topic):
     return "\n".join(out) or None
 
 
-@hook("notes", order=41)
+@hook("notes", order=41, guest=True)
 def asked_before(ctx, topic):
     """Вопросы персоны и ответы собеседника — и в обычном ходе, и когда персона сама подхватывает тишину (там кубиков
     нет)."""

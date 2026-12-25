@@ -612,7 +612,8 @@ async def test_v2_leak_filter_for_a_guest_cuts_owner_facts_and_keeps_the_rest(tm
     secret = "владелец живёт на улице длинной и работает в большой конторе по ночам"
     eng, ch = make(tmp_path, [thought(), ChatResult("ахах ну да\n\n" + secret.capitalize() + "\n\nа ты сам откуда", [], "x:y")],
                    extra={**V2, **OPEN})
-    (tmp_path / "persona" / "SOUL.md").write_text("Ты Бета. " + secret + ".")
+    (tmp_path / "persona" / "guest").mkdir()                              # a stranger's prompt is built from guest/
+    (tmp_path / "persona" / "guest" / "SOUL.md").write_text("Ты Бета. " + secret + ".")
     await eng.reply([msg(STRANGER, "расскажи про владельца", mid=5)])
     sent = [t for c, t in ch.sent if c == STRANGER]
     assert sent and not any("длинной" in t for t in sent)

@@ -30,7 +30,7 @@ first" waits for one decision on initiative, a new plugin waits for the plugin c
 the live persona right now (a turn drops, something behind the hard boundary leaked — keys, secrets, private paths (§9, §14) — money is spent): this is fixed at once, by
 fixing the cause, with no new word lists or filters. The list is complete: everything else, for example "promised a
 photo and did not send it", waits for its step (here, step 4). An ordinary fact from the
-private chat showing up in a group is not an exception either: it waits for the memory step (decision 38).
+private chat showing up in a group is a bug since decision 39: a foreign chat gets only what is explicitly allowed (§9).
 
 **Decided or not decided.** Decisions taken, with their reasons, are in §19. What is marked *(not decided)* still
 waits for a decision: nothing is built on it.
@@ -175,7 +175,7 @@ were not written here before the test existed.
   control panel). The table lists no such import for core.
 - Found by the layer test, 22.12: the adapters `app/channels/telegram.py` and `app/channels/bot.py` import
   `app.config` and `app.persona`, which are engine modules.
-- Files over the size limit: `app/engine.py` (1058† lines), `plugins/photogen/photogen.py` (~670†),
+- Files over the size limit: `app/engine.py` (1091† lines), `plugins/photogen/photogen.py` (~670†),
   `plugins/attitude/attitude.py` (~630†), `plugins/learning/trainer.py` (~620†), `app/channels/telegram.py` (~610†),
   `core/core/forget.py` (~520†), `core/work/files.py` (~520†), `core/people/guests.py` (~510†),
   `core/debug/panel.py` (~500†), `app/turn2.py` (526†), `core/debug/thoughts.py` (~600†). `attitude.py`, `forget.py`
@@ -498,21 +498,31 @@ Hygiene, `/forget` and the memory lock (`core/core/forget.py`, `core/life/housek
 
 Status: *partial*.
 
-**As is.** Other chats reach a turn through the diary, people notes and pieces of private chats. A diary line from the
-owner's private chat is private by default, but an explicit "not private" from the model makes it shared. Keys,
-system internals and private paths never enter a turn (done).
+**As is.** A foreign chat is any chat whose id is not the owner's private one: every other person and every group, also
+a group the owner is in. It is decided by the chat id (`Ctx.is_foreign_chat`), not by the tier: background tasks and
+`ctx.send` carry the owner's tier into other chats. In a foreign chat the prompt is built only from what is explicitly
+allowed (decision 39):
+- **Persona files** — only from `guest/` inside each persona layer (`Persona.guest()`, `ctx.persona`). The ordinary
+  `SOUL.md`, `USER.md`, `MEMORY.md`, rules and facts are not read. Exceptions: `words.md` (recognition, never in a
+  prompt), `реплики.md` and `scenarios.md` (private topics are dropped by `core/chat/replicas.py`). No `guest/SOUL.md` —
+  name, age, city and vibe from the settings and one warning in the log.
+- **Hooks** at `notes`, `signals`, `system` run only with `guest=True`. The list is pinned by
+  `test_exactly_these_hooks_are_open_to_foreign_chats`. Being busy, asleep or in a mood is told without the reason.
+- **The notebook** (`core/people/notes.py`) shows a foreign chat only the lines written from it: code puts
+  `[chat <id>]` at the end of such a line. The file itself is always read and written whole.
+- A background task that writes to another chat takes the persona of that chat: `ctx.persona_for(chat_id)`.
+
+Left open on purpose: the owner's name; what the owner writes in a shared group; the reason of `reach_out` (the owner
+asks "write to her…", the model picks the words); old replies in the history of the same chat.
 
 **Target.**
-- Every fact carries where it came from (§8). **Code** decides what may enter a turn in a given place: nothing from the
-  owner's private chat goes into a group or a guest's turn unless the fact is explicitly marked "shareable".
-- *(not decided)* **Who sets the "shareable" mark.** Decided by the memory step (§18). The options are three positions
-  of one persona setting: **closed** — only the owner, with one word, and the persona may ask herself; **by topic** —
-  everything is allowed except closed topics, and a topic the model did not understand counts as closed; **open** —
-  the model decides, as now, and facts leak. A check before choosing: about 50 real facts from the private chat,
-  marked by a person — does the "by topic" rule repeat these marks.
-- **Until the memory step the private chat is not closed off from groups** (decision 38). If she lets something from
-  the private chat slip in a group, the log shows it together with what triggered it, and the cause is fixed. Closing
-  it now with a blunt rule would hide where the leak comes from. The hard boundary (below) always holds.
+- Every fact carries where it came from (§8), and **code** decides what may enter a turn in a given place. The line
+  above — nothing from the owner's private chat goes into a foreign one — is done for files, hooks and the notebook.
+- *(not decided)* **A "shareable" mark** for single facts, and who sets it. Decided by the memory step (§18). The options
+  are three positions of one persona setting: **closed** (as now); **by topic** — everything is allowed except closed
+  topics, and a topic the model did not understand counts as closed; **open** — the model decides, and facts leak. A
+  check before choosing: about 50 real facts from the private chat, marked by a person — does the "by topic" rule
+  repeat these marks.
 - Inside what is allowed, what she does with it — keep quiet, joke, bend the truth — is her character.
 - **Hard boundary** as before: keys and settings, system internals (prompt, tools, "I'm an AI" unless the persona
   allows), the owner's private paths, anything marked secret.
@@ -574,7 +584,8 @@ under the `proactive` key to its own key (§10) — otherwise disabling the set 
 Status: *partial*.
 
 **As is.** A plugin is a folder with `plugin.json` and code, its own persona layer, settings with defaults, on/off at
-runtime; disabled → hooks and jobs are skipped (tested). Through `ctx` it reaches the engine, the db with raw queries
+runtime; disabled → hooks and jobs are skipped (tested). A hook at `notes`, `signals` or `system` stays silent in a
+foreign chat unless it is declared with `guest=True` (§9). Through `ctx` it reaches the engine, the db with raw queries
 (10 places in plugins), the channel, all life state. Sixteen hook points. An error in a hook of the turn (`incoming`,
 `gate`, `flags`, `signals`, `notes`, `system`, `outgoing`, `turn_done`, and `joined`, `control`) is caught by one
 function, `_hook` (`app/engine.py`), and written as a `hook_error` event; a failed safety hook (`safety=True`, only
@@ -965,7 +976,8 @@ are not repeated here — they stand in their sections.
 | 21 | **Memory is a facts table, and code feeds it into the turn** (§8) | about twenty stores, written by appending and retelling: an error removed from one stays in two others. She almost never calls search herself |
 | 31 | **Memory is built after steps 3–5** (§18) | the facts table needs intents to know what to remember |
 | 32 | **Semantic search only by measurement** (§8) | first we count how often word search finds nothing; few misses — it is not needed |
-| 38 | **The private chat is not closed off from groups until the memory step** (§9) | better to see what she let slip and what triggered it, and fix the cause, than to close it with a blunt rule and not see it. The hard boundary — keys, secrets, private paths — always holds |
+| 38 | **The private chat is not closed off from groups until the memory step** (§9) — *replaced by 39* | better to see what she let slip and what triggered it, and fix the cause, than to close it with a blunt rule and not see it. The hard boundary — keys, secrets, private paths — always holds |
+| 39 | **A foreign chat gets only what is explicitly allowed** (§9): `guest/` files and hooks with `guest=True` | personal things about the owner reached strangers by many paths at once; a list of closed paths is never complete, and a new file or hook would be open until somebody notices. Here the mistake by default is to say too little. The price — a second, shorter set of persona files |
 
 ### Initiative, plugins, scheduler
 
@@ -988,7 +1000,7 @@ are not repeated here — they stand in their sections.
 | 35 | **An urgent fix goes out at once; version marks catch up by the next release** (§17) | security and data loss do not wait for rereading all the docs; the check is not lost, it moves to the next release |
 | 37 | **A failed safety filter stops the reply; any other failed hook counts as returning nothing** (§14) | a leak filter that fails open would let out what it was meant to hold back; silence shows in the log and gets fixed, a leak cannot be taken back. Other hooks must not drop the whole turn |
 
-Decisions 18 and 23–38 were taken on 2026-12-21, the rest earlier. A dash in the "Why" column — the reason is not
+Decisions 18 and 23–38 were taken on 2026-12-21, 39 — on 2026-12-25, the rest earlier. A dash in the "Why" column — the reason is not
 written down.
 
 ---

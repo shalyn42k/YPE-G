@@ -96,14 +96,15 @@ def shift(ctx, mood: str, why: str, angry: bool = False) -> bool:
     return True
 
 
-@hook("notes", order=12)
+@hook("notes", order=12, guest=True)
 def mood_note(ctx, topic):
     """Настроение дня — не только «как часто пишет первой», но и тон ответов персоны."""
     st = current(ctx)
     m = st.get("mood")
-    if not m or (m == "обычный" and not st.get("why")):
+    why = "" if ctx.is_foreign_chat else st.get("why")           # the reason is written from the owner's chat too
+    if not m or (m == "обычный" and not why):
         return None
-    return f"[Your mood today: {MEANS.get(m, m)}" + (f" (why: {st['why']})" if st.get("why") else "") + ".]"
+    return f"[Your mood today: {MEANS.get(m, m)}" + (f" (why: {why})" if why else "") + ".]"
 
 
 def about_her_groups(ctx, since: float) -> set[int]:
@@ -159,14 +160,15 @@ async def mood_drift(ctx):
         shift(ctx, out["mood"], str(out.get("why") or ""), angry=bool(out.get("angry")))
 
 
-@hook("signals", order=12)
+@hook("signals", order=12, guest=True)
 def mood_signal(ctx):
     """v2: настроение дня как факт (что оно значит для персоны — в её реакции.md)."""
     st = current(ctx)
     m = st.get("mood")
-    if not m or (m == "обычный" and not st.get("why")):
+    why = "" if ctx.is_foreign_chat else st.get("why")
+    if not m or (m == "обычный" and not why):
         return None
-    return f"mood of the day: {m}" + (f" (why: {st['why']})" if st.get("why") else "")
+    return f"mood of the day: {m}" + (f" (why: {why})" if why else "")
 
 
 MOOD_EN = {"тихий день": "😶 quiet day", "так себе": "😒 so-so", "обычный": "🙂 normal", "болтливый": "😄 chatty"}

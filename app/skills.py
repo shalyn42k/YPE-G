@@ -86,6 +86,15 @@ class Hook:
     order: int = 100
     module: str = ""
     safety: bool = False       # хук безопасности (только gate/outgoing): при ошибке ход / ответ останавливается
+    guest: bool = False        # notes/signals/system: may speak in a chat that is not the owner's private one
+
+    @property
+    def name(self) -> str:
+        """«module:function» — two hooks of different modules may share a function name."""
+        return f"{self.module}:{self.func.__name__}"
+
+
+GUEST_POINTS = ("notes", "signals", "system")   # they put text into the prompt: closed to foreign chats unless guest=True
 
 
 @dataclass
@@ -97,8 +106,10 @@ class Registry:
     plugins: dict[str, Any] = field(default_factory=dict)          # имя → app.plugins.Plugin
     is_on: Callable[[str], bool] = lambda module: True              # включён ли модуль сейчас (плагины — на ходу)
 
-    def hooks_for(self, point: str) -> list[Hook]:
-        return [h for h in self.hooks.get(point, []) if self.is_on(h.module)]
+    def hooks_for(self, point: str, foreign: bool = False) -> list[Hook]:
+        """foreign — the turn is in a chat that is not the owner's private one (Ctx.is_foreign_chat)."""
+        closed = foreign and point in GUEST_POINTS
+        return [h for h in self.hooks.get(point, []) if self.is_on(h.module) and (h.guest or not closed)]
 
     def specs(self, tier: str | None, only: set[str] | None = None) -> list[dict]:
         return [t.spec() for t in self.tools.values()
@@ -116,14 +127,17 @@ def tool(_f=None, *, access: str = "owner", name: str | None = None, description
     return deco(_f) if _f else deco
 
 
-def hook(point: str, order: int = 100, safety: bool = False):
+def hook(point: str, order: int = 100, safety: bool = False, guest: bool = False):
     if point not in HOOK_POINTS:
         raise ValueError(f"нет такой точки {point!r}; есть {sorted(HOOK_POINTS)}")
     if safety and point not in ("gate", "outgoing"):
         raise ValueError("safety=True имеет смысл только у gate и outgoing")
+    if guest and point not in GUEST_POINTS:
+        raise ValueError(f"guest=True means something only at {GUEST_POINTS}")
 
     def deco(f):
-        f.__skill_hook__ = {"point": point, "order": order} | ({"safety": True} if safety else {})
+        f.__skill_hook__ = ({"point": point, "order": order} | ({"safety": True} if safety else {})
+                            | ({"guest": True} if guest else {}))
         return f
     return deco
 
@@ -206,7 +220,8 @@ def collect(module: types.ModuleType, reg: Registry) -> None:
             continue
         if hasattr(obj, "__skill_hook__"):
             h = obj.__skill_hook__
-            reg.hooks.setdefault(h["point"], []).append(Hook(h["point"], obj, h["order"], module.__name__, safety=h.get("safety", False)))
+            reg.hooks.setdefault(h["point"], []).append(Hook(h["point"], obj, h["order"], module.__name__, safety=h.get("safety", False),
+                                                        guest=h.get("guest", False)))
             reg.hooks[h["point"]].sort(key=lambda x: x.order)
         if not inspect.iscoroutinefunction(obj):
             continue

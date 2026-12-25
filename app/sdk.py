@@ -96,10 +96,11 @@ async def gallery_send_like(ctx, query: str, caption: str = "") -> str:
     return await media_send(ctx, kind="me", query=query, caption=caption)
 
 
-def people_note(ctx, about: int, text: str, name: str = "") -> str:
-    """Дописать в записную книжку персоны про человека/группу (memory/друзья.md, memory/группы.md), с датой."""
+def people_note(ctx, about: int, text: str, name: str = "", chat: int | None = None) -> str:
+    """Дописать в записную книжку персоны про человека/группу (memory/друзья.md, memory/группы.md), с датой.
+    chat — из какого чата это узнано (по умолчанию чат хода): в чужом чате видны только строки, записанные из него."""
     from core.people.notes import append_note
-    return append_note(ctx, about, text, name)
+    return append_note(ctx, about, text, name, chat=chat)
 
 
 def button(text: str, data: str, style: str | None = None) -> dict:
@@ -190,9 +191,9 @@ def module_on(ctx, module: str) -> bool:
     return ctx.engine.reg.is_on(module if module.startswith("core.") else f"core.{module}")
 
 
-def signal(_f=None, *, order: int = 100):
+def signal(_f=None, *, order: int = 100, guest: bool = False):
     """Сигнал к ходу v2 (то же, что @hook("signals")): вернуть строку-факт, список строк или None. Только «что
     случилось», без «ты должна» — как реагировать, решает реакции.md персоны."""
     def wrap(f):
-        return hook("signals", order=order)(f)
+        return hook("signals", order=order, guest=guest)(f)
     return wrap(_f) if _f else wrap

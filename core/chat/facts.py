@@ -35,14 +35,14 @@ def _clip(t: str, n: int = 90) -> str:
 def sent_media(ctx) -> list[str]:
     rows = ctx.db.conn.execute("SELECT ts, text FROM messages WHERE chat_id=? AND direction='out' AND ts>? ORDER BY ts",
                                (ctx.chat_id, time.time() - WINDOW_SENT)).fetchall()
-    tz = S.his_tz(ctx)
+    tz = ctx.their_tz
     return [f"{S.hm(tz, r['ts'])} {_clip(r['text'], 80)}" for r in rows if MEDIA.match(r["text"] or "")]
 
 
 def promises(ctx) -> list[str]:
     rows = ctx.db.conn.execute("SELECT ts, direction, text FROM messages WHERE chat_id=? AND ts>? AND text NOT LIKE '[%' "
                                "ORDER BY ts", (ctx.chat_id, time.time() - WINDOW_PROMISE)).fetchall()
-    tz = S.his_tz(ctx)
+    tz = ctx.their_tz
     now = clock()                       # часы персоны со сдвигом переигровки, как at() для пустой метки
     out = [f"{day_label(tz, r['ts'], now)} {S.hm(tz, r['ts'])} {'you' if r['direction'] == 'out' else 'them'}: «{_clip(r['text'])}»"
            for r in rows if PROMISE.search(r["text"] or "")]
@@ -53,8 +53,9 @@ def anchors_said(ctx, n: int = 40, limit: int = 3) -> list[str]:
     words = [w.lower() for w in ((ctx.cfg.get("style", {}) or {}).get("anchors") or []) if w]
     if not words:
         return []
-    rows = ctx.db.conn.execute("SELECT text FROM messages WHERE direction='out' AND text NOT LIKE '[%' "
-                               "ORDER BY ts DESC LIMIT ?", (n,)).fetchall()
+    here = (" AND chat_id=?", (ctx.chat_id,)) if ctx.is_foreign_chat else ("", ())   # other chats' topics stay there
+    rows = ctx.db.conn.execute("SELECT text FROM messages WHERE direction='out' AND text NOT LIKE '[%'" + here[0]
+                               + " ORDER BY ts DESC LIMIT ?", (*here[1], n)).fetchall()
     text = " ".join((r["text"] or "").lower() for r in rows)
     toks = re.findall(r"[\w']+", text)
 
@@ -71,7 +72,7 @@ def refusals(ctx, n: int = 14) -> int:
     return sum(1 for r in rows if r["direction"] == "out" and REFUSE.search(r["text"] or ""))
 
 
-@hook("notes", order=9)
+@hook("notes", order=9, guest=True)
 def turn_facts(ctx, topic):
     if ctx.service and not ctx.batch:
         return None

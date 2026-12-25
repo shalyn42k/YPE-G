@@ -38,7 +38,9 @@ def used_today(ctx) -> dict[str, int]:
     ps = phrases(ctx)
     if not ps:
         return {}
-    rows = ctx.db.conn.execute("SELECT text FROM messages WHERE direction='out' AND ts>?", (time.time() - DAY,)).fetchall()
+    here = (" AND chat_id=?", (ctx.chat_id,)) if ctx.is_foreign_chat else ("", ())   # other chats' words stay there
+    rows = ctx.db.conn.execute("SELECT text FROM messages WHERE direction='out' AND ts>?" + here[0],
+                               (time.time() - DAY, *here[1])).fetchall()
     texts = [_plain(ctx, r["text"]) for r in rows]
     return {p: n for p in ps if (n := sum(_key(p) in t for t in texts))}
 
@@ -47,7 +49,7 @@ def _limit(ctx) -> int:
     return int(ctx.cfg.get("style.catchphraseDaily") or 1)
 
 
-@hook("notes", order=14)
+@hook("notes", order=14, guest=True)
 def catchphrases_note(ctx, topic):
     worn = [p for p, n in used_today(ctx).items() if n >= _limit(ctx)]
     ctx.report["worn"] = worn

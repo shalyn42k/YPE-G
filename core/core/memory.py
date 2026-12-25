@@ -25,7 +25,7 @@ async def memory_search(ctx, query: Annotated[str, "what to recall: words from t
     return "\n".join(out)
 
 
-@hook("notes", order=10)
+@hook("notes", order=10, guest=True)
 def unsaid(ctx, topic):
     """Если пачку прервали — подсказать, что персона не договорила."""
     u = ctx.db.get(f"unsaid:{ctx.chat_id}")

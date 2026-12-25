@@ -29,7 +29,15 @@ def add(eng, chat, d, at, text="x", sender=None, **kw):
     return eng.db.add_message(chat, d, text, sender_id=sender if d == "in" else None, ts=at, **kw)
 
 
+def owners(eng, chat=PRIVATE):
+    """The stories are told by the owner's clock: that private chat is the owner's one."""
+    eng.cfg.data["owner"]["id"] = chat
+    return chat
+
+
 def ctx_for(eng, chat=PRIVATE, user=USER):
+    if chat > 0:
+        owners(eng, chat)
     return Ctx(eng, chat, "owner" if chat > 0 else "guest", user, [])
 
 
@@ -636,6 +644,8 @@ def batch_ctx(eng, at, text="x", chat=PRIVATE, user=USER, mid=900):
     """A context whose current batch is one message of his, already written to `messages` as the engine does it."""
     from app.channels.base import Incoming
     add(eng, chat, "in", at, text, user, tg_id=mid)
+    if chat > 0:
+        owners(eng, chat)
     return Ctx(eng, chat, "owner", user, [Incoming(chat_id=chat, sender_id=user, text=text, msg_id=mid, ts=at)])
 
 
@@ -899,7 +909,7 @@ def test_first_turn_of_the_day_has_no_first_today(tmp_path, monkeypatch):
     now = ts_of("2026-12-23T09:00:00+01:00")
     add(eng, PRIVATE, "in", now, "доброе", USER, tg_id=77)
     monkeypatch.setattr("app.timeutil.clock", lambda: now)
-    ctx = Ctx(eng, PRIVATE, "owner", USER, [msg(PRIVATE, "доброе", mid=77, ts=now)])
+    ctx = Ctx(eng, owners(eng), "owner", USER, [msg(PRIVATE, "доброе", mid=77, ts=now)])
     f = facts_of(eng, ctx)
     assert f["first_today"] is None and f["since_last_min"] is not None
 
@@ -940,7 +950,7 @@ def test_morning_after_a_night_talk_names_who_woke_whom(tmp_path, monkeypatch):
     now = ts_of("2026-12-23T21:03:00+01:00")
     add(eng, PRIVATE, "in", now, "g", USER, tg_id=90)
     monkeypatch.setattr("app.timeutil.clock", lambda: now)
-    ctx = Ctx(eng, PRIVATE, "owner", USER, [msg(PRIVATE, "g", mid=90, ts=now)])
+    ctx = Ctx(eng, owners(eng), "owner", USER, [msg(PRIVATE, "g", mid=90, ts=now)])
     f = facts_of(eng, ctx)
     assert (f["first_today"], f["first_today_ts"]) == ("them", ts_of("2026-12-23T00:14:00+01:00"))
     other = [t for k, t in timeline.lines(f) if not t.startswith("F1")]
@@ -956,7 +966,7 @@ def test_morning_without_a_night_break_has_no_extra_fact(tmp_path, monkeypatch):
     now = ts_of("2026-12-23T07:30:00+01:00")
     add(eng, PRIVATE, "in", now, "e", USER, tg_id=91)
     monkeypatch.setattr("app.timeutil.clock", lambda: now)
-    f = facts_of(eng, Ctx(eng, PRIVATE, "owner", USER, [msg(PRIVATE, "e", mid=91, ts=now)]))
+    f = facts_of(eng, Ctx(eng, owners(eng), "owner", USER, [msg(PRIVATE, "e", mid=91, ts=now)]))
     assert not [t for k, t in timeline.lines(f) if "07:22" in t and not t.startswith("F1")]
 
 
@@ -973,7 +983,7 @@ def test_a_day_longer_than_the_window_keeps_f1_and_f2(tmp_path, monkeypatch):
     now = base + (timeline.LOOKBACK + 40) * 60
     add(eng, PRIVATE, "in", now, "q", USER, tg_id=95)
     monkeypatch.setattr("app.timeutil.clock", lambda: now)
-    f = facts_of(eng, Ctx(eng, PRIVATE, "owner", USER, [msg(PRIVATE, "q", mid=95, ts=now)]))
+    f = facts_of(eng, Ctx(eng, owners(eng), "owner", USER, [msg(PRIVATE, "q", mid=95, ts=now)]))
     assert (f["first_today"], f["first_today_ts"]) == ("them", ts_of("2026-12-23T00:05:00+01:00"))
     assert f["first_after_gap"] == {"who": "them", "pause_min": 530} and f["resumed_ts"] == base
 
@@ -988,7 +998,7 @@ def test_a_daytime_break_is_not_the_night_break(tmp_path, monkeypatch):
     now = ts_of("2026-12-23T18:50:00+01:00")
     add(eng, PRIVATE, "in", now, "d", USER, tg_id=96)
     monkeypatch.setattr("app.timeutil.clock", lambda: now)
-    f = facts_of(eng, Ctx(eng, PRIVATE, "owner", USER, [msg(PRIVATE, "d", mid=96, ts=now)]))
+    f = facts_of(eng, Ctx(eng, owners(eng), "owner", USER, [msg(PRIVATE, "d", mid=96, ts=now)]))
     assert f["night_break"] is None and not [k for k, _ in timeline.lines(f) if k == "F3"]
 
 
@@ -1000,7 +1010,7 @@ def test_night_break_thresholds_are_settings(tmp_path, monkeypatch):
     now = ts_of("2026-12-23T07:30:00+01:00")
     add(eng, PRIVATE, "in", now, "e", USER, tg_id=92)
     monkeypatch.setattr("app.timeutil.clock", lambda: now)
-    f = facts_of(eng, Ctx(eng, PRIVATE, "owner", USER, [msg(PRIVATE, "e", mid=92, ts=now)]))
+    f = facts_of(eng, Ctx(eng, owners(eng), "owner", USER, [msg(PRIVATE, "e", mid=92, ts=now)]))
     assert f["night_break"] is None
 
 
@@ -1014,6 +1024,6 @@ def test_f1_after_a_night_talk_points_to_f3(tmp_path, monkeypatch):
     now = ts_of("2026-12-23T07:30:00+01:00")
     add(eng, PRIVATE, "in", now, "e", USER, tg_id=93)
     monkeypatch.setattr("app.timeutil.clock", lambda: now)
-    f = facts_of(eng, Ctx(eng, PRIVATE, "owner", USER, [msg(PRIVATE, "e", mid=93, ts=now)]))
+    f = facts_of(eng, Ctx(eng, owners(eng), "owner", USER, [msg(PRIVATE, "e", mid=93, ts=now)]))
     f1 = next(t for k, t in timeline.lines(f) if k == "F1")
     assert f1.endswith("00:14 — the tail of the night talk; the morning is F3"), f1

@@ -120,6 +120,7 @@ memory/    юмор.md  mood.md  life-log.md     — starting notes
 | `STYLE.ru.md`, `STYLE.en.md` | no | manner in one language; `STYLE.md` then holds only what is common | only the chat language's file is in the prompt |
 | `факты/*.md` | no | facts by topic, with `keys` | added when the topic comes up |
 | `правила/*.md` | no | behaviour by situation, with `when:` | always / by words / by flag |
+| `guest/` | recommended | the persona for everyone except the owner: its own `SOUL.md`, `IDENTITY.md`, `STYLE*.md`, `реакции.md`, `примеры.md`, `правила/`, `факты/` | in every chat that is not the owner's private one, groups too — **instead of** the files above |
 | `memory/*.md` | no | starting notes (humour, mood, small things of the day) | read and appended by the engine |
 
 What is always in the prompt is `persona.json → files` (default: IDENTITY, SOUL, USER, MEMORY, STYLE).
@@ -128,6 +129,14 @@ What is always in the prompt is `persona.json → files` (default: IDENTITY, SOU
 folder → `persona/` of enabled plugins. The bot writes only to `paths.state`, so the persona folder can be read-only
 (compose mounts `personas/` with `:ro`). Keep `paths.state` separate from the persona folder — the bot warns at start
 if they are the same. A persona file with the same path as a plugin's file overrides it.
+
+**`guest/`** — what other people meet. In a chat with anyone but the owner, and in every group, the files above are not
+read. Three are shared: `words.md` (recognition, never in the prompt), `scenarios.md` and `реплики.md` — lines of topics
+that `scenarios.md` lists without the tag `private`; so check that no such line tells something personal. Write in `guest/` the same character without the
+owner: who the persona is, how it talks to people, what it may say about the owner ("we are friends", no more) and the
+safety rules (no passwords, addresses, other people's secrets). Without `guest/SOUL.md` other people get only the name,
+age, city and vibe from `persona.json`, and the log has a warning. Changed `SOUL.md` — check whether `guest/SOUL.md` needs
+the same.
 
 **`факты/<topic>.md`**
 
@@ -252,7 +261,7 @@ changes here. Secrets (API keys, bot token, api_id/hash) — only in `.env`; the
 |---|---|
 | `persona` | persona id (`PERSONA=<id>` or `--persona` win) |
 | `owner` | `name`, `id` (Telegram id), `tz`, `city`; `langLevel` — your level in the chat languages (`{"en": "B2"}`) |
-| `people` | `trusted / guests / groups` — `{"<id>": {"name": "…"}}`; `open: true` — anyone may write (as a guest); `bots` — ids of bot accounts the channel cannot tell from people (userbots; the Bot API ones are dropped by the channel itself): the grudges plugin never records their words as an offence, and they do not count as someone ignoring the persona (default: none). A user-account bot without the Telegram bot flag is told from a person only by this list, which is empty by default |
+| `people` | `trusted / guests / groups` — `{"<id>": {"name": "…", "tz": "Europe/Warsaw"}}`; `tz` — this person's clock in their private chat (default: the persona's own clock; the owner's is never shown); `open: true` — anyone may write (as a guest); `bots` — ids of bot accounts the channel cannot tell from people (userbots; the Bot API ones are dropped by the channel itself): the grudges plugin never records their words as an offence, and they do not count as someone ignoring the persona (default: none). A user-account bot without the Telegram bot flag is told from a person only by this list, which is empty by default |
 | `telegram` | `mode`: `bot` (`BOT_TOKEN`) or `userbot`; `mentionRegex` for groups; `reactionAliases` — see below |
 | `account` | `formerNames` — what this account was called before; `thirdPerson` — words people use about the persona in the third person (whole words; the default has only genderless ones like "bot", "ai"; add your language's pronouns in `persona.json`) |
 | `models`, `providers`, `llm` | models by role, providers, limits |
@@ -330,7 +339,7 @@ plugins this one needs. `flags` — for persona rules (`when: <flag>`). Third-pa
 | Name | What |
 |---|---|
 | `tool(access="owner" \| "trusted" \| "guest" \| "group")` | a tool for the model; its docstring is the description |
-| `hook(point, order=…, safety=False)`, `every`, `daily` | a pipeline hook (`incoming`, `gate`, `flags`, `signals`, `outgoing`, `turn_done`, `joined`, `control`, `status`, `menu`, `menu_persona`, `panel`, `reach_weight`, `initiate_block` — `(ctx, chat, reason)` → a reason string closes the chat for her own first messages…), background jobs. A failed hook of the turn (not `status`, `menu`, `menu_persona`, `panel`, `reach_weight`, `initiate_block`) writes a `hook_error` event and counts as returning nothing; `safety=True` (only `gate` and `outgoing`) — if it fails, the turn stops or the reply is not sent |
+| `hook(point, order=…, safety=False, guest=False)`, `every`, `daily` | a pipeline hook (`incoming`, `gate`, `flags`, `signals`, `outgoing`, `turn_done`, `joined`, `control`, `status`, `menu`, `menu_persona`, `panel`, `reach_weight`, `initiate_block` — `(ctx, chat, reason)` → a reason string closes the chat for her own first messages…), background jobs. A failed hook of the turn (not `status`, `menu`, `menu_persona`, `panel`, `reach_weight`, `initiate_block`) writes a `hook_error` event and counts as returning nothing; `safety=True` (only `gate` and `outgoing`) — if it fails, the turn stops or the reply is not sent; `guest=True` (only `notes`, `signals`, `system`; also `@signal`) — the hook may speak in a chat that is not the owner's private one, otherwise it is skipped there |
 | `signal(order=…)` | a fact for turn v2 ("stage 3", "asleep until 9:00"); how to react is in the persona's `реакции.md` |
 | `Gate` | from a `gate` hook: stop the turn and optionally reply with a ready line |
 | `state`, `thoughts`, `examples`, `quoted` | persona state (sleep, busy, mood); the "brain" log; phrases from `примеры.md` |

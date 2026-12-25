@@ -135,7 +135,7 @@ def mine_hit(ctx, desc: str) -> tuple[str, int | None]:
     return "", None
 
 
-@hook("notes", order=7)
+@hook("notes", order=7, guest=True)
 def screenshot_of_me(ctx, topic):
     """Кинули скрин переписки самой персоны — неприятно, как любому человеку. И персона должна понимать, ЧЬЯ это
     переписка и что подпись к скрину («че она сама с собой общается») — про неё."""
@@ -144,7 +144,10 @@ def screenshot_of_me(ctx, topic):
         return None
     m, md = shot
     where = md.meta.get("mine_chat")
-    if where == ctx.chat_id:
+    hidden = ctx.is_foreign_chat and where != ctx.chat_id        # whose chat it is and her words there stay there
+    if hidden:
+        chat = "from another chat of yours"
+    elif where == ctx.chat_id:
         chat = "from this same chat"
     elif where and where < 0:
         chat = f"from the group «{ctx.cfg.who(where)}»"
@@ -157,8 +160,8 @@ def screenshot_of_me(ctx, topic):
     sender = "" if not ctx.is_group else f" {ctx.cfg.who(m.sender_id)} sent it, and everyone in the group sees it."
     cap = (f" Screenshot caption: «{' '.join(m.text.split())[:150]}» — it is about YOU and your messages there."
            if (m.text or "").strip() else "")
-    return ("[Someone sent you a SCREENSHOT OF YOUR chat: " + chat + " — it shows YOUR messages (for example «"
-            + md.meta["mine"] + "»)." + sender + cap +
+    return ("[Someone sent you a SCREENSHOT OF YOUR chat: " + chat + " — it shows YOUR messages"
+            + ("" if hidden else " (for example «" + md.meta["mine"] + "»)") + "." + sender + cap +
             " You know what was there — answer to the point of what was said about it, not past it. You may be stung "
             "that they screenshot you (like anyone), you may laugh at yourself if it really came out funny — in your own "
             "words, one or two lines. Do not repeat the same complaint if you already said it in this conversation.]")

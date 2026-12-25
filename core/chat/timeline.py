@@ -89,7 +89,7 @@ def facts(ctx) -> dict:
     """Time facts. "Before this message" (F1, F2) is counted over `old`, the rows before the current batch: the batch is
     already in `messages`, and without this the "first after the pause" would be the batch itself. Only
     `resumed_now_min` (the batch came after a pause) and F0 speak about the batch itself."""
-    tzh, tzm = ctx.cfg.get("owner.tz"), ctx.cfg.get("persona.tz")
+    tzh, tzm = ctx.their_tz, ctx.cfg.get("persona.tz")
     now = timeutil.clock()
     new = {m.msg_id for m in ctx.batch if m.msg_id}
     ref = min((m.ts for m in ctx.batch), default=now)           # what to compare with: the first new message, or now
@@ -154,14 +154,14 @@ def pause_marks(ctx) -> list[tuple[float, str]]:
     whole chat, the facts are per person. Only pauses inside the current session (after /new the old part is not
     marked). Where a mark stands in the history is decided by app/turn2.py: before the first record whose `history.ts`
     is not earlier than that time."""
-    tzh, gap = ctx.cfg.get("owner.tz"), gap_min(ctx) * 60
+    tzh, gap = ctx.their_tz, gap_min(ctx) * 60
     start = ctx.db.session_started(ctx.chat_id)
     rows = _rows(ctx, whole=True)
     return [(b["ts"], TIME_MARK.format(dur=fmt_dur(minutes(b["ts"] - a["ts"])), hm=timeutil.hm(tzh, b["ts"])))
             for a, b in zip(rows, rows[1:]) if b["ts"] - a["ts"] >= gap and b["ts"] >= start]
 
 
-@hook("notes", order=6)
+@hook("notes", order=6, guest=True)
 def time_facts(ctx, topic):
     """Say (v2 turn only): the clock and F0 — always. As a side effect puts the pause marks in the report
     (app/turn2.py places them in the history of both steps) and all lines F0-F3 (`time_lines`): F1-F3 are added to the

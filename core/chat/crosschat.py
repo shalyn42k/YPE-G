@@ -34,7 +34,7 @@ def _batch_text(ctx) -> str:
     return " ".join(m.text or "" for m in ctx.batch)
 
 
-@hook("notes", order=16)
+@hook("notes", order=16, guest=True)
 def group_dm_note(ctx, topic):
     """В группе: участники, с кем у персоны сейчас идёт личка."""
     if not ctx.is_group or not _on(ctx):
@@ -62,10 +62,10 @@ def group_dm_note(ctx, topic):
             "there. Do not retell the private chat in the group without need.\n" + "\n".join(out) + "]")
 
 
-@hook("notes", order=16)
+@hook("notes", order=16, guest=True)
 def dm_group_note(ctx, topic):
     """В личке (не с владельцем): что только что писали в общей группе."""
-    if ctx.is_group or ctx.is_owner or ctx.service or not _on(ctx) or ctx.chat_id <= 0:
+    if ctx.is_group or not ctx.is_foreign_chat or ctx.service or not _on(ctx) or ctx.chat_id <= 0:
         return None
     now = time.time()
     groups = [r[0] for r in ctx.db.conn.execute(
@@ -81,7 +81,7 @@ def dm_group_note(ctx, topic):
             "chat (for example, you were asked to stop) — take it into account:\n" + "\n".join(out[:2]) + "]")
 
 
-@hook("notes", order=16)
+@hook("notes", order=16, guest=True)
 def about_me_note(ctx, topic):
     """В группе о персоне говорят в третьем лице и старыми именами аккаунта."""
     if not ctx.is_group or not _on(ctx):

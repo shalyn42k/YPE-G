@@ -22,6 +22,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .channels.base import Channel, Incoming, Media
 from .config import Config
@@ -93,8 +94,33 @@ class Ctx:
         return self.engine.channel
 
     @property
+    def is_foreign_chat(self) -> bool:
+        """Not the owner's private chat: every other person and every group, the owner's presence in it changes nothing.
+        By chat_id, never by tier: Ctx.send and background tasks carry the owner's tier into other chats."""
+        return self.chat_id != self.cfg.owner_id
+
+    @property
     def persona(self) -> Persona:
-        return self.engine.persona
+        """The persona as this chat sees it (a foreign chat — the guest view)."""
+        return self.engine.persona_for(self.chat_id)
+
+    @property
+    def their_tz(self) -> str:
+        """Whose clock the turn's time is told by: the owner's in his private chat; elsewhere the person's
+        (people.<id>.tz), without a usable one — the persona's. The owner's hours never go to a foreign chat."""
+        if not self.is_foreign_chat:
+            return self.cfg.get("owner.tz")
+        if tz := self.cfg.person(self.chat_id).get("tz"):
+            try:
+                ZoneInfo(tz)
+                return tz
+            except (ValueError, ZoneInfoNotFoundError):
+                log.warning("people.%s.tz: unknown time zone %r", self.chat_id, tz)
+        return self.cfg.get("persona.tz")
+
+    def persona_for(self, chat_id: int) -> Persona:
+        """For a background task that has the owner's ctx and writes into another chat."""
+        return self.engine.persona_for(chat_id)
 
     @property
     def is_owner(self) -> bool:
@@ -159,7 +185,7 @@ async def _hook(ctx, h, *args, fail=None):
     try:
         return await _call(h.func, ctx, *args)
     except Exception as e:
-        log.exception("хук %s %s.%s", h.point, h.module, h.func.__name__)
+        log.exception("хук %s %s", h.point, h.name)
         try:                                             # запись события не должна сама уронить ход
             ctx.engine.db.event("hook_error", chat=ctx.chat_id, point=h.point, module=h.module, func=h.func.__name__,
                                 error=type(e).__name__, safety=h.safety)
@@ -263,6 +289,13 @@ class Engine:
             channel.on_control = self.on_control
         if hasattr(channel, "on_status"):
             channel.on_status = self.status
+
+    def persona_for(self, chat_id: int) -> Persona:
+        if chat_id == self.cfg.owner_id:
+            return self.persona
+        intro = "\n".join(f"{label}: {v}" for label, key in (("Name", "name"), ("Age", "age"), ("City", "city"),
+                          ("Vibe", "vibe")) if (v := self.cfg.get(f"persona.{key}")))
+        return self.persona.guest(intro)
 
     def lock(self, chat_id: int) -> asyncio.Lock:
         return self._locks.setdefault(chat_id, asyncio.Lock())
@@ -544,21 +577,21 @@ class Engine:
         ctx.report["flags"] = sorted(flags)
         notes: list[str] = []
         fired: list[str] = []                                     # для «мозга»: какие подсказки попали в ход
-        for h in self.reg.hooks_for("notes"):
+        for h in self.reg.hooks_for("notes", foreign=ctx.is_foreign_chat):
             n = await _hook(ctx, h, topic)
             if n:
                 notes.append(n)
-                fired.append(h.func.__name__)
-        rules = self.persona.situational(topic, flags)
+                fired.append(h.name)
+        rules = ctx.persona.situational(topic, flags)
         notes += rules
-        lore = self.persona.lore(topic)
+        lore = ctx.persona.lore(topic)
         ctx.report["notes"] = {"hooks": fired, "rules": len(rules), "lore": bool(lore)}
         if lore:
             notes.append("## What you know about yourself on this topic (факты/)\n" + lore)
         turn_msg = _prepend(user_msg, "[hidden notes for this turn — do not mention]\n" + "\n\n".join(notes) + "\n[/notes]")
 
-        system = [self.persona.stable()]
-        for h in self.reg.hooks_for("system"):
+        system = [ctx.persona.stable()]
+        for h in self.reg.hooks_for("system", foreign=ctx.is_foreign_chat):
             s = await _hook(ctx, h)
             if s:
                 system.append(s)
