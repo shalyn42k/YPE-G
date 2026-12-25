@@ -73,8 +73,8 @@ async def media_save(ctx, path: Annotated[str, "path to the file from an incomin
                                      "me — you are in the photo; other — the owner's personal; meme — a meme/funny; pic — just a cool picture/video"],
                      description: Annotated[str, "what is in the photo/video, 3–12 words"] = "") -> str:
     """Save a photo/video/gif for yourself. meme and pic go to your collection (described automatically): later memes
-    can be sent to anyone, pictures only to the owner. me and other — only from the chat with the owner. Call it
-    silently."""
+    can be sent to others (never one that somebody sent you privately), pictures only to the owner. me and other — only
+    from the chat with the owner. Call it silently."""
     if kind in ("me", "other") and (ctx.is_group or ctx.tier not in ("owner", "trusted")):
         return "Only memes and pictures here (kind meme / pic)."
     media_root = (runtime_dir(ctx.cfg) / "media").resolve()
@@ -124,8 +124,8 @@ async def media_send(ctx, kind: Annotated[Literal["me", "other", "meme", "pic", 
     A photo of yourself (me) — only if it matches what you just said about yourself: where you are, what you are doing,
     what you are wearing (said "I'm at the shop" — do not send a photo from bed). And not instead of answering their
     question. The same photo to this chat — at most once a day (unless they asked for exactly that one: then by id).
-    Memes — to anyone. Your photos, pictures and what the owner sent you — only in the owner's private chat: anywhere
-    else only kind meme works.
+    Memes — to others too, except what somebody sent you privately. Your photos, pictures and what the owner sent you —
+    only in the owner's private chat: anywhere else only kind meme works.
     A meme id is the number from a hint or the list (list with kind meme)."""
     return await send_media(ctx, kind, query, id, caption, list)
 

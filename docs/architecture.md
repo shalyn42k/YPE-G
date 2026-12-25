@@ -517,8 +517,10 @@ allowed (decision 39):
 - **The persona's photos** go to the owner's private chat only. The lock is in the channel: `send_file` and `forward`
   raise `PermissionError` elsewhere unless `what="meme"`, which only `memes.send_pic` passes, for a meme whose file is
   not one of her photos. In front of it: `media_send` takes only `kind="meme"`, `photo_take` is an owner tool that
-  refuses before the generator, the thought's form `photo` becomes `text`, and one line tells the model so. Memes,
-  stickers, gifs and voice messages go as before. Not covered: the "brain" log chat (`debug.thoughtsChat`).
+  refuses before the generator, the thought's form `photo` becomes `text`, and one line tells the model so. Stickers,
+  gifs and voice messages go as before. A meme goes there as a file, never as a forward: a forward names the group it
+  came from. 18+ memes and stickers follow the chat, not the sender's tier. Not covered: the "brain" log chat
+  (`debug.thoughtsChat`).
 
 Left open on purpose: the owner's name; what the owner writes in a shared group; the reason of `reach_out` (the owner
 asks "write to her…", the model picks the words); old replies in the history of the same chat.

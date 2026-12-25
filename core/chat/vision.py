@@ -131,7 +131,10 @@ def mine_hit(ctx, desc: str) -> tuple[str, int | None]:
             peer = [x for x in _loose(ctx.cfg.who(chat)).split() if len(x) >= 4]
             sure = sure or len(w) >= 5 or any(x in d for x in peer)
     if len(hits) >= 2 or (hits and (sure or (acc and acc in d))):
-        return " ".join(hits[0].split())[:120], max(set(chats), key=chats.count)
+        # the chat first, then the quote from that chat only: a line of another chat would get its mark and leak.
+        # A tie goes to the chat of the newest line.
+        where = max(chats, key=chats.count)
+        return " ".join(hits[chats.index(where)].split())[:120], where
     return "", None
 
 
@@ -143,7 +146,7 @@ def screenshot_of_me(ctx, topic):
     if not shot:
         return None
     m, md = shot
-    where = md.meta.get("mine_chat")
+    where = md.meta.get("mine_from")
     hidden = ctx.is_foreign_chat and where != ctx.chat_id        # whose chat it is and her words there stay there
     if hidden:
         chat = "from another chat of yours"
@@ -208,7 +211,7 @@ async def see(ctx, msg):
             hit, where = mine_hit(ctx, md.meta["description"])
             if hit:
                 md.meta["mine"] = hit
-                md.meta["mine_chat"] = where
+                md.meta["mine_from"] = where
         used["n"] += 1
         ctx.db.set("vision:day", used)
     return None

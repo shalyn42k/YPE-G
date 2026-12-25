@@ -467,7 +467,7 @@ def test_screenshot_of_another_chat_is_not_confirmed_or_quoted(tmp_path, frozen,
     from core.chat import vision
     eng, _ = world(tmp_path)
     ctx = fctx(eng, GUEST)
-    ctx.batch[0].media.append(Media("photo", meta={"mine": "herwords", "mine_chat": where}))
+    ctx.batch[0].media.append(Media("photo", meta={"mine": "herwords", "mine_from": where}))
     note = vision.screenshot_of_me(ctx, "")
     assert ("herwords" in note) is named and "Друг" not in note and "SCREENSHOT" in note
 
@@ -505,7 +505,7 @@ async def test_ordinary_samples_do_not_reach_others(tmp_path, frozen, turn):
 async def test_screenshot_quote_in_the_whole_request(tmp_path, frozen, turn, where, quoted):
     from app.channels.base import Media
     eng, _ = world(tmp_path, turn)
-    shot = Media("photo", meta={"description": "скрин чата", "mine": "herwords there", "mine_chat": where})
+    shot = Media("photo", meta={"description": "скрин чата", "mine": "herwords there", "mine_from": where})
     eng.db.add_message(GUEST, "in", "глянь", sender_id=GUEST, ts=T - 5, tg_id=5, media=[{"kind": "photo", "meta": shot.meta}])
     await eng.reply([msg(GUEST, "глянь", mid=5, media=[shot])])
     assert "SCREENSHOT" in asked(eng) and ("herwords there" in asked(eng)) is quoted
@@ -560,5 +560,37 @@ def test_owner_digest_still_quotes_her_words_from_a_screenshot(tmp_path, frozen)
     from core.people import guests
     eng, _ = world(tmp_path)
     eng.db.add_message(GUEST, "in", "глянь", sender_id=GUEST, ts=T - 60, tg_id=77, media=[
-        {"kind": "photo", "meta": {"description": "скрин", "mine": "herwords", "mine_chat": OTHER}}])
+        {"kind": "photo", "meta": {"description": "скрин", "mine": "herwords", "mine_from": OTHER}}])
     assert "herwords" in guests.digest(Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "что нового у людей?")]), "")
+
+
+async def test_quote_from_a_screenshot_is_taken_from_the_chat_it_is_marked_with(tmp_path, frozen):
+    """Two of her lines from this chat and a fresher look-alike from the owner's: the guest must not get the owner's one."""
+    from core.chat import vision
+    eng, _ = world(tmp_path)
+    for i, (chat, text) in enumerate(((GUEST, "купила сегодня зелёный чайник"), (GUEST, "завтра поеду смотреть велосипед"),
+                                      (OWNER, "очень скучаю по нашему морю"))):
+        eng.db.add_message(chat, "out", text, ts=T - 100 + i, tg_id=8100 + i)
+    desc = "Переписка: купила сегодня зелёный чайник, завтра поеду смотреть велосипед, очень скучаю по нашему морю"
+    quote, where = vision.mine_hit(fctx(eng, GUEST), desc)
+    assert where == GUEST and "морю" not in quote and "велосипед" in quote
+
+
+def test_old_quote_marks_are_not_trusted():
+    from app.render import media_text
+    old = [{"kind": "photo", "meta": {"description": "скрин", "mine": "herwords", "mine_chat": GUEST}}]
+    new = [{"kind": "photo", "meta": {"description": "скрин", "mine": "herwords", "mine_from": GUEST}}]
+    assert "herwords" not in media_text(old, GUEST, OWNER) and "herwords" in media_text(old, OWNER, OWNER)
+    assert "herwords" in media_text(new, GUEST, OWNER) and "herwords" not in media_text(new, OTHER, OWNER)
+
+
+def test_adult_pictures_and_stickers_follow_the_chat_not_the_tier(tmp_path, frozen):
+    """A background task carries the owner's tier into another person's chat."""
+    from core.chat import memes, stickers
+    eng, _ = world(tmp_path)
+    eng.cfg.data.setdefault("behavior", {}).setdefault("media", {})["nsfwStickers"] = True
+    eng.cfg.data.setdefault("persona", {})["age"] = 20
+    for f in (memes.nsfw_ok, stickers.nsfw_ok):
+        assert f(Ctx(eng, OWNER, "owner", OWNER, [])), f.__module__
+        for chat in (GUEST, GROUP):
+            assert not f(Ctx(eng, chat, "owner", OWNER, [])), (f.__module__, chat)

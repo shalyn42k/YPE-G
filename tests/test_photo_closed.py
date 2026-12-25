@@ -173,15 +173,19 @@ async def test_media_send_takes_only_memes_from_a_foreign_chat(tmp_path, chat, k
     assert out_of(ch) == ([], []) and statuses == [] and not ctx.report.get("after_text")
 
 
-@pytest.mark.parametrize("chat", FOREIGN)
-async def test_meme_goes_as_file_and_as_forward(tmp_path, chat):
+@pytest.mark.parametrize("chat", [*FOREIGN, OWNER])
+async def test_meme_is_forwarded_to_the_owner_only(tmp_path, chat):
+    """A forward shows the group it came from and a person in it: a foreign chat gets the file and no name."""
     eng, ch = make(tmp_path, extra={"behavior": {"memes": {"forward": 1}}})
     shelf(tmp_path, eng)
     pic(tmp_path, eng, 1)
     pic(tmp_path, eng, 3, msg=42)
-    assert (await gallery.media_send(who(eng, chat), kind="meme", id="1")).startswith("Sent")
-    assert (await gallery.media_send(who(eng, chat), kind="meme", id="3")).startswith("Sent (forwarded")
-    assert [f[0] for f in ch.files] == [chat] and ch.forwards == [(chat, -888, 42)]
+    assert (await gallery.media_send(who(eng, chat), kind="meme", id="1")).startswith("Sent (sent)")
+    out = await gallery.media_send(who(eng, chat), kind="meme", id="3")
+    if chat == OWNER:
+        assert out.startswith("Sent (forwarded") and ch.forwards == [(chat, -888, 42)] and len(ch.files) == 1
+    else:
+        assert out.startswith("Sent (sent)") and out_of(ch)[1] == [] and [f[0] for f in ch.files] == [chat, chat]
 
 
 @pytest.mark.parametrize("trick", ["picture", "in_gallery", "in_folders", "symlink", "listed_item"])

@@ -89,7 +89,9 @@ Telegram, models, keys — is in `settings.json`, not in the persona folder. The
 makes a persona unique lives in its folder, the code only holds mechanics.
 
 Examples: `personas/max` — the full file set; `personas/mai` — two languages (`STYLE.ru.md` / `STYLE.en.md`),
-real replies in `реплики.md`, scene sections in `реакции.md`. Check a folder: `python -m tools.builder check <folder>`.
+real replies in `реплики.md`, scene sections in `реакции.md`; both have `guest/`. Check a folder:
+`python -m tools.builder check <folder>`. The check also looks at `guest/` (below); the builder never creates that folder
+itself — material from a private chat must not get there.
 Three ways to start: copy an example; build a draft from your own Telegram chat export (menu → 🎭 Persona →
 🛠 Build from chat export, or `python -m tools.builder build <export> --who "<name>"`); or answer the
 [questionnaire](#questionnaire). A persona based on a real person's messages — only with that person's consent.
@@ -135,7 +137,10 @@ read. The only exception is `words.md` (recognition, never in the prompt). `ре
 real lines from the owner's chat. Samples for others go to `guest/реплики.md`, in the same format. Write in `guest/` the same character without the
 owner: who the persona is, how it talks to people, what it may say about the owner ("we are friends", no more) and the
 safety rules (no passwords, addresses, other people's secrets). Without `guest/SOUL.md` other people get only the name,
-age, city and vibe from `persona.json`, and the log has a warning. Changed `SOUL.md` — check whether `guest/SOUL.md` needs
+age, city and vibe from `persona.json`, and the log has a warning. `builder check` warns about the missing file, applies
+the usual `keys` / `when` / length rules to `guest/факты/` and `guest/правила/`, and flags a line in `guest/` that repeats
+5 or more words in a row from `USER.md`, `MEMORY.md`, `факты/мы.md`, `правила/отношения.md` or the ordinary `реплики.md`
+(the file and the count, without the line). Changed `SOUL.md` — check whether `guest/SOUL.md` needs
 the same.
 
 **`факты/<topic>.md`**

@@ -30,8 +30,9 @@ def media_text(media, chat: int | None = None, owner: int | None = None) -> str:
             desc = " ".join(x for x in (meta.get("emoji"), meta.get("description")) if x)
             out.append(f"[стикер {desc}]" if desc else "[стикер]")
         elif meta.get("description"):
-            # her words from another chat are quoted only to the owner; without `chat` — to nobody
-            quote = chat is not None and (chat == owner or meta.get("mine_chat") == chat)
+            # her words from another chat are quoted only to the owner; without `chat` — to nobody. The key was mine_chat
+            # before 0.5.5: that mark could name one chat and carry a line of another, so old records are not trusted
+            quote = chat is not None and (chat == owner or meta.get("mine_from") == chat)
             mine = " — ⚠ YOUR OWN MESSAGES ARE ON THIS SCREENSHOT" if meta.get("mine") else ""
             mine += f": «{meta['mine']}»" if mine and quote else ""
             out.append(f"[{name}: {meta['description']}{mine}]")

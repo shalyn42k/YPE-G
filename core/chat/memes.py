@@ -196,7 +196,7 @@ def candidates(ctx, query: str, memes: bool, chat_id: int, allow_nsfw: bool) -> 
 
 def nsfw_ok(ctx) -> bool:
     """18+ картинки и мемы — только владельцу в личку и только если персоне есть 18."""
-    return ctx.is_owner and not ctx.is_group and not S.minor(ctx)
+    return not ctx.is_foreign_chat and not S.minor(ctx)
 
 
 def _is_meme_file(ctx, row) -> bool:
@@ -239,8 +239,9 @@ async def send_pic(ctx, query: str, memes: bool, pid: int = 0, caption: str = ""
     sent = None
     await ctx.act("upload_photo", random.uniform(2, 5))
     # forward straight from where the persona saw it — only from a channel or group: forwarding from a private chat would show
-    # someone's private message and account to another person
-    if r["source_chat"] and r["source_chat"] < 0 and r["source_msg"] and random.random() < fwd:
+    # someone's private message and account to another person. To a foreign chat — always as a file: a forward (and «from …»)
+    # names the owner's group or a person in it
+    if not ctx.is_foreign_chat and r["source_chat"] and r["source_chat"] < 0 and r["source_msg"] and random.random() < fwd:
         try:
             sent = await ctx.channel.forward(ctx.chat_id, r["source_msg"], r["source_chat"], what=what)
             how = f"forwarded from «{ctx.cfg.who(r['source_chat'])}»"
