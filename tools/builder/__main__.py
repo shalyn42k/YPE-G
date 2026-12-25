@@ -241,6 +241,7 @@ def main():
         p = write_persona(res, out)
         (out / "stats.json").write_text(json.dumps({"stats": res["stats"], "config": config_hints(res["stats"])}, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"готово: {p} · кусков {res['chunks']}, фактов-сырых {res['raw_facts']}, вызовов модели {b.calls}, токенов ~{b.tokens}")
+        print("для других людей заведите guest/ (сборщик её не создаёт) — как: docs/setup.md, раздел guest/")
         return
     if a.cmd == "who" or not a.who:
         for name, n in speakers(msgs):

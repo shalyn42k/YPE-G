@@ -38,7 +38,7 @@ def nsfw_ok(ctx) -> bool:
     """Откровенные стикеры: только владельцу в личку, если персоне это разрешено (behavior.media.nsfwStickers), и не
     младше 18."""
     from core.life import state as S
-    return bool(ctx.cfg.get("behavior.media.nsfwStickers", False)) and ctx.is_owner and not ctx.is_group and not S.minor(ctx)
+    return bool(ctx.cfg.get("behavior.media.nsfwStickers", False)) and not ctx.is_foreign_chat and not S.minor(ctx)
 
 
 def catalog(ctx) -> dict:

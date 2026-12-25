@@ -535,7 +535,7 @@ async def test_guest_cannot_get_owner_media(tmp_path):
     from core.chat import gallery
     eng.db.set("gallery", {"items": [{"id": "g1", "file": "/nope", "ext": ".jpg", "size": 1, "kind": "other", "description": "его кот"}]})
     c = Ctx(eng, STRANGER, "guest", STRANGER, [])
-    assert "not shown to others" in await gallery.media_send(c, kind="other")
+    assert "NOTHING was sent" in await gallery.media_send(c, kind="other")
     assert "его кот" not in await gallery.media_send(c, list=True)
 
 
@@ -552,7 +552,7 @@ MEME_CHAT = -888
 
 async def test_memes_collect_describe_send(tmp_path):
     eng, ch = make(tmp_path, [ChatResult('{"meme": true, "description": "кот в очках за ноутбуком", "text": "когда дедлайн завтра", '
-                                         '"joke": "паника перед дедлайном", "tags": "работа, дедлайн, паника, учёба", "nsfw": false}', [], "x:y")],
+                                         '"joke": "паника перед дедлайном", "tags": "работа, дедлайн, паника, учёба", "nsfw": false, "for_anyone": true}', [], "x:y")],
                    extra={**OPEN, "behavior": {"memes": {"chats": [MEME_CHAT], "forward": 0}}})
     from core.chat import memes, gallery
     img = tmp_path / "in.jpg"
@@ -855,7 +855,7 @@ async def test_goodbye_sets_sleep_and_group_knows(tmp_path, monkeypatch):
     assert S.asleep(eng.db)
     g = Ctx(eng, GROUP, "guest", GUEST, [msg(GROUP, "ты где", sender=GUEST)])
     note = now.now_everywhere(g, "")
-    assert "you are asleep" in note and "покойной тебе" in note
+    assert "you are asleep" in note and "покойной тебе" not in note          # her words to the owner stay with him
 
 
 async def test_journal_shared_across_chats(tmp_path):
@@ -2179,6 +2179,34 @@ def test_parrot_first_bubble_dropped(tmp_path):
     assert no_parrot(c("ты помнишь что я говорил"), "помню\n\nпро четверг") == "помню\n\nпро четверг"
 
 
+def test_parrot_keeps_an_answer_to_his_question(tmp_path):
+    """An answer to his yes/no question in his own words («so you bought it?» → «yes, I bought it» + more bubbles) — the
+    first bubble is the answer, not an echo; cutting it leaves the reply without its point. Echoes stay cut (guard below)."""
+    from core.core.filters import no_parrot
+    eng, ch = make(tmp_path)
+    c = lambda t: Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, t)])
+    assert no_parrot(c("так ты купила билеты?"), "да купила\n\nна вечерний сеанс") == "да купила\n\nна вечерний сеанс"
+    assert no_parrot(c("ну что, доделала отчёт?"), "Доделала\n\nеле успела к обеду") == "Доделала\n\nеле успела к обеду"
+
+
+def test_parrot_still_cuts_counter_question_and_mocking_echo(tmp_path):
+    """Guard for the 0.5.5 change: his words as a counter-question or a mocking retell stay cut."""
+    from core.core.filters import no_parrot
+    eng, ch = make(tmp_path)
+    c = lambda t: Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, t)])
+    assert no_parrot(c("ты вредная"), "я вредная?\n\nна себя посмотри") == "на себя посмотри"
+    assert no_parrot(c("ну я опоздал"), "опоздал он\n\nя уже ушла") == "я уже ушла"
+
+
+def test_parrot_one_word_of_another_form_is_an_answer(tmp_path):
+    from core.core.filters import no_parrot
+    eng, ch = make(tmp_path)
+    c = lambda t: Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, t)])
+    assert no_parrot(c("напомни мне про врача"), "напомню\n\nа ты точно запишешься") == "напомню\n\nа ты точно запишешься"
+    assert no_parrot(c("хочу больше"), "Больше значит\n\nтогда держись") == "тогда держись"          # guard: two words — as before
+    assert no_parrot(c("я устал"), "устал\n\nиди ляг") == "иди ляг"                                   # the very same word is an echo
+
+
 def test_emoji_repeat_capped(tmp_path):
     """style.chat.emojiRepeat: одно эмодзи не чаще N раз на последние сообщения персоны; нет ключа — не трогаем."""
     from core.core.filters import emoji_repeat
@@ -2264,8 +2292,8 @@ async def test_grudge_ignored_in_dm_but_writes_in_group(tmp_path, monkeypatch):
     eng.db.add_message(GROUP, "in", m.text, tg_id=50, sender_id=OWNER, ts=m.ts)
     await eng.reply([m])
     assert ch.sent and ch.sent[0][0] == GROUP
-    assert "has not answered you in private" in str(eng.llm.reqs[0].messages[-1])
-    assert "подкалываю при всех" in str(eng.llm.reqs[0].messages[-1])          # манера — из реакции.md персоны, не из кода
+    assert "has not answered you in private" not in str(eng.llm.reqs[0].messages[-1])   # a group is a foreign chat:
+    assert "подкалываю при всех" not in str(eng.llm.reqs[0].messages[-1])              # grudge_* stays with the owner
     # личка: пауза «2 без ответа» (~9 ч) ещё не прошла, но собеседник пишет в группе — персона пишет сейчас
     monkeypatch.setattr("core.life.state.quiet_now", lambda ctx: False)
     eng.db.set("proactive", {"day": __import__("core.life.state", fromlist=["x"]).day("Europe/Warsaw"), "mood": "обычный",
@@ -2685,17 +2713,20 @@ def test_owner_lang_level_note(tmp_path):
 
 
 def test_screenshot_note_says_whose_chat_and_caption(tmp_path):
-    """Скрин лички персоны кинули в группу с подписью — персона знает, с кем эта переписка и что подпись про персону."""
+    """Скрин лички персоны кинули в группу с подписью — персона знает, что переписка её и подпись про неё; с кем она, в
+    чужом чате не говорится (docs/architecture.md §9), в личке владельца — говорится."""
     eng, ch = make(tmp_path, [], extra=OPEN)
     from core.chat import vision
     eng.db.add_message(GUEST, "out", "по идее должна уметь делать красиво")
     hit, where = vision.mine_hit(Ctx(eng, GROUP, "trusted", OWNER, []),
                                  "Скриншот: девушка пишет «по идее должна уметь делать красиво»")
     assert hit and where == GUEST
-    shot = Media("photo", meta={"description": "скрин", "mine": hit, "mine_chat": where})
+    shot = Media("photo", meta={"description": "скрин", "mine": hit, "mine_from": where})
     c = Ctx(eng, GROUP, "trusted", OWNER, [msg(GROUP, "Че она сама с собой общается", sender=OWNER, mid=5, media=[shot])])
     note = vision.screenshot_of_me(c, "")
-    assert "private chat with Петя" in note and "сама с собой" in note and "about YOU" in note and "everyone in the group" in note
+    assert "Петя" not in note and "сама с собой" in note and "about YOU" in note and "everyone in the group" in note
+    own = vision.screenshot_of_me(Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "глянь", media=[shot])]), "")
+    assert "private chat with Петя" in own and hit in own
 
 
 def test_crosschat_group_sees_dm_and_dm_sees_group(tmp_path):
@@ -2708,7 +2739,7 @@ def test_crosschat_group_sees_dm_and_dm_sees_group(tmp_path):
     eng.db.add_message(OWNER, "in", "секрет владельца", sender_id=OWNER)
     g = Ctx(eng, GROUP, "trusted", OWNER, [msg(GROUP, "завязывайте", sender=OWNER, mid=3)])
     n = crosschat.group_dm_note(g, "")
-    assert "Петя" in n and "профи конспирации" in n and "секрет владельца" not in n   # личка владельца — не сюда
+    assert "Петя" in n and "конспирации" not in n and "тайное" not in n and "секрет владельца" not in n   # строки лички в группу не идут; личка владельца — не сюда
     d = Ctx(eng, GUEST, "guest", GUEST, [msg(GUEST, "ну чё", sender=GUEST, mid=4)])
     assert "невменяемая" in crosschat.dm_group_note(d, "")
     assert crosschat.dm_group_note(Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "чё")]), "") is None
@@ -2779,7 +2810,8 @@ async def test_sim_busy_catch_up(tmp_path):
     """Прогон: занятость придержала сообщения собеседника — «время прошло», персона отвечает на накопленное (как задача busy_pending)."""
     from tools.builder import sim
     eng, ch = make(tmp_path, [ChatResult("сорян, на паре была", [], "x:y")])
-    eng.db.set("busy", {"until": time.time() + 3600, "why": "пара", "pending": True, "nextReplyAt": time.time() + 900})
+    eng.db.add_message(OWNER, "in", "ты где", tg_id=3, sender_id=OWNER, ts=time.time() - 300)   # придержанное лежит в messages
+    eng.db.set("busy", {"until": time.time() + 3600, "why": "пара", "pending": True, "nextReplyAt": time.time() + 900, "held": [{"id": 3, "ts": time.time() - 300}]})
     await sim._time_passes(eng, OWNER)
     assert [t for _, t in ch.sent] == ["сорян, на паре была"] and not eng.db.get("busy").get("pending")
 
@@ -2939,7 +2971,7 @@ async def test_same_photo_not_twice_a_day_in_chat(tmp_path):
     assert "already sent" in await media_send(c, kind="me")
     assert "Sent" in await media_send(c, id="b")
     g = Ctx(eng, GUEST, "trusted", GUEST, [msg(GUEST, "фотку")])
-    assert "Sent" in await media_send(g, kind="me")                       # в другой чат — своя сутки
+    assert "NOTHING was sent" in await media_send(g, kind="me")           # в чужой чат фото персоны не уходят
 
 
 async def test_lang_switches_on_short_russian_burst(tmp_path):
@@ -3802,7 +3834,7 @@ def test_editor_keeps_answers_to_his_question_and_wake_note_no_blame(monkeypatch
     class DB(dict):
         def get(self, k, d=None):
             return dict.get(self, k, d)
-    ctx = SimpleNamespace(db=DB({"sleep:woke:1": 1000.0}), chat_id=1, cfg=SimpleNamespace(get=lambda k, d=None: d))
+    ctx = SimpleNamespace(db=DB({"sleep:woke:1": 1000.0}), chat_id=1, is_foreign_chat=False, cfg=SimpleNamespace(get=lambda k, d=None: d))
     monkeypatch.setattr(sleep.S, "her_tz", lambda c: "UTC")
     n = sleep.woke_note(ctx, "")
     assert "not them being silent" in n and "Answer what they asked" in n
@@ -4317,15 +4349,17 @@ async def test_uncapped_service_turn_passes_the_unanswered_limit(tmp_path):
     assert await c.say("напиши ему", uncapped=True) == ["ну ты и спишь"]
 
 
-def test_replicas_unknown_topic_private_for_guests(tmp_path):
-    """Тема, которой нет в scenarios.md (и реплики без темы), — личная: в чужой чат как образец не уходит."""
+def test_replicas_of_ordinary_file_never_go_to_guests(tmp_path):
+    """Обычный реплики.md — только владельцу; остальным образцы берутся из guest/реплики.md."""
     from core.chat import replicas
     eng, ch = make(tmp_path)
     (tmp_path / "persona" / "реплики.md").write_text(
         "- он: эй → она: без темы\n## день\n- он: как дела → она: норм\n## наше\n- он: помнишь → она: ещё бы\n")
     (tmp_path / "persona" / "scenarios.md").write_text("## день\nдень\n")
+    (tmp_path / "persona" / "guest").mkdir()
+    (tmp_path / "persona" / "guest" / "реплики.md").write_text("## гостям\n- он: как дела → она: сойдёт\n")
     guest = Ctx(eng, GROUP, "guest", 555, [msg(GROUP, "как дела", sender=555)])
-    assert {i["topic"] for i in replicas.pick(guest, "как дела")} == {"день"}
+    assert {i["topic"] for i in replicas.pick(guest, "как дела")} == {"гостям"}
     owner = Ctx(eng, OWNER, "owner", OWNER, [msg(OWNER, "как дела")])
     assert {i["topic"] for i in replicas.pick(owner, "как дела")} == {"", "день", "наше"}
 

@@ -12,7 +12,7 @@ def _get(md, key, default=None):
     return md.get(key, default) if isinstance(md, dict) else getattr(md, key, default)
 
 
-def media_text(media) -> str:
+def media_text(media, chat: int | None = None, owner: int | None = None) -> str:
     """Вложения словами: «[гифка: кот падает со стола]», «[голосовое, расшифровка: …]»."""
     if isinstance(media, str):
         try:
@@ -30,7 +30,11 @@ def media_text(media) -> str:
             desc = " ".join(x for x in (meta.get("emoji"), meta.get("description")) if x)
             out.append(f"[стикер {desc}]" if desc else "[стикер]")
         elif meta.get("description"):
-            mine = f" — ⚠ YOUR OWN MESSAGES ARE ON THIS SCREENSHOT: «{meta['mine']}»" if meta.get("mine") else ""
+            # her words from another chat are quoted only to the owner; without `chat` — to nobody. The key was mine_chat
+            # before 0.5.5: that mark could name one chat and carry a line of another, so old records are not trusted
+            quote = chat is not None and (chat == owner or meta.get("mine_from") == chat)
+            mine = " — ⚠ YOUR OWN MESSAGES ARE ON THIS SCREENSHOT" if meta.get("mine") else ""
+            mine += f": «{meta['mine']}»" if mine and quote else ""
             out.append(f"[{name}: {meta['description']}{mine}]")
         else:
             out.append(f"[{name}]")
@@ -51,7 +55,7 @@ def reply_text(db, cfg, chat_id: int, reply_to: int | None) -> str:
     if not r:
         return "(replying to a message above)"
     who = "you" if r["direction"] == "out" else short(cfg.who(r["sender_id"] or 0))
-    body = " ".join(((r["text"] or "") + " " + media_text(r["media"])).split())[:60]
+    body = " ".join(((r["text"] or "") + " " + media_text(r["media"], chat_id, cfg.owner_id)).split())[:60]
     return f"(replying to {who}: «{body}»)"
 
 
@@ -126,5 +130,5 @@ def row_line(db, cfg, row, me: str = "you", me_id: int | None = None) -> str:
     who = me if mine else owner_mark(cfg, row["chat_id"], row["sender_id"], short(cfg.who(row["sender_id"] or 0)))
     to = "" if mine else addressee(db, cfg, row, me_id)
     rep = reply_text(db, cfg, row["chat_id"], row["reply_to"])
-    body = " ".join(((row["text"] or "") + " " + media_text(row["media"])).split())
+    body = " ".join(((row["text"] or "") + " " + media_text(row["media"], row["chat_id"], cfg.owner_id)).split())
     return f"{who}{' → ' + to if to else ''}{' ' + rep if rep else ''}: {body[:400]}"

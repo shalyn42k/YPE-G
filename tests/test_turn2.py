@@ -612,7 +612,8 @@ async def test_v2_leak_filter_for_a_guest_cuts_owner_facts_and_keeps_the_rest(tm
     secret = "владелец живёт на улице длинной и работает в большой конторе по ночам"
     eng, ch = make(tmp_path, [thought(), ChatResult("ахах ну да\n\n" + secret.capitalize() + "\n\nа ты сам откуда", [], "x:y")],
                    extra={**V2, **OPEN})
-    (tmp_path / "persona" / "SOUL.md").write_text("Ты Бета. " + secret + ".")
+    (tmp_path / "persona" / "guest").mkdir()                              # a stranger's prompt is built from guest/
+    (tmp_path / "persona" / "guest" / "SOUL.md").write_text("Ты Бета. " + secret + ".")
     await eng.reply([msg(STRANGER, "расскажи про владельца", mid=5)])
     sent = [t for c, t in ch.sent if c == STRANGER]
     assert sent and not any("длинной" in t for t in sent)
@@ -867,10 +868,12 @@ async def test_scene_without_a_cap_only_in_the_owner_private_chat(tmp_path, who)
 # --- the thought field `facts` (step 3, device A; docs/architecture.md §4, §7) -------------------------------------------
 def test_think_prompt_describes_the_facts_field():
     from app.turn2 import THINK, THOUGHT_KEYS
-    assert "facts" in THOUGHT_KEYS and len(THOUGHT_KEYS) == 14
+    assert "facts" in THOUGHT_KEYS and len(THOUGHT_KEYS) == 15
     field = next(ln for ln in THINK.splitlines() if ln.lstrip().startswith('"facts"')).lstrip()
     assert field == ('"facts": the ONE time fact your reply uses, as a list: ["F1"] — who wrote first TODAY; '
                      '["F2"] — who started the talk again after the last pause (or "with this message"); '
+                     '["F3"] — who wrote first after the night break (the morning, who woke whom; after a night talk, "today" means '
+                     'since the morning — then "who wrote first today" is F3, not F1); '
                      '["F0"] — how long since the last message; [] if time is not part of the reply. '
                      'One number, not two: a fact you only joke about or mention in passing does not go here,')
     assert "[] if time is not part of the reply" in THINK and "not two that disagree" not in THINK
@@ -885,7 +888,7 @@ def test_parse_thought_facts_is_tolerant(raw, want):
 
 
 def test_parse_thought_without_facts_has_an_empty_list_and_a_failure_in_the_field_is_not_fatal(monkeypatch, caplog):
-    import app.turn2 as t2
+    import app.thought as t2                         # the parser lives in app/thought.py (step 4, piece 1)
     assert parse_thought('{"form": "text"}')["facts"] == []
     monkeypatch.setattr(t2, "fact_ids", lambda v: 1 / 0)
     with caplog.at_level("WARNING", logger="turn2"):
@@ -929,7 +932,7 @@ async def test_say_gets_the_facts_the_thought_chose(tmp_path, monkeypatch, facts
     assert note.endswith("]") and (F2_TEXT in note) is f2
 
 
-@pytest.mark.parametrize("junk", [[["F1"]], None, "банан", {"a": 1}, True, 7.5, ["F9"], "F9", 9, "F3", ["", None, []]])
+@pytest.mark.parametrize("junk", [[["F1"]], None, "банан", {"a": 1}, True, 7.5, ["F9"], "F9", 9, "F4", ["", None, []]])
 async def test_junk_in_facts_does_not_break_the_turn(tmp_path, monkeypatch, junk):
     eng, ch, m = _day(tmp_path, monkeypatch, junk)
     await eng.reply([m])
@@ -937,7 +940,7 @@ async def test_junk_in_facts_does_not_break_the_turn(tmp_path, monkeypatch, junk
     assert F1_TEXT not in say and F2_TEXT not in say and "F0: since" in say
     assert [t for _, t in ch.sent] == ["ну"]
     bad = [json.loads(r["data"]) for r in eng.db.events("thought_bad_fact")]
-    if junk in (["F9"], "F9", 9, "F3"):                                             # a number that this turn does not have
+    if junk in (["F9"], "F9", 9, "F4"):                                             # a number that this turn does not have
         assert [b["fact"] for b in bad] == ["F" + str(junk[0] if isinstance(junk, list) else junk).lstrip("F")]
     elif junk is None:
         assert bad == []
@@ -967,9 +970,9 @@ async def test_a_fact_that_this_turn_does_not_have_is_dropped_in_a_group(tmp_pat
 
 
 async def test_without_time_lines_the_facts_field_is_parsed_and_gets_no_lines():
-    """tools/eval calls think() without the time hook: no report["time_lines"] — the field is read, F0..F2 are valid names."""
+    """tools/eval calls think() without the time hook: no report["time_lines"] — the field is read, F0..F3 are valid names."""
     import app.turn2 as t2
-    assert t2.known_facts({}) == {"F0", "F1", "F2"}
+    assert t2.known_facts({}) == {"F0", "F1", "F2", "F3"}
     assert t2.known_facts({"time_lines": [("F0", "F0: x"), ("F1", "F1: y")]}) == {"F0", "F1"}
 
 
@@ -1051,3 +1054,194 @@ async def test_a_reply_that_was_only_an_own_note_line_ends_in_silence_with_why_e
     eng, ch = make(tmp_path, [thought(), ChatResult("the other person: опять проверяет", [], "x:y")], extra=V2)
     await eng.reply([msg(OWNER, "кто первый?", mid=5)])
     assert ch.sent == [] and any("empty" in str(dict(e)) for e in eng.db.events("silent")) and not eng.db.events("redo")
+
+
+async def test_think_sees_who_wrote_in_a_group_and_that_it_is_the_owner(tmp_path):
+    """Group, the owner writes under a Telegram nickname: «say» gets «Owl (your owner — …): …» from format_batch, but the
+    thought's «New from the other person» block is «#id text» only (app/turn2.py, think), so the thought takes the owner's
+    nickname for a stranger. One rendering of incoming messages for both steps; the owner's private chat stays unsigned."""
+    from tests.test_skills import GROUP, GUEST
+    eng, ch = make(tmp_path, [thought(), ChatResult("ну ты даёшь", [], "x:y")], extra=V2)
+    await eng.reply([msg(GROUP, "устал чинить", sender=OWNER, mid=8, sender_name="Owl", mentioned=True),
+                     msg(GROUP, "ахах", sender=GUEST, mid=9, sender_name="Guest")])
+    new = eng.llm.reqs[0].messages[0]["content"].split("New from the other person")[1]
+    assert "Owl (your owner" in new and "Guest" in new and "your owner" not in new.split("Guest")[1].split("\n")[0]
+
+
+async def test_think_in_the_owners_private_chat_has_no_signature(tmp_path):
+    """Guard for the 0.5.5 change: in the owner's private chat the new message stays unsigned (passes today)."""
+    eng, ch = make(tmp_path, [thought(), ChatResult("ну", [], "x:y")], extra=V2)
+    await eng.reply([msg(OWNER, "чё делаешь", mid=10)])
+    new = eng.llm.reqs[0].messages[0]["content"].split("New from the other person")[1]
+    assert "your owner" not in new and "чё делаешь" in new
+
+
+def test_one_fact_puts_f3_in_the_row_with_f1_and_f2():
+    from app.turn2 import one_fact
+    assert one_fact(["F3", "F2"]) == ["F3"] and one_fact(["F2", "F3"]) == ["F2"] and one_fact(["F0", "F3"]) == ["F3"]
+    assert one_fact(["F0"]) == ["F0"] and one_fact([]) == []
+
+
+async def test_a_thought_that_named_f3_sends_the_night_break_line_to_say(tmp_path, monkeypatch):
+    eng, ch = make(tmp_path, [thought(facts=["F3"]), ChatResult("ну", [], "x:y")], extra=V2)
+    for d, hm in (("in", "00:10"), ("out", "00:20"), ("out", "07:22"), ("out", "07:40"), ("in", "08:10")):
+        eng.db.add_message(OWNER, d, "x", sender_id=OWNER if d == "in" else None, ts=_when(hm))
+    monkeypatch.setattr("app.timeutil.clock", lambda: _when("18:51"))
+    await eng.reply([msg(OWNER, "кто кого будил?", mid=5, ts=_when("18:50"))])
+    say = _say(eng)
+    assert "F3: after the night break — you wrote first, at 07:22, 2 messages before they answered" in say
+    assert F1_TEXT not in say and F2_TEXT not in say
+    assert next(line for line in say.splitlines() if line.startswith("[Time:")).count("F3:") == 1
+
+
+# --- parsing a thought never raises (step 4, piece 1; docs/architecture.md §4) -------------------------------------------
+EMPTY_THOUGHT = {"other": "", "answer": [], "reply_to": None, "feel": "", "want": "", "form": "text", "length": "", "use": "",
+                 "serious": False, "task": False, "need": [], "worth": None, "scene": None, "facts": [], "about_owner": False}
+NO_JSON = [("json", "ValueError")]
+# (the model's answer, what differs from the empty thought, the errors as (field, class)); fields not named stay at the default
+GARBAGE = [
+    ("", {}, NO_JSON),
+    ("не json", {}, NO_JSON),
+    ("[1, 2]", {}, NO_JSON),
+    ('{"form": "photo", "want": "x"', {}, NO_JSON),                                  # cut off: no closing brace
+    ('{"want": "a}", "oth', {}, [("json", "JSONDecodeError")]),                      # cut off inside, a brace in the text
+    ('{"a": ' + "[" * 50000 + "]" * 50000 + "}", {}, [("json", "RecursionError")]),
+    ("{}", {}, []),
+    ('{"want": null, "serious": null, "task": null, "worth": null, "use": null, "answer": null, "reply_to": null}', {}, []),
+    ('{"answer": ["²"]}', {}, [("answer", "ValueError")]),
+    ('{"answer": ["#29", "²", 30]}', {"answer": [29, 30]}, [("answer", "ValueError")]),
+    ('{"answer": 5}', {}, [("answer", "TypeError")]),
+    ('{"answer": [[1], 2]}', {"answer": [2]}, [("answer", "ValueError")]),
+    ('{"reply_to": "²"}', {}, [("reply_to", "ValueError")]),
+    ('{"reply_to": "#12"}', {"reply_to": 12}, []),
+    ('{"reply_to": [5]}', {}, [("reply_to", "ValueError")]),
+    ('{"worth": "' + "9" * 400 + '"}', {}, [("worth", "ValueError")]),
+    ('{"worth": ' + "9" * 400 + "}", {}, [("worth", "ValueError")]),
+    ('{"worth": "мало"}', {}, [("worth", "ValueError")]),
+    ('{"worth": [3]}', {}, [("worth", "TypeError")]),
+    ('{"want": ["a", "b"]}', {}, [("want", "TypeError")]),
+    ('{"other": {"x": 1}, "feel": [], "length": ["1"]}', {}, [("other", "TypeError"), ("feel", "TypeError"), ("length", "TypeError")]),
+    ('{"use": ["#5"], "want": "ok"}', {"want": "ok"}, [("use", "TypeError")]),
+    ('{"serious": "yes"}', {"serious": True}, [("serious", "ValueError")]),
+    ('{"task": []}', {}, [("task", "TypeError")]),
+    ('{"serious": 2}', {"serious": True}, [("serious", "ValueError")]),
+    ('{"serious": "", "task": "0", "worth": ""}', {}, []),
+    ('{"form": {"a": 1}, "need": {"x": 1}, "facts": [[["F1"]]]}', {"facts": ["[[['F1']]]"]}, []),
+    ('{"form": ["photo"], "scene": ["сцена"], "want": "x"}', {"want": "x", "scene": "нет"}, []),
+]
+
+
+@pytest.mark.parametrize("raw,diff,errors", GARBAGE, ids=range(len(GARBAGE)))
+def test_garbage_corpus_never_raises_and_reports_errors(raw, diff, errors):
+    """Каждый мусорный ответ: ни одного исключения, ожидаемая мысль и ошибки (поле, класс) отдельно."""
+    from app.turn2 import parse_thought_full
+    t, errs = parse_thought_full(raw)
+    assert t == {**EMPTY_THOUGHT, **diff} and errs == errors
+    assert parse_thought(raw) == t
+
+
+@pytest.mark.parametrize("raw,field,value,err", [
+    ('{"serious": "false"}', "serious", False, None), ('{"task": "false"}', "task", False, None),
+    ('{"serious": "true"}', "serious", True, None), ('{"task": "True"}', "task", True, None),
+    ('{"serious": true}', "serious", True, None), ('{"serious": 1}', "serious", True, None), ('{"task": 0}', "task", False, None),
+    ('{"serious": "yes"}', "serious", True, "ValueError"), ('{"task": ["x"]}', "task", True, "TypeError"),
+    ('{"serious": "1"}', "serious", True, None), ('{"task": "0"}', "task", False, None), ('{"serious": ""}', "serious", False, None),
+    ('{"worth": ""}', "worth", None, None),
+    ('{"want": ["a"]}', "want", "", "TypeError"), ('{"other": {"a": 1}}', "other", "", "TypeError"),
+    ('{"answer": "5"}', "answer", [], "TypeError"), ('{"answer": [5, "x"]}', "answer", [5], "ValueError"),
+    ('{"reply_to": "x"}', "reply_to", None, "ValueError"), ('{"worth": "' + "4" * 400 + '"}', "worth", None, "ValueError"),
+    ('{"worth": "abc"}', "worth", None, "ValueError"), ('{"worth": {"a": 1}}', "worth", None, "TypeError"),
+])
+def test_field_error_table(raw, field, value, err):
+    from app.turn2 import parse_thought_full
+    t, errs = parse_thought_full(raw)
+    assert t[field] == value and errs == ([(field, err)] if err else [])
+
+
+def test_thought_keys_literal_matches_the_field_table():
+    """THOUGHT_KEYS остаётся записанным кортежем (его читает tests/test_docs.py), а таблица полей даёт те же имена в том же порядке."""
+    from app.thought import THOUGHT_FIELDS
+    from app.turn2 import THOUGHT_KEYS
+    assert tuple(f[0] for f in THOUGHT_FIELDS) == THOUGHT_KEYS and len(THOUGHT_KEYS) == 15
+
+
+def test_number_in_a_text_field_stays_a_string():
+    from app.turn2 import parse_thought_full
+    t, errs = parse_thought_full('{"use": 5, "length": 1, "want": 0}')
+    assert t["use"] == "5" and t["length"] == "1" and t["want"] == "" and errs == []
+
+
+def test_null_is_not_a_field_error():
+    from app.turn2 import parse_thought_full
+    t, errs = parse_thought_full(json.dumps({k: None for k in EMPTY_THOUGHT}))
+    assert t == EMPTY_THOUGHT and errs == []
+
+
+def test_worth_over_ten_is_ten():
+    from app.turn2 import parse_thought_full
+    for w in ("12", 12, 400, "10.5"):
+        assert parse_thought_full(json.dumps({"worth": w})) == ({**EMPTY_THOUGHT, "worth": 10}, [])
+    assert parse_thought_full('{"worth": "7"}')[0]["worth"] == 7 and parse_thought_full('{"worth": 0}')[0]["worth"] == 0
+
+
+def test_parse_snapshot_before_equals_after_except_two_named_changes():
+    """Снимок разбора прежним кодом (tests/data/thought_snapshot.json) на мыслях из прежних тестов совпадает.
+    Два названных изменения — «false»/«0» у serious/task (было True) и список в текстовом поле (было склеено в строку) — ниже."""
+    from pathlib import Path
+    snap = json.loads((Path(__file__).parent / "data" / "thought_snapshot.json").read_text(encoding="utf-8"))
+    assert len(snap) >= 60
+    for raw, want in snap:
+        assert parse_thought(raw) == {**want, "about_owner": False}, raw          # the field added later: absent means False
+    assert parse_thought('{"serious": "false", "task": "false"}')["serious"] is False
+    assert parse_thought('{"want": ["a", "b"]}')["want"] == ""
+
+
+def test_lengths_and_forms_have_one_home():
+    import app.thought as th
+    import app.turn2 as t2
+    assert t2.LENGTHS is th.LENGTHS and t2.FORMS is th.FORMS and t2.parse_thought is th.parse_thought
+
+
+async def _think_events(tmp_path, raw):
+    eng, ch = make(tmp_path, [ChatResult(raw, [], "x:y"), ChatResult("ага", [], "x:y")], extra=V2)
+    await eng.reply([msg(OWNER, "ну?", mid=5)])
+    return eng, ch
+
+
+async def test_field_errors_become_events_not_a_dropped_turn(tmp_path):
+    eng, ch = await _think_events(tmp_path, '{"form": "text", "worth": "мало", "answer": ["²"], "want": ["a"]}')
+    ev = sorted((json.loads(r["data"])["field"], json.loads(r["data"])["error"]) for r in eng.db.events("thought_field_error"))
+    assert ev == [("answer", "ValueError"), ("want", "TypeError"), ("worth", "ValueError")]
+    assert not eng.db.events("thought_parse_error") and [t for _, t in ch.sent] == ["ага"]
+
+
+async def test_unparsed_json_is_a_parse_error_event(tmp_path):
+    eng, ch = await _think_events(tmp_path, "я подумала и не стала писать json")
+    ev = [json.loads(r["data"]) for r in eng.db.events("thought_parse_error")]
+    assert [e["error"] for e in ev] == ["ValueError"] and not eng.db.events("thought_field_error") and [t for _, t in ch.sent] == ["ага"]
+
+
+async def test_model_error_is_not_a_parse_error(tmp_path):
+    """Сбой сети остаётся llm_error; событий разбора он не пишет (§4: ошибки разбора и сети — отдельно)."""
+    from app.llm.base import LLMError
+    eng, ch = make(tmp_path, [ChatResult("ага", [], "x:y")], extra=V2)
+    orig = eng.llm.chat
+
+    async def chat(req, role="chat", prefer=None):
+        if role == "think":
+            raise LLMError("упала")
+        return await orig(req, role=role, prefer=prefer)
+    eng.llm.chat = chat
+    await eng.reply([msg(OWNER, "ну?", mid=5)])
+    assert eng.db.events("llm_error") and not eng.db.events("thought_parse_error") and not eng.db.events("thought_field_error")
+    assert [t for _, t in ch.sent] == ["ага"]
+
+
+def test_whitespace_flag_and_long_worth_behave_as_before():
+    """A blank-only string in serious/task stays True as before, with an event; a long but finite worth is clamped as
+    before; an infinite one (400 digits) is None with an event instead of raising."""
+    from app.thought import parse_thought_full
+    t, errs = parse_thought_full('{"serious": "  ", "worth": "10000000000"}')
+    assert t["serious"] is True and t["worth"] == 10 and [e[0] for e in errs] == ["serious"]
+    t, errs = parse_thought_full('{"worth": "' + "4" * 400 + '"}')
+    assert t["worth"] is None and [e[0] for e in errs] == ["worth"]

@@ -99,9 +99,10 @@ Your own plugin: [setup guide → Plugins](setup.md#plugins).
 ## Photos
 
 The persona's photos live in its working folder, `data/<persona id>/галерея/`, in three subfolders — the folder decides who
-may see a photo:
-- `всем` ("everyone") — can be sent to anyone;
-- `только мне` ("only me") — only to you, in private;
+is which. Her photos go **only to your private chat**; other people and groups (also a group you are in) get memes,
+not photos.
+- `всем` ("everyone") — any time in your private chat;
+- `только мне` ("only me") — the same today;
 - `флирт` ("flirt") — only to you, and only while you two are flirting.
 
 Drop a picture in — within a minute the persona describes it in the first person (a `.md` note next to the file; edit
@@ -121,7 +122,7 @@ re-takes a bad shot, saves it to the gallery and sends it. To use it:
    `POST {"prompt": "...", "refs": [<base64 jpeg>, …]}` and returns the image bytes; set `plugins.photogen.backends` to
    `[{"type": "http", "url": "http://<host>:<port>/gen"}]`.
 
-By default only you can ask for new photos (`plugins.photogen.who`), at most 10 a day (`maxPerDay`), ordinary
+New photos are taken only for you, in your private chat; at most 10 a day (`maxPerDay`), ordinary
 photos only (`levels: ["plain"]`). All the settings are in the plugin's card in the menu.
 
 ## Voice

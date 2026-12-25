@@ -44,8 +44,8 @@ async def forward_from(ctx,
     Do not retell or quote the forwarded message — the owner sees it.
     Forward rarely and only what is really worth showing; other people's private things (secrets, what you were asked
     not to tell) — no. Only to the owner; usually NO_REPLY after this."""
-    if not ctx.is_owner or ctx.is_group:
-        return "Forwarding is only allowed to the owner's private chat."
+    if ctx.is_foreign_chat or not ctx.is_owner:
+        return "NOT forwarded: forwarding is only allowed to the owner's private chat."
     r = _find(ctx, who, quote)
     if not r:
         return "No such message found (only other people's from the last 3 days). If you like — just tell it in your own words."

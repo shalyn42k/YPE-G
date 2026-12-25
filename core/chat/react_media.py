@@ -12,7 +12,7 @@ from core.core.editor import EXPLAIN, VISUAL
 from core.core.examples import examples, quoted
 
 
-@hook("notes", order=46)
+@hook("notes", order=46, guest=True)
 def on_media(ctx, topic):
     if ctx.service or not ctx.batch:
         return None

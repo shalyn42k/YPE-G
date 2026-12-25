@@ -43,7 +43,7 @@ def _opening(ctx) -> bool:
     return last is None or ref - last >= GAP
 
 
-@hook("notes", order=13)
+@hook("notes", order=13, guest=True)
 def openers_note(ctx, topic):
     if ctx.is_group or not _opening(ctx):
         return None

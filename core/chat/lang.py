@@ -96,12 +96,12 @@ def his_level(ctx, lang: str) -> str | None:
     return None if not lvl or str(lvl).lower() in ("native", "c2") else str(lvl)
 
 
-@hook("notes", order=90)
+@hook("notes", order=90, guest=True)
 def lang_note(ctx, topic):
     observe(ctx)
     lang = chat_lang(ctx)
     ctx.report["lang"] = lang
-    lvl = his_level(ctx, lang) if ctx.is_owner and not ctx.is_group else None
+    lvl = his_level(ctx, lang) if not ctx.is_foreign_chat else None
     note = NOTE[lang]                     # тексты движка на английском — язык чата называем всегда
     if lvl:
         note = ((note + "\n") if note else "") + LEVEL.format(lvl=lvl)
@@ -133,7 +133,7 @@ def wrong_lang(ctx, text: str) -> str:
     return "\n\n".join(keep).strip()
 
 
-@hook("system", order=5)
+@hook("system", order=5, guest=True)
 def style_for_lang(ctx):
     """STYLE.<язык>.md — манера персоны на языке этого чата. Подмешивается только нужный язык: в русском чате модель
     не видит английских заготовок (и наоборот) и не переводит их. Нет файла — ничего (весь стиль в STYLE.md, как

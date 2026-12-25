@@ -343,16 +343,16 @@ async def test_deferred_reply_writes_silent_deferred(tmp_path):
 
 async def test_forwarded_meme_writes_media_sent(tmp_path):
     from core.chat import memes
-    from tests.test_skills import OPEN, STRANGER, octx
+    from tests.test_skills import OPEN, octx
     eng, ch = make(tmp_path, extra={**OPEN, "behavior": {"memes": {"forward": 1.0}}})
     f = tmp_path / "b.jpg"
     f.write_bytes(b"b" * 11)
     pid, _ = memes.add_pic(octx(eng), str(f), source_chat=-1001, source_msg=9, is_meme=True)
     eng.db.conn.execute("UPDATE pics SET status='ok', description='пес', tags='пес' WHERE id=?", (pid,))
-    await memes.send_pic(Ctx(eng, STRANGER, "guest", STRANGER, []), "пес", True)
-    assert ch.forwards == [(STRANGER, -1001, 9)]
+    await memes.send_pic(Ctx(eng, OWNER, "owner", OWNER, []), "пес", True)      # a foreign chat gets a file, not a forward
+    assert ch.forwards == [(OWNER, -1001, 9)]
     kind = eng.db.conn.execute("SELECT kind FROM pics WHERE id=?", (pid,)).fetchone()[0]
-    assert evs(eng, "media_sent") == [{"chat": STRANGER, "media": kind, "id": pid}]
+    assert evs(eng, "media_sent") == [{"chat": OWNER, "media": kind, "id": pid}]
 
 
 # --- second review pass -----------------------------------------------------------------------------------

@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import re
 from typing import TYPE_CHECKING
@@ -17,14 +16,15 @@ from typing import TYPE_CHECKING
 from . import timeutil
 from .llm.base import ChatRequest, LLMError
 from .text import ACTION_LINE, CHAT_LABEL_GROUP, CHAT_LABEL_PRIVATE, TIME_FACT_HEADS, length_event, place_cap
+from .thought import FORMS, LENGTHS, fact_ids, one_fact, parse_thought, parse_thought_full, scene_value  # noqa: F401  (разбор — app/thought.py)
 
 if TYPE_CHECKING:
     from .engine import Ctx, Engine
 
 log = logging.getLogger("turn2")
 
-THOUGHT_KEYS = ("other", "answer", "reply_to", "feel", "want", "form", "length", "use", "serious", "task", "need", "worth", "scene", "facts")
-FORMS = ("text", "sticker", "photo", "gif", "meme", "voice", "reaction", "silence")
+THOUGHT_KEYS = ("other", "answer", "reply_to", "feel", "want", "form", "length", "use", "serious", "task", "need", "worth", "scene", "facts",
+                "about_owner")
 FORM_TOOLS = {"sticker": ["sticker_send", "sticker_find"], "photo": ["media_send", "photo_take"],   # photo_take — новый кадр (photogen)
               "gif": ["gif_send"],
               "meme": ["media_send"], "voice": ["voice_send"], "reaction": ["react_message"]}
@@ -63,9 +63,24 @@ Return ONLY JSON, no explanations:
  "serious": true/false — a serious conversation (they feel bad, something important) — then no games,
  "task": true/false — they ask you to do something practical (notes, files, find something),
  "scene": "нет | флирт | сцена" — сцена: an intimate scene/sexting/role-play is going on NOW or he is clearly starting one (or agrees to yours); флирт: playful flirting without a scene; нет: everything else (everyday talk, work, project, code, agents, swearing as emotion) — by the meaning of his LAST message, not by single words,
- "facts": the ONE time fact your reply uses, as a list: ["F1"] — who wrote first TODAY; ["F2"] — who started the talk again after the last pause (or "with this message"); ["F0"] — how long since the last message; [] if time is not part of the reply. One number, not two: a fact you only joke about or mention in passing does not go here,
+ "facts": the ONE time fact your reply uses, as a list: ["F1"] — who wrote first TODAY; ["F2"] — who started the talk again after the last pause (or "with this message"); ["F3"] — who wrote first after the night break (the morning, who woke whom; after a night talk, "today" means since the morning — then "who wrote first today" is F3, not F1); ["F0"] — how long since the last message; [] if time is not part of the reply. One number, not two: a fact you only joke about or mention in passing does not go here,
  "worth": 0–10 — how much this reply is worth sending at all (0 — empty filler, 10 — you really have something to say)}
 A form other than text — only if it is listed in "allowed this time" (or they ask for a photo/sticker themselves)."""
+ASK_OWNER = "a photo/sticker"                          # in a foreign chat — the forms it really has (foreign_forms)
+TEXT_ONLY = ("[Only text goes out this time: do not say you are sending or have sent anything, and do not promise a voice "
+             "message, a meme or a picture for later.]")
+# foreign chats: a field of the thought and the last line of the say step (the rule itself is in the persona's guest/SOUL.md,
+# but at the end of a long prompt a short «far» or a made-up district still slipped into the reply)
+ASK_ABOUT = """ "about_owner": true/false — they ASK you about {name} (whatever they call them: by name, "your boyfriend", "your friend", the one this account belongs to): work, home, how far, family, health, what they do. Only mentioned in passing — false,
+"""
+ABOUT_OWNER = ("[They ask about {name}. At most say who they are to you — only what your own files let you tell others. No place and "
+               "no distance (not even «far» or «near»), no job, family or health — not as a guess and not as a joke: you do not "
+               "know these here. Say no in your own way and go on with the conversation.]")
+
+
+def owner_name(engine) -> str:
+    return engine.cfg.get("owner.name") or "the owner"
+
 
 SAY = ("[Your thought for this reply — hidden, do not retell or mention it]\n{thought}\n"
        "[Now write the reply in your own voice, as in your STYLE: following this thought, no longer than you decided.]")
@@ -90,12 +105,12 @@ async def signals(engine: Engine, ctx: Ctx) -> list[str]:
     from .engine import _hook
     out: list[str] = []
     by: list[tuple[str, str]] = []
-    for h in engine.reg.hooks_for("signals"):
+    for h in engine.reg.hooks_for("signals", foreign=ctx.is_foreign_chat):
         s = await _hook(ctx, h)
         got = [s] if isinstance(s, str) else list(s) if isinstance(s, (list, tuple)) else []
         got = [x.strip() for x in got if isinstance(x, str) and x.strip()]
         out += got
-        by += [(h.module, x) for x in got]
+        by += [(h.name, x) for x in got]
     ctx.report["signals"] = out
     ctx.report["signals_by"] = by                       # чей сигнал (тест «выключил плагин — следа нет»)
     return out
@@ -135,78 +150,9 @@ def _chat(engine: Engine, ctx: Ctx, n: int) -> str:
     return "\n".join(lines) or NO_CHAT
 
 
-LENGTHS = ("1", "1-2", "2-3", "3-5")      # перечень из THINK
-
-
-def scene_value(v) -> str | None:
-    """Поле scene мысли → «нет» | «флирт» | «сцена». Только точное значение (без пробелов, кавычек, точки; регистр не важен);
-    любое другое непустое (отрицание, «флирт или сцена», эхо шаблона, английское) — «нет». Пусто/нет поля — None (по словам)."""
-    sc = str(v if v is not None else "").strip().strip("\"'.").strip().lower()
-    if not sc:
-        return None
-    return sc if sc in ("сцена", "флирт", "нет") else "нет"
-
-
-def one_fact(ids: list[str]) -> list[str]:
-    """Подсказка просит один номер: первый из F1/F2, иначе F0 (у «сказать» F0 есть и так), иначе ничего."""
-    pick = next((x for x in ids if x in ("F1", "F2")), None) or ("F0" if "F0" in ids else None)
-    return [pick] if pick else []
-
-
-def fact_ids(v) -> list[str]:
-    """Поле facts мысли → ["F1", …]. Принимается "F1", "f1", 1, "1", одно значение или список, "F1, F2" и "F1 F2";
-    ненужное в значении (вложенные списки, дроби, bool, слова) отбрасывается. Непустое значение, из которого не вышло ни
-    одного номера, возвращается одной строкой-мусором — think() запишет её как `thought_bad_fact`, а не промолчит.
-    Есть ли такой номер в этом ходе, тоже решает think()."""
-    items = v if isinstance(v, list) else re.split(r"[,;\s]+", v) if isinstance(v, str) else [v]
-    out = []
-    for x in items:
-        m = re.fullmatch(r"[Ff]?(\d+)", x.strip()) if isinstance(x, str) else None
-        n = int(m.group(1)) if m else x if isinstance(x, int) and not isinstance(x, bool) and x >= 0 else None
-        if n is not None and f"F{n}" not in out:
-            out.append(f"F{n}")
-    empty = v is None or (isinstance(v, (str, list)) and not any(str(x).strip() for x in (v if isinstance(v, list) else [v])))
-    return out or ([] if empty else [str(v)[:30]])
-
-
 def known_facts(report: dict) -> set[str]:
-    """Номера строк времени в этом ходе: те, что положил time_facts; без него (tools/eval) — F0–F2."""
-    return {n for n, _ in report["time_lines"]} if "time_lines" in report else {"F0", "F1", "F2"}
-
-
-def parse_thought(text: str) -> dict:
-    """JSON мысли → только известные поля нужных типов. Не разобралось — пустая мысль (ответит просто текстом)."""
-    m = re.search(r"\{.*\}", text or "", re.S)
-    try:
-        raw = json.loads(m.group(0)) if m else {}
-    except ValueError:
-        raw = {}
-    t = {k: raw[k] for k in THOUGHT_KEYS if k in raw}
-    if t.get("form") not in FORMS:
-        t["form"] = "text"
-    t["answer"] = [int(str(x).lstrip("#")) for x in (t.get("answer") or []) if str(x).lstrip("#").isdigit()] if isinstance(t.get("answer"), list) else []
-    rt = str(t.get("reply_to") or "").lstrip("#")
-    t["reply_to"] = int(rt) if rt.isdigit() else None
-    nd = t.get("need")
-    nd = re.split(r"[,;\s]+", nd) if isinstance(nd, str) else nd if isinstance(nd, list) else []
-    t["need"] = list(dict.fromkeys(g for x in nd if isinstance(x, str) and (g := x.strip().lower())))
-    for k in ("other", "feel", "want", "length", "use"):
-        t[k] = " ".join(str(t.get(k) or "").split())[:200]
-    ln = t["length"]
-    if ln not in LENGTHS:                  # служебный текст из поля в чат не пускаем: первое число/диапазон из перечня, иначе пусто
-        m = re.search(r"\d+(?:\s*-\s*\d+)?", ln)
-        ln = re.sub(r"\s+", "", m.group(0)) if m else ""
-        t["length"] = ln if ln in LENGTHS else ""
-    t["serious"], t["task"] = bool(t.get("serious")), bool(t.get("task"))
-    w = str(t.get("worth", "")).strip()
-    t["worth"] = max(0, min(10, int(float(w)))) if re.fullmatch(r"\d+(\.\d+)?", w) else None
-    t["scene"] = scene_value(raw.get("scene"))   # «идёт сцена» по смыслу (читает hot()); None — hot() работает по словам
-    try:
-        t["facts"] = fact_ids(raw.get("facts"))
-    except Exception:                              # поле второстепенное: сбой в нём не роняет ход
-        log.warning("мысль: поле facts не разобралось: %r", raw.get("facts"))
-        t["facts"] = []
-    return t
+    """Номера строк времени в этом ходе: те, что положил time_facts; без него (tools/eval) — F0–F3."""
+    return {n for n, _ in report["time_lines"]} if "time_lines" in report else {"F0", "F1", "F2", "F3"}
 
 
 def unworthy(ctx, t: dict) -> bool:
@@ -299,7 +245,7 @@ def liked_examples(ctx) -> str:
     from core.chat.feedback import SECTIONS, _same_lang
     from core.chat.lang import chat_lang
     from core.core.examples import examples
-    if not ctx.engine.reg.is_on("core.chat.feedback"):
+    if ctx.is_foreign_chat or not ctx.engine.reg.is_on("core.chat.feedback"):
         return ""
     lang = chat_lang(ctx)
     good = _same_lang(examples(ctx, SECTIONS["good"], 30), lang)[:8]
@@ -315,7 +261,7 @@ def liked_examples(ctx) -> str:
 async def _named_notes(engine: Engine, ctx: Ctx, topic: str, only: str | None = None) -> list[tuple[str, str]]:
     from .engine import _hook
     out = []
-    for h in engine.reg.hooks_for("notes"):
+    for h in engine.reg.hooks_for("notes", foreign=ctx.is_foreign_chat):
         if h.func.__name__ in REPLACED or h.module.startswith(("plugins.", "ypeg_plugins.")):
             continue
         if only and h.func.__name__ != only:
@@ -334,7 +280,7 @@ async def context_notes(engine: Engine, ctx: Ctx, topic: str) -> list[str]:
 async def scene_by_thought(engine: Engine, ctx: Ctx, topic: str, named: list[tuple[str, str]]) -> list[str]:
     """Пометки для шага «сказать» с учётом мысли (уже в ctx.report). Поле scene: «нет»/«флирт» — пометку сцены убрать;
     «сцена», а пометки не было — собрать её один раз (тот вызов вернул None, побочных действий не было). None — как было.
-    Поле facts: выбранные F1/F2 (строки уже в ctx.report["time_lines"]) идут внутрь скобок пометки time_facts."""
+    Поле facts: выбранные F1–F3 (строки уже в ctx.report["time_lines"]) идут внутрь скобок пометки time_facts."""
     scene = ctx.report.get("scene")
     has = any(name == "scene_note" for name, _ in named)
     if scene is not None and scene != "сцена":
@@ -384,20 +330,41 @@ def groups_line(engine: Engine, ctx: Ctx) -> str:
             "above that this task needs]; [] if unsure.")
 
 
+def _batch_text(engine: Engine, ctx: Ctx) -> str:
+    """Новые сообщения для мысли — тем же оформлением, что у «сказать» (Engine.format_batch: имя, «your owner», кому)."""
+    c = engine.format_batch(ctx.batch, ctx.tier)["content"]
+    return c if isinstance(c, str) else c[0]["text"]
+
+
+def foreign_forms(engine: Engine, ctx: Ctx) -> list[str]:
+    """Forms a foreign chat can really get now: the tool is given to this tier (a group behind the whitelist has none)
+    and, for the voice, the speech server is set."""
+    names = {s["name"] for s in engine._tools(ctx)}
+    return [f for f in ("sticker", "gif", "meme", "voice") if FORM_TOOLS[f][0] in names          # the one that sends
+            and (f != "voice" or engine.cfg.get("voice.ttsUrl"))]
+
+
 async def think(engine: Engine, ctx: Ctx, sig: list[str], extra: list[str] | None = None) -> dict:
     from .engine import journal, llm_chain, llm_error
-    p = engine.persona
+    p = ctx.persona
     who = "\n\n".join(d.body for f in ("IDENTITY.md", "SOUL.md") if (d := p.doc(f)) and d.body)
     rx = reactions(p)
     gl = groups_line(engine, ctx) if ctx.is_owner else ""
-    system = THINK + ("\n" + gl if gl else "") + "\n\n=== WHO YOU ARE ===\n" + who + ("\n\n=== YOUR REACTIONS ===\n" + rx if rx else "")
+    ask, forms = THINK, []
+    if ctx.is_foreign_chat:                              # her photos are closed there; the rest — what the chat really has
+        forms = foreign_forms(engine, ctx)
+        ask = THINK.replace("photo | ", "").replace(
+            f" (or they ask for {ASK_OWNER} themselves)", f" (or they ask for it themselves: {', '.join(forms)})" if forms else "")
+        ask = ask.replace('\n "facts":', "\n" + ASK_ABOUT.format(name=owner_name(engine)) + ' "facts":')
+    system = ask + ("\n" + gl if gl else "") + "\n\n=== WHO YOU ARE ===\n" + who
+    system += "\n\n=== YOUR REACTIONS ===\n" + rx if rx else ""
     if ex := liked_examples(ctx):
         system += "\n\n=== THE OWNER ON YOUR LINES ===\n" + ex
     ctx_txt = "\n".join(extra or [])[:int(engine.cfg.get("chat.v2.thinkContextChars", 3000))]
     chat_txt = _chat(engine, ctx, int(engine.cfg.get("chat.v2.thinkHistory", 12)))
     user = ("Signals:\n- " + "\n- ".join(sig) + ("\n\nContext:\n" + ctx_txt if ctx_txt else "") +
             "\n\nChat (latest messages):\n" + chat_txt +
-            ("\n\nNew from the other person (this is what you answer):\n" + "\n".join(f"#{m.msg_id} {m.text}" for m in ctx.batch)
+            ("\n\nNew from the other person (this is what you answer):\n" + _batch_text(engine, ctx)
              if ctx.batch else "\n\nThe other person has not written — you decide whether to start a conversation. Occasion:\n"
              + " ".join(str(ctx.service).split())[:1500]))
     if engine.cfg.get("debug.thinkInputDb", True):         # what the thought was made of (§15); chat text is in `messages`, SOUL is only hashed
@@ -408,7 +375,10 @@ async def think(engine: Engine, ctx: Ctx, sig: list[str], extra: list[str] | Non
     try:
         r = await engine.llm.chat(ChatRequest(system=system, messages=[{"role": "user", "content": user}], max_tokens=500,
                                               reasoning=engine.cfg.get("chat.v2.reasoning", "none")), role="think")
-        t = parse_thought(r.text)
+        t, errs = parse_thought_full(r.text)
+        for f, cls in errs:                              # ошибки разбора — отдельно от сбоя сети (llm_error), §4
+            engine.db.event("thought_parse_error" if f == "json" else "thought_field_error", chat=ctx.chat_id,
+                            **({} if f == "json" else {"field": f}), error=cls)
         ctx.report.setdefault("usage_think", r.usage)
         llm_chain(engine, ctx, "think", result=r)
         journal(engine, "usage", chat=ctx.chat_id, think=True, **(r.usage or {}))
@@ -417,6 +387,10 @@ async def think(engine: Engine, ctx: Ctx, sig: list[str], extra: list[str] | Non
         llm_error(engine, ctx, e)
         llm_chain(engine, ctx, "think", exc=e)
         t = parse_thought("")
+    if t["form"] == "photo" and ctx.is_foreign_chat:     # the channel would refuse it anyway: answer in words
+        t["form"], t["use"] = "text", ""
+    if ctx.is_foreign_chat and t["form"] in ("sticker", "gif", "meme", "voice") and t["form"] not in forms:
+        t["form"], t["use"] = "text", ""                 # no tool for it here: the say step would end in silence
     if ctx.is_owner and t.get("need"):                  # только известные группы; неизвестное — как «пусто»
         known = tool_groups(engine, ctx)
         t["need"] = [g for g in t["need"] if g in known]
@@ -424,7 +398,8 @@ async def think(engine: Engine, ctx: Ctx, sig: list[str], extra: list[str] | Non
         engine.db.event("thought_bad_fact", chat=ctx.chat_id, fact=x)
     t["facts"] = one_fact([x for x in t["facts"] if x in known_facts(ctx.report)])
     ctx.report["thought"] = t
-    engine.db.event("thought", chat=ctx.chat_id, **{k: t.get(k) for k in ("other", "feel", "want", "form", "length", "reply_to", "need", "facts")})
+    engine.db.event("thought", chat=ctx.chat_id, **{k: t.get(k) for k in ("other", "feel", "want", "form", "length", "reply_to", "need", "facts",
+                                                                     *(("about_owner",) if ctx.is_foreign_chat else ()))})
     return t
 
 
@@ -505,8 +480,8 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
         return []
     notes = [render(t), *ctxn]
     notes += [str(x) for x in (ctx.report.get("say_facts") or [])][:3]   # факты плагинов для «сказать» (обида, не пересказывать личку)
-    notes += engine.persona.situational(topic, flags)
-    if lore := engine.persona.lore(topic):
+    notes += ctx.persona.situational(topic, flags)
+    if lore := ctx.persona.lore(topic):
         notes.append("## What you know about yourself on this topic (факты/)\n" + lore)
     # сцена и capInScene=false: ни строки о числе сообщений, ни среза — одно условие на оба (читает и prep)
     no_cap = ctx.report["no_cap"] = (ctx.report.get("scene") == "сцена" and ctx.is_owner and not ctx.is_group   # только его личка
@@ -515,9 +490,14 @@ async def turn(engine: Engine, ctx: Ctx, user_msg: dict, role: str) -> list[str]
     if t["form"] in ("text", "photo") and t.get("length") and not t.get("task") and not ctx.service and not ctx.report.get("uncapped") \
             and not no_cap:
         last = f"[Messages: {t['length']} — not more.]"
+    if ctx.is_foreign_chat and t["form"] == "text":      # the say step has no tool to send with: the rules say «send it»
+        last = f"{last}\n{TEXT_ONLY}" if last else TEXT_ONLY
+    if ctx.is_foreign_chat and ctx.batch and t.get("about_owner"):
+        about = ABOUT_OWNER.format(name=owner_name(engine))
+        last = f"{last}\n{about}" if last else about
     turn_msg = append_line(_prepend(user_msg, SAY.format(thought="\n\n".join(notes))), last)
-    system = [engine.persona.stable()]
-    for h in engine.reg.hooks_for("system"):
+    system = [ctx.persona.stable()]
+    for h in engine.reg.hooks_for("system", foreign=ctx.is_foreign_chat):
         if h.module.startswith(("plugins.", "ypeg_plugins.")):
             continue                                    # плагины в v2 говорят только сигналами
         s = await _hook(ctx, h)

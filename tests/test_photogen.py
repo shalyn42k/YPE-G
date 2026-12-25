@@ -86,14 +86,15 @@ async def test_owner_photo_goes_to_gallery_and_chat(tmp_path):
 async def test_who_can_and_folder_for_others(tmp_path):
     eng, P, calls, sent = _pg(tmp_path)
     guest = Ctx(eng, GUEST, "guest", GUEST, [])
-    assert "cannot take" in await P.photo_take(guest, "селфи", "всем")                       # по умолчанию — только владелец
+    assert "NOTHING was taken" in await P.photo_take(guest, "селфи", "всем")                 # только личка владельца
     assert not calls
     eng2, P2, calls2, sent2 = _pg(tmp_path / "b", who=["owner", "guest"])
     guest2 = Ctx(eng2, GUEST, "guest", GUEST, [])
-    out = await P2.photo_take(guest2, "селфи в кафе", "флирт")                          # чужому — только «всем»
-    assert "Sent" in out and (tmp_path / "b" / "data" / "галерея" / "всем" / "селфи в худи у зеркала.jpg").exists()
+    out = await P2.photo_take(guest2, "селфи в кафе", "всем")     # фото персоны чужим не уходят, что бы ни стояло в who
+    assert "NOTHING was sent" in out
     group = Ctx(eng2, GROUP, "guest", GUEST, [])
-    assert "cannot take" in await P2.photo_take(group, "селфи", "всем")                      # группы — только если "group"
+    assert "NOTHING was sent" in await P2.photo_take(group, "селфи", "всем")
+    assert not calls2 and not sent2
 
 
 async def test_refused_and_daily_cap(tmp_path):

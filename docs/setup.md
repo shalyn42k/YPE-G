@@ -43,6 +43,8 @@ only `*.db` can lose the latest changes. Either **stop the persona and copy the 
 consistent copy while it runs: `sqlite3 data/<id>/ypeg.db ".backup copy.db"` (in Python, `conn.backup(other)`).
 Version 0.5.4 adds one migration at the first start (`user_version` 2 → 3): `ALTER TABLE messages ADD COLUMN relay`. It only
 adds a column, so the previous version still runs on such a database and ignores the column; there is no automatic way back.
+The next version adds one more in the same way (3 → 4): `ALTER TABLE pics ADD COLUMN foreign_ok`. Memes collected before
+it are not marked, so other people get none of them until `foreign_ok=1` is set; new ones are marked by the vision model.
 
 ## Running without Docker
 
@@ -89,7 +91,10 @@ Telegram, models, keys — is in `settings.json`, not in the persona folder. The
 makes a persona unique lives in its folder, the code only holds mechanics.
 
 Examples: `personas/max` — the full file set; `personas/mai` — two languages (`STYLE.ru.md` / `STYLE.en.md`),
-real replies in `реплики.md`, scene sections in `реакции.md`. Check a folder: `python -m tools.builder check <folder>`.
+real replies in `реплики.md`, scene sections in `реакции.md`; both have `guest/`. Check a folder:
+`python -m tools.builder check <folder>`. The check also looks at `guest/` (below); the builder never creates that folder
+itself — material from a private chat must not get there. A build from the panel does not carry over
+the previous persona's `guest/` and warns when an old one is still in place or there is none.
 Three ways to start: copy an example; build a draft from your own Telegram chat export (menu → 🎭 Persona →
 🛠 Build from chat export, or `python -m tools.builder build <export> --who "<name>"`); or answer the
 [questionnaire](#questionnaire). A persona based on a real person's messages — only with that person's consent.
@@ -114,12 +119,13 @@ memory/    юмор.md  mood.md  life-log.md     — starting notes
 | `MEMORY.md` | no | long-term memory; keep its "how I keep memory" and safety sections | always in the prompt; the nightly memory writes it |
 | `примеры.md` | no | phrases by situation (sections below) | editor, reactions, sleep |
 | `реплики.md` | no | real replies `- they: … → me: …` by topic (`## утро`…), bubbles with « / »; any two labels | each turn: up to `persona.replicas` (10) examples of the persona's manner |
-| `scenarios.md` | no | replica topics and their tags (below) | the trainer's topics; which replicas may be shown outside the owner's chat |
+| `scenarios.md` | no | replica topics and their tags (below) | the trainer's topics; which replicas are kept for flirting and scenes |
 | `words.md` | no | words the code recognises: flirt, explicit talk, scene actions, explicit photo requests | added to the plugins' templates |
 | `реакции.md` | no | how the persona reacts: `## <signal>` sections | turn v2, the "think" step; a section here wins over a plugin's template |
 | `STYLE.ru.md`, `STYLE.en.md` | no | manner in one language; `STYLE.md` then holds only what is common | only the chat language's file is in the prompt |
 | `факты/*.md` | no | facts by topic, with `keys` | added when the topic comes up |
 | `правила/*.md` | no | behaviour by situation, with `when:` | always / by words / by flag |
+| `guest/` | recommended | the persona for everyone except the owner: its own `SOUL.md`, `IDENTITY.md`, `STYLE*.md`, `реакции.md`, `примеры.md`, `правила/`, `факты/` | in every chat that is not the owner's private one, groups too — **instead of** the files above |
 | `memory/*.md` | no | starting notes (humour, mood, small things of the day) | read and appended by the engine |
 
 What is always in the prompt is `persona.json → files` (default: IDENTITY, SOUL, USER, MEMORY, STYLE).
@@ -128,6 +134,17 @@ What is always in the prompt is `persona.json → files` (default: IDENTITY, SOU
 folder → `persona/` of enabled plugins. The bot writes only to `paths.state`, so the persona folder can be read-only
 (compose mounts `personas/` with `:ro`). Keep `paths.state` separate from the persona folder — the bot warns at start
 if they are the same. A persona file with the same path as a plugin's file overrides it.
+
+**`guest/`** — what other people meet. In a chat with anyone but the owner, and in every group, the files above are not
+read. The only exception is `words.md` (recognition, never in the prompt). `реплики.md` is not shared either: it holds
+real lines from the owner's chat. Samples for others go to `guest/реплики.md`, in the same format. Write in `guest/` the same character without the
+owner: who the persona is, how it talks to people, what it may say about the owner ("we are friends", no more) and the
+safety rules (no passwords, addresses, other people's secrets). Without `guest/SOUL.md` other people get only the name,
+age, city and vibe from `persona.json`, and the log has a warning. `builder check` warns about the missing file, applies
+the usual `keys` / `when` / length rules to `guest/факты/` and `guest/правила/`, and flags a line in `guest/` that repeats
+5 or more words in a row from `USER.md`, `MEMORY.md`, `факты/мы.md`, `правила/отношения.md` or the ordinary `реплики.md`
+(the file and the count, without the line). Changed `SOUL.md` — check whether `guest/SOUL.md` needs
+the same.
 
 **`факты/<topic>.md`**
 
@@ -165,8 +182,8 @@ reaction) or picked it up → good; a bare "ok" (`## meh`) → not like that; si
 reactions instead of a reply).
 
 **`scenarios.md`** — `## <topic>` sections, optionally `! tags: flirt, scene, private`. `private` — about you two,
-never an example in other chats; `scene` — explicit, only once a scene with the owner is going on. **A topic of
-`реплики.md` that is missing from `scenarios.md` counts as private.** No file of your own → the template of the
+`scene` — explicit, used only while a scene is on. Other people never see `реплики.md`, whatever the tags: their samples
+are in `guest/реплики.md`. No file of your own → the template of the
 Learning plugin.
 
 **`реакции.md`** — besides the turn's signals (flirting, explicit talk, stage, mood of the day): `## стадия 1…5`
@@ -183,8 +200,10 @@ to the persona's files cannot switch off, for example, the explicit-sticker filt
 gender; gendered forms go in the persona's own `words.md`. Without `## nsfw_sticker` in any layer no stickers are sent
 until explicit stickers are allowed.
 
-**Gallery** — three folders in the working folder: `галерея/всем` (anyone), `галерея/только мне` (only you, in
-private), `галерея/флирт` (only you, while flirting). See Photos in the [README](README.md).
+**Gallery** — three folders in the working folder: `галерея/всем` (ordinary ones: you, in any talk; nobody else gets her photos), `галерея/только мне` (only you, in
+private), `галерея/флирт` (only you, while flirting). The persona's photos go to your private chat only — to nobody
+else and into no group, whatever the folder; memes, stickers, gifs and voice messages go to others as before. See
+Photos in the [README](README.md).
 
 ### `persona.json`
 
@@ -252,7 +271,7 @@ changes here. Secrets (API keys, bot token, api_id/hash) — only in `.env`; the
 |---|---|
 | `persona` | persona id (`PERSONA=<id>` or `--persona` win) |
 | `owner` | `name`, `id` (Telegram id), `tz`, `city`; `langLevel` — your level in the chat languages (`{"en": "B2"}`) |
-| `people` | `trusted / guests / groups` — `{"<id>": {"name": "…"}}`; `open: true` — anyone may write (as a guest); `bots` — ids of bot accounts the channel cannot tell from people (userbots; the Bot API ones are dropped by the channel itself): the grudges plugin never records their words as an offence, and they do not count as someone ignoring the persona (default: none). A user-account bot without the Telegram bot flag is told from a person only by this list, which is empty by default |
+| `people` | `trusted / guests / groups` — `{"<id>": {"name": "…", "tz": "Europe/Warsaw"}}`; `tz` — this person's clock in their private chat (default: the persona's own clock; the owner's is never shown); `closeness` — in `trusted` / `guests`: set by hand how close the persona is with this person in their private chat (`stranger`, `acquaintance`, `pal`, `friend`; no field — counted from the messages and days; an unknown word — counted too, with a warning in the log); `open: true` — anyone may write (as a guest); `bots` — ids of bot accounts the channel cannot tell from people (userbots; the Bot API ones are dropped by the channel itself): the grudges plugin never records their words as an offence, and they do not count as someone ignoring the persona (default: none). A user-account bot without the Telegram bot flag is told from a person only by this list, which is empty by default |
 | `telegram` | `mode`: `bot` (`BOT_TOKEN`) or `userbot`; `mentionRegex` for groups; `reactionAliases` — see below |
 | `account` | `formerNames` — what this account was called before; `thirdPerson` — words people use about the persona in the third person (whole words; the default has only genderless ones like "bot", "ai"; add your language's pronouns in `persona.json`) |
 | `models`, `providers`, `llm` | models by role, providers, limits |
@@ -261,7 +280,7 @@ changes here. Secrets (API keys, bot token, api_id/hash) — only in `.env`; the
 | `forget` | `keepCopyHours` (default 24): how long the copy that `/forget` makes lives; it holds the erased data. Housekeeping deletes it after this time whatever `backups.keepDays` says (also when it is 0) |
 | `plugins` | `enabled` (allow-list), `paths`, per-plugin settings |
 | `behavior` | `maxUnanswered` (4), `initiateGapMin` (20: minutes between any two of her own first messages in one chat — proactive, nudges, promises, complaints, group posts…), `initiatePerDay` (8: all such messages per chat per day; 0 — no limit), `flirtPhotosAnytime`, `privatePaths` (closed vault folders — set them explicitly), `reachOut`, `group`, `limits` |
-| `chat` | `turn` (default `v1`; `"v2"` — the two-step turn: think, then say. `реакции.md` sections, plugin signals, `behavior.groupWorthMin`, `v2SayHistory`, `plugins.attitude.hurtSay` work only in v2; the Editor plugin works only in v1); `recoverMin` (default 30; 0 — off): after a restart she answers a private message that is younger than this and that no turn handled (one chat at a time, at most 5, one attempt per message; groups, «Saved messages», bots and channels are skipped; only channel posts that arrive after this version are marked as channels, old ones are not; `recoverWaitSec` (120) — how long it waits for a busy chat before skipping it; `recoverPauseSec` (3) — pause between recovered chats; a reply put off because the person kept typing is not marked as handled and is recovered; a message the Telegram catch-up fetches after a recovery turn started gets its own turn); human-like speed: `typingCps`, `readCps`, `typingMaxSec`, `bubblePauseSec`, `quietAfterTypingSec`, `burstDebounceSec`, `minorFollowupChars`; `typeWhileThinking` (default on: «typing…» shows while the model thinks longer than reading would take, credited to the first bubble; never in groups), `typeAheadMaxSec` (cap on that, default 12); `onePhone` (types in one chat at a time); `langAuto` (answer in the other person's language); `crossChat` (links a group and private chats); `humanDelay: false` — no pauses; `v2.noteItemChars` (default 2000): the guard limit for one meme or one photo description in the model's input ("allowed this time", the photo hint; also in v1) — they go whole, only longer text is cut with «…»; `toolKeepChars` (default 1500): a tool reply longer than this is kept in the session history as its beginning plus a cut marker (JSON stays valid JSON: `{"cut": true, "chars": N, "preview": …}`); the current turn still sees it whole; `0` — keep whole; `v2.thinkContextChars` (default 3000; v2 only): the context block of the think step (diary, notes about people, recap) is cut to this many characters; `v2.thinkHistory` (default 12; v2 only): how many last replies the think step sees; `v2SayHistory` (default 0 = off, the whole session): N > 0 — the v2 say step gets about the last N history messages (the window is moved back to the other person's message, so it can be a little larger and a tool call is never split from its result; not a whole number — the setting is ignored with a warning in the log); the think step is unchanged; `timeline.gapMin` (default 30; v2 only): a silence of this many minutes or more is a gap — the history gets a time mark ⟪pause …⟫ after it and the time fact F2 ("after the last pause … the chat was resumed by …", and "with this message" when the message being answered came after a gap) is counted from it, in a private chat only (a group sees F0 only); the mark never goes to the reply |
+| `chat` | `turn` (default `v1`; `"v2"` — the two-step turn: think, then say. `реакции.md` sections, plugin signals, `behavior.groupWorthMin`, `v2SayHistory`, `plugins.attitude.hurtSay` work only in v2; the Editor plugin works only in v1); `recoverMin` (default 30; 0 — off): after a restart she answers a private message that is younger than this and that no turn handled (one chat at a time, at most 5, one attempt per message; groups, «Saved messages», bots and channels are skipped; only channel posts that arrive after this version are marked as channels, old ones are not; `recoverWaitSec` (120) — how long it waits for a busy chat before skipping it; `recoverPauseSec` (3) — pause between recovered chats; a reply put off because the person kept typing is not marked as handled and is recovered; a message the Telegram catch-up fetches after a recovery turn started gets its own turn); human-like speed: `typingCps`, `readCps`, `typingMaxSec`, `bubblePauseSec`, `quietAfterTypingSec`, `burstDebounceSec`, `minorFollowupChars`; `typeWhileThinking` (default on: «typing…» shows while the model thinks longer than reading would take, credited to the first bubble; never in groups), `typeAheadMaxSec` (cap on that, default 12); `onePhone` (types in one chat at a time); `langAuto` (answer in the other person's language); `crossChat` (links a group and private chats); `humanDelay: false` — no pauses; `v2.noteItemChars` (default 2000): the guard limit for one meme or one photo description in the model's input ("allowed this time", the photo hint; also in v1) — they go whole, only longer text is cut with «…»; `toolKeepChars` (default 1500): a tool reply longer than this is kept in the session history as its beginning plus a cut marker (JSON stays valid JSON: `{"cut": true, "chars": N, "preview": …}`); the current turn still sees it whole; `0` — keep whole; `v2.thinkContextChars` (default 3000; v2 only): the context block of the think step (diary, notes about people, recap) is cut to this many characters; `v2.thinkHistory` (default 12; v2 only): how many last replies the think step sees; `v2SayHistory` (default 0 = off, the whole session): N > 0 — the v2 say step gets about the last N history messages (the window is moved back to the other person's message, so it can be a little larger and a tool call is never split from its result; not a whole number — the setting is ignored with a warning in the log); the think step is unchanged; `timeline.gapMin` (default 30; v2 only): a silence of this many minutes or more is a gap — the history gets a time mark ⟪pause …⟫ after it and the time fact F2 ("after the last pause … the chat was resumed by …", and "with this message" when the message being answered came after a gap) is counted from it, in a private chat only (a group sees F0 only); the mark never goes to the reply; `timeline.nightGapH` (default 4) and `timeline.nightEndH` (default 6; v2 only): the night break of the time fact F3 — the first break of this many hours or more today that began before this hour of his clock, if there were messages today before it |
 | `voice.ttsUrl` | your TTS server (see Voice in the [README](README.md)) |
 | `debug`, `vision` | the "brain" bot (`thoughtsChat`, `lang`, `thoughtsLevel`: `brief` / `checks` / `all`); `thinkInputDb` (default true) and `thinkInputDays` (default 7): keep the input of each thought (event `think_input`: signals, context, chat message ids, a hash of the system part) for that many days — in v2 only; the same term keeps the event `length_cut` (the measure of the length cut, see `lengthAfterHooks`); `thoughtDays` (no default): keep the thought of each turn (event `thought`) for that many days; not set or not a positive number — kept forever; `vision.selfCheck` — check at start that the vision model really sees images |
 | `core.disabled` | switch off built-in modules (needs a restart) |
@@ -330,7 +349,7 @@ plugins this one needs. `flags` — for persona rules (`when: <flag>`). Third-pa
 | Name | What |
 |---|---|
 | `tool(access="owner" \| "trusted" \| "guest" \| "group")` | a tool for the model; its docstring is the description |
-| `hook(point, order=…, safety=False)`, `every`, `daily` | a pipeline hook (`incoming`, `gate`, `flags`, `signals`, `outgoing`, `turn_done`, `joined`, `control`, `status`, `menu`, `menu_persona`, `panel`, `reach_weight`, `initiate_block` — `(ctx, chat, reason)` → a reason string closes the chat for her own first messages…), background jobs. A failed hook of the turn (not `status`, `menu`, `menu_persona`, `panel`, `reach_weight`, `initiate_block`) writes a `hook_error` event and counts as returning nothing; `safety=True` (only `gate` and `outgoing`) — if it fails, the turn stops or the reply is not sent |
+| `hook(point, order=…, safety=False, guest=False)`, `every`, `daily` | a pipeline hook (`incoming`, `gate`, `flags`, `signals`, `outgoing`, `turn_done`, `joined`, `control`, `status`, `menu`, `menu_persona`, `panel`, `reach_weight`, `initiate_block` — `(ctx, chat, reason)` → a reason string closes the chat for her own first messages…), background jobs. A failed hook of the turn (not `status`, `menu`, `menu_persona`, `panel`, `reach_weight`, `initiate_block`) writes a `hook_error` event and counts as returning nothing; `safety=True` (only `gate` and `outgoing`) — if it fails, the turn stops or the reply is not sent; `guest=True` (only `notes`, `signals`, `system`; also `@signal`) — the hook may speak in a chat that is not the owner's private one, otherwise it is skipped there |
 | `signal(order=…)` | a fact for turn v2 ("stage 3", "asleep until 9:00"); how to react is in the persona's `реакции.md` |
 | `Gate` | from a `gate` hook: stop the turn and optionally reply with a ready line |
 | `state`, `thoughts`, `examples`, `quoted` | persona state (sleep, busy, mood); the "brain" log; phrases from `примеры.md` |

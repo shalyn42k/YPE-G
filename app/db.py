@@ -100,6 +100,9 @@ MIGRATIONS: list[str] = [
     # 3 — её исходящее, которым она пересказывает чужое (в ядре — только вход в чат; сводка не помечается): в «кто начал» и «сколько прошло» не считается.
     # Только добавление колонки: прежняя сборка на такой базе открывается и пишет (её INSERT называет колонки поимённо)
     "ALTER TABLE messages ADD COLUMN relay INTEGER NOT NULL DEFAULT 0;",
+    # 4 — a meme that may go to anyone (vision marks it, core/chat/memes.py). NULL — not marked yet: closed for foreign chats.
+    # The «;» is required: _exec_script runs only complete statements
+    "ALTER TABLE pics ADD COLUMN foreign_ok INTEGER;",
 ]
 
 

@@ -14,6 +14,8 @@ sad, photo_ask, question, batch, short, scene, scene_rp, scene_sexting, scene_pe
 persona/ включённых плагинов. Пишет бот только в state: persona_file(ctx, rel).
 words.md — слова, которые код узнаёт в сообщениях (флирт, сцена, откровенные просьбы): words(key). Здесь слои
 складываются, а не заменяют друг друга — см. Persona.words.
+
+Чужой чат (не личка владельца) читает гостевой вид — Persona.guest(): только папки guest/ внутри тех же слоёв.
 """
 from __future__ import annotations
 
@@ -28,6 +30,7 @@ FM = re.compile(r"^---\n(.*?)\n---\n?(.*)$", re.S)
 log = logging.getLogger("persona")
 
 DEFAULT_FILES = ["IDENTITY.md", "SOUL.md", "USER.md", "MEMORY.md", "STYLE.md"]
+GUEST = "guest"                                  # the folder inside every layer that a foreign chat reads
 
 # служебное в корне любого слоя персоны — не файлы персоны: база, сессия Telegram (ключ входа), бэкапы, медиа, галерея,
 # скрытые файлы. memory/ и MEMORY.md сюда не входят: это заготовки памяти — часть персонажа.
@@ -96,6 +99,15 @@ class Persona:
     lore_budget: int = 1800
     extra: Callable[[], list[Path]] | None = None
     _cache: dict[Path, tuple[float, Doc]] = field(default_factory=dict, repr=False)
+    _guest: "Persona | None" = field(default=None, repr=False)
+
+    def guest(self, intro: str = "") -> "Persona":
+        """What a chat that is not the owner's private one reads: guest/ of every layer and nothing else from the ordinary
+        files (except words()). intro stands for a missing guest/SOUL.md — the ordinary one is never taken."""
+        if self._guest is None:
+            files = list(self.files) if "SOUL.md" in self.files else [*self.files, "SOUL.md"]
+            self._guest = GuestPersona(self.root, self.state, files, self.lore_budget, full=self, intro=intro)
+        return self._guest
 
     def layers(self) -> list[Path]:
         """Слои сверху вниз: кто раньше, тот главнее."""
@@ -241,3 +253,32 @@ class Persona:
             out.append(l)
             n += len(l) + 1
         return "\n".join(l for l in lines if l in out)
+
+
+@dataclass
+class GuestPersona(Persona):
+    """The guest view of a persona (Persona.guest). Read-only: files are written by persona_file from the full view."""
+    full: Persona | None = None
+    intro: str = ""
+    _warned: bool = field(default=False, repr=False)
+
+    def layers(self) -> list[Path]:
+        return [layer / GUEST for layer in self.full.layers()]
+
+    def words(self, key: str) -> re.Pattern | None:
+        return self.full.words(key)                  # recognition only, it never reaches a prompt
+
+    def _no_soul(self) -> str:
+        if not self._warned:
+            self._warned = True
+            log.warning("no guest/SOUL.md: foreign chats get only name, age, city and vibe from the persona's settings")
+        return self.intro
+
+    def text(self, rel: str, default: str = "") -> str:
+        if rel == "SOUL.md" and not self.find(rel):
+            return self._no_soul()
+        return super().text(rel, default)
+
+    def doc(self, rel: str) -> Doc | None:
+        d = super().doc(rel)
+        return Doc(rel, {}, [], self._no_soul()) if d is None and rel == "SOUL.md" else d

@@ -190,7 +190,7 @@ async def journal_tick(ctx):
             nm.add(who.casefold())
             if chat < 0 and (to := addressee(ctx.db, ctx.cfg, r, getattr(getattr(ctx.channel, "me", None), "id", None))):
                 who += f" → {to}"
-            body = " ".join(((r["text"] or "") + " " + media_text(r["media"])).split())[:220]
+            body = " ".join(((r["text"] or "") + " " + media_text(r["media"], ctx.cfg.owner_id, ctx.cfg.owner_id)).split())[:220]
             if body:
                 lines.append(f"  {S.hm(tz, r['ts'])} {who}: {body}")
         if lines:

@@ -65,7 +65,8 @@ async def tease(ctx):
             continue
         teased.add(key)
         ctx.db.set("tease:done", list(teased)[-50:])
-        pool = canned(ctx, "поторопить", "behavior.tease", [])          # слова — только персоны; нет — не торопит
+        pool = canned(ctx, "поторопить", "behavior.tease", [],          # слова — только персоны; нет — не торопит
+                      persona=ctx.persona_for(uid))
         if pool and random.random() < float(ctx.cfg.get("behavior.teaseChance", 0.6)):
             line = random.choice(pool)
             if not S.can_initiate(ctx, uid, "tease")[0]:

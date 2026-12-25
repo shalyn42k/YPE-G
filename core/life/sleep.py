@@ -101,13 +101,15 @@ def sleep_gate(ctx, batch):
     return Gate(f"😴 Спит (подъём ~{S.hm(S.his_tz(ctx), s.get('wakeAt'))} по времени собеседника): болтовня заглушена", reply)
 
 
-@hook("notes", order=20)
+@hook("notes", order=20, guest=True)
 def sleep_note(ctx, topic):
     if S.asleep(ctx.db):
         s = S.sleep_state(ctx.db)
         if dozing(ctx):
             return ("[You have just gone to bed and are falling asleep. Answer briefly and sleepily, your own way, no new "
                     "topics, and sleep — NO_REPLY after that.]")
+        if ctx.is_foreign_chat:
+            return "[YOU ARE ASLEEP.]"
         return (f"[YOU ARE ASLEEP since {S.hm(S.his_tz(ctx), s.get('since'))} (their time), you will wake up around "
                 f"{S.hm(S.his_tz(ctx), s.get('wakeAt'))}.]")
     return None
@@ -210,25 +212,29 @@ async def wake_inbox(ctx):
             ctx.db.delete(f"sleep:woke:{gid}")
 
 
-@hook("notes", order=21)
+@hook("notes", order=21, guest=True)
 def woke_note(ctx, topic):
     since = ctx.db.get(f"sleep:woke:{ctx.chat_id}")
     if not since:
         return None
-    return (f"[You have just woken up. These messages came while you were asleep (since {S.hm(S.her_tz(ctx), since)} your "
-            "time), and you are only reading them now. Answer like someone who just saw them in the morning — you may say "
+    when = "" if ctx.is_foreign_chat else f" (since {S.hm(S.her_tz(ctx), since)} your time)"
+    return (f"[You have just woken up. These messages came while you were asleep{when}, "
+            "and you are only reading them now. Answer like someone who just saw them in the morning — you may say "
             "you just woke up, no report about your sleep. They wrote while you were asleep: it was you not answering, not "
             "them being silent — do not blame them for silence. Answer what they asked. If something is no longer "
             "relevant — react to that.]")
 
 
-@hook("signals", order=20)
+@hook("signals", order=20, guest=True)
 def sleep_signal(ctx):
     """v2: спит / только что проснулась — факты."""
     if S.asleep(ctx.db):
+        if ctx.is_foreign_chat:
+            return "you are asleep"
         s = S.sleep_state(ctx.db)
         return f"you are asleep since {S.hm(S.his_tz(ctx), s.get('since'))}, you will wake up around {S.hm(S.his_tz(ctx), s.get('wakeAt'))}"
     since = ctx.db.get(f"sleep:woke:{ctx.chat_id}")
     if since:
-        return f"you have just woken up; these messages came while you were asleep (since {S.hm(S.her_tz(ctx), since)})"
+        when = "" if ctx.is_foreign_chat else f" (since {S.hm(S.her_tz(ctx), since)})"
+        return f"you have just woken up; these messages came while you were asleep{when}"
     return None

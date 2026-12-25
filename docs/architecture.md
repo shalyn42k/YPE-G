@@ -30,7 +30,7 @@ first" waits for one decision on initiative, a new plugin waits for the plugin c
 the live persona right now (a turn drops, something behind the hard boundary leaked — keys, secrets, private paths (§9, §14) — money is spent): this is fixed at once, by
 fixing the cause, with no new word lists or filters. The list is complete: everything else, for example "promised a
 photo and did not send it", waits for its step (here, step 4). An ordinary fact from the
-private chat showing up in a group is not an exception either: it waits for the memory step (decision 38).
+private chat showing up in a group is a bug since decision 39: a foreign chat gets only what is explicitly allowed (§9).
 
 **Decided or not decided.** Decisions taken, with their reasons, are in §19. What is marked *(not decided)* still
 waits for a decision: nothing is built on it.
@@ -175,11 +175,11 @@ were not written here before the test existed.
   control panel). The table lists no such import for core.
 - Found by the layer test, 22.12: the adapters `app/channels/telegram.py` and `app/channels/bot.py` import
   `app.config` and `app.persona`, which are engine modules.
-- Files over the size limit: `app/engine.py` (1058† lines), `plugins/photogen/photogen.py` (~670†),
+- Files over the size limit: `app/engine.py` (1091† lines), `plugins/photogen/photogen.py` (~670†),
   `plugins/attitude/attitude.py` (~630†), `plugins/learning/trainer.py` (~620†), `app/channels/telegram.py` (~610†),
   `core/core/forget.py` (~520†), `core/work/files.py` (~520†), `core/people/guests.py` (~510†),
-  `core/debug/panel.py` (~500†), `app/turn2.py` (~560†), `core/debug/thoughts.py` (~600†). `attitude.py`, `forget.py`
-  and `files.py` were not in this list before the test existed; `turn2.py` went over the limit with step 3.
+  `core/debug/panel.py` (~500†), `app/turn2.py` (567†), `core/debug/thoughts.py` (~600†). `attitude.py`, `forget.py`
+  and `files.py` were not in this list before the test existed; `turn2.py` went over the limit with step 3 (526 after the thought parser moved to `app/thought.py`, 0.5.5).
 - Module-level mutable state†: `app/lifecycle.py`, `app/turn2.py`, `core/chat/voice.py`, `core/debug/thoughts.py`,
   `core/debug/panel.py`, `core/debug/panel_build.py`, `core/life/memlock.py`, `core/work/files.py`,
   `plugins/learning/trainer.py` (a `global` statement, or a mutable container under a lowercase name).
@@ -236,20 +236,20 @@ v2: think → say] → filters → deliver.)
 
 - **Two pipelines.** `chat.turn` switches between v1 (`app/engine.py`) and v2 (`app/turn2.py`). shalyn42k's persona
   runs v2 since 2026-12-20; the default is still v1. v2 is built on v1: v1 hooks are struck by name (a list of 14
-  function names, `REPLACED`). There are 48† `notes`/`system` hooks (45† and 3†). In v2, core notes, except `REPLACED`,
+  function names, `REPLACED`). There are 49† `notes`/`system` hooks (46† and 3†). In v2, core notes, except `REPLACED`,
   go into the context of think and say (`_named_notes`, `scene_by_thought`, `say_history` in `app/turn2.py`); v2
   skips plugin notes and `system` (`_named_notes`, `turn`) — in v2 a plugin speaks through signals and
   `ctx.report["say_facts"]` lines (up to three, for say, in `turn`).
 - **Think** sees: the think prompt, tool groups, persona core, reactions, liked examples, signals, the last 12 replies,
   and a context block cut at 3000 characters (diary, people notes, yesterday's recap — whatever fits). It does not see
-  `MEMORY.md`, the owner profile or the manner. It returns 14† fields (`THOUGHT_KEYS`), the last of them `facts` (the ONE numbered
+  `MEMORY.md`, the owner profile or the manner. It returns 15† fields (`THOUGHT_KEYS`), among them `facts` (the ONE numbered
   time line the reply needs, §7); five (`other`, `feel`, `want`, `length`, `use`) are cut to 200 characters; `answer` is read by nobody.
 - **Say** sees the persona prompt, memory, the owner profile, rules, the session history, tools and a retelling of
   the thought. In v2 it gets the time as the `time_facts` note (both clocks and F0, plus the time line the thought chose, §7) and the pause marks in the history; it sees
   reactions only through the thought's text.
 - **Tools by form.** Say gets text tools plus the tools of the form think chose (`_tools`, `app/turn2.py`); photo tools
   only when the form is `photo`. When think picks `text`, she cannot send a photo even if she then decides to send it.
-- **23† output filters** patch or cancel the reply; length is set in five places and the length filter cuts about one
+- **24† output filters** patch or cancel the reply; length is set in five places and the length filter cuts about one
   reply in four. With `behavior.voice.lengthAfterHooks: true` the cut moves to the last step: `turn()` puts the limit
   in `ctx.report["length_cap"]` and the hook `cap_length` (`core/chat/length.py`, order 999 — the last, never put a hook
   above it) cuts after all other filters, counting lines per bubble (so « / » counts); a stage direction (a whole line in `*…*`) is not a reply, all lines are
@@ -267,8 +267,8 @@ v2: think → say] → filters → deliver.)
   The note `real_lines` (her real replies) carries a length norm («usually answer with N messages»): in v2 only think sees
   it (the full note sits in `ctx.report["think_notes"]`); say gets the samples and the question habit without it, so
   the length is the thought's. In v1 the note is whole.
-- **Errors.** Only `LLMError` is caught around think; any other error while parsing think's answer drops the turn
-  (a message id returned as `"#29"` no longer does: `#` is stripped). An error in a hook of the turn — a gate, a flag,
+- **Errors.** Only `LLMError` is caught around think (a network failure: `llm_error`, the turn goes on with an empty
+  thought, no parse events). Parsing think's answer (`app/thought.py`) never raises, see the table below. An error in a hook of the turn — a gate, a flag,
   an output filter, a signal or a note, of the core or of a plugin — is caught by `_hook` and written as `hook_error`
   (§12); the turn goes on as if the hook returned nothing, except a failed safety hook (`gate`, `outgoing`): it stops
   the turn or the reply. A turn that is still dropped (the batch is already taken) is retried once after a restart —
@@ -292,8 +292,26 @@ deliver.)
 | deliver | reply | bubbles, media, statuses; a decision log entry (§15) | code |
 
 - **Parsing a model answer never raises.** Every parser of model output returns a safe value on any input; parse
-  errors are logged as events, separate from network errors. *This is the first parsing change (§18, step 4), test
-  before code; the dead field `answer` is removed in the same change.*
+  errors are logged as events, separate from network errors. *Done for the thought (§18, step 4, piece 1); the dead
+  field `answer` is removed in a later piece of the same step.* `parse_thought_full(text)` in `app/thought.py` returns
+  the thought and a list of `(field, error class)`; `parse_thought(text)` returns the thought only. The table
+  `THOUGHT_FIELDS` holds (name, coercion, default) per field; `THOUGHT_KEYS` in `app/turn2.py` stays a written tuple (a doc test reads it)
+  and a test checks that it names the same fields in the same order. The turn writes `thought_field_error`
+  (`field`, `error`) per bad field and `thought_parse_error` (`error`) when the whole JSON did not parse; a network
+  failure is `llm_error` and writes neither. `null` or a missing field is never an error.
+
+  | field | an error is | value then |
+  |---|---|---|
+  | `other`, `feel`, `want`, `use`, `length` | a list or an object (a number becomes a string: `use: 5` is a meme number) | `""` |
+  | `serious`, `task`, `about_owner` | none of: bool, 0/1, `"0"`/`"1"`, `"true"`/`"false"` (any case); `""` and `null` are not errors | as before, `bool(x)` |
+  | `answer` | not a list; an item that is not a number (also `"²"`) | the item is dropped |
+  | `reply_to` | not a number (also `"²"`) | `None` |
+  | `worth` | not a number, or a number too long to be finite (400 digits; `""` is not an error; a number above 10 becomes 10, as before) | `None` |
+  | `need`, `facts`, `scene`, `form` | none: unknown values are dropped or normalised as before | the default |
+
+  Changed by this piece: `"false"` in `serious`/`task` was `True`, now `False`; a list in a text field was joined into a
+  string, now `""` with an event. An unknown value in `serious`/`task` (`"yes"`, `2`, a list) keeps `bool(x)` and gets an event.
+  Module-level numbers of `app/`, `core/`, `plugins/` are listed in `tests/data/numbers.json`; `tests/test_numbers.py` fails when one changes unannounced.
 - **Base tools** are a small fixed set: reply, photo, sticker, memory. The set is kept small because with a large one
   the model writes a call as text; the share of such calls is measured on the bench before and after.
 - **Cut priority** for think's context: what is cut first is written down and covered by a test (current: plain
@@ -401,22 +419,26 @@ Status: *done in the tree (step 3, 22.12)*; the dialogue number on the bench (be
 - The facts are numbered lines, `lines(f)` in `timeline.py` (`line(f)` joins them with `; `), one rounding for all of
   them (whole minutes, `// 60`; the marks use it too):
   `F0: since the last message in this chat: 3 h` (from the last message of either of them; always there),
-  `F1: today's first message (before this one) — yours|theirs, 09:10` (by his clock),
+  `F1: today's first message (before this one) — yours|theirs, 09:10` (by his clock; when there is a night break the line adds "— the tail of the night talk; the morning is F3"),
   `F2: after the last pause of 5 h the chat was resumed by you|them at 18:40` (the last resumption within the last 16
   hours, not the calendar day, so a return at 23:40 is still there at 00:10) or, when the message being answered itself
   came after a pause of `gapMin` or more, `F2: after a pause of 5 h the chat was resumed by them with this message`.
+  `F3: after the night break — you wrote first, at 07:22, 4 messages before they answered` (0.5.5): the first break of
+  at least `chat.timeline.nightGapH` (4) hours since his local midnight that began before `chat.timeline.nightEndH` (6) (his clock; `docs/setup.md`; a daytime break is not the night one), if there were messages today before it; who wrote first after
+  it, when, and how many in a row before the other one answered. Searched over every message of today, as F1 (the same
+  `since`), not only the last `LOOKBACK`; no break, or nothing before it today — no line; a group has no F3.
   F1 and F2 count the rows before the current batch (`old`): the batch is already in `messages`, and counted in it
   would be the "first after the pause" itself. Only in a private chat: **a group sees F0 only**, since "who wrote
   first" there is per person while the marks run over the whole chat (a change of behaviour in groups).
-  Besides the old keys `facts()` returns `tz` (his time zone) and `group` (read by `lines()` to cut F1/F2 in a group),
+  Besides the old keys `facts()` returns `tz` (his time zone) and `group` (read by `lines()` to cut F1/F2/F3 in a group),
   `first_today_ts` and `resumed_ts` (the times that `lines()` turns into `hh:mm`) and `resumed_now_min` (the pause before the
-  current message, or `None`; `lines()` reads it for "with this message"); nobody else reads them.
+  current message, or `None`; `lines()` reads it for "with this message") and `night_break` (the night break for F3: who wrote first after it, when, how many in a row, or `None`); nobody else reads them.
 - Think: the `perception` signal takes the time and the joined lines from `facts()`; it formats no time itself (a test
   reads its code with `ast`). The thought field `facts` (`["F1"]`; read tolerantly: `"f1"`, `1`, `"1"`, one value or a
-  list; anything else is dropped) names the ONE line the reply needs (the prompt ties each to a question: `F1` — who wrote first today, `F2` — who resumed after the last pause, `F0` — how long since the last message; `[]` if time is not part of the reply; of two numbers only one goes on — the first of `F1`/`F2`, else `F0` — `one_fact` in `app/turn2.py`). A number the turn does not have (`F9`, `F1` in a
+  list; anything else is dropped) names the ONE line the reply needs (the prompt ties each to a question: `F1` — who wrote first today, `F2` — who resumed after the last pause, `F3` — who wrote first after the night break (the morning; after a night talk "who wrote first today" is F3 too — shalyn42k, 24.12), `F0` — how long since the last message; `[]` if time is not part of the reply; of two numbers only one goes on — the first of `F1`/`F2`/`F3`, else `F0` — `one_fact` in `app/turn2.py`). A number the turn does not have (`F9`, `F1` in a
   group) is dropped and written as the event `thought_bad_fact`; a non-empty value that gives no number at all (`"abc"`) is the same event, not silence; a failure while reading the field gives `[]` and a
   log warning. The field is also in the `thought` event.
-- Say (v2 only): the note `time_facts` (not in `REPLACED`) carries both clocks and F0 always; the lines F1/F2 that the
+- Say (v2 only): the note `time_facts` (not in `REPLACED`) carries both clocks and F0 always; the lines F1-F3 that the
   thought named in `facts` are added inside the same brackets (`scene_by_thought` in `app/turn2.py`, after the thought;
   the lines are computed once, by `time_facts`, and kept in `ctx.report["time_lines"]`). No thought or an empty field —
   clocks and F0 only. `tools/eval` calls `think` without `time_facts`, so there the field is read but gets no lines.
@@ -476,21 +498,49 @@ Hygiene, `/forget` and the memory lock (`core/core/forget.py`, `core/life/housek
 
 Status: *partial*.
 
-**As is.** Other chats reach a turn through the diary, people notes and pieces of private chats. A diary line from the
-owner's private chat is private by default, but an explicit "not private" from the model makes it shared. Keys,
-system internals and private paths never enter a turn (done).
+**As is.** A foreign chat is any chat whose id is not the owner's private one: every other person and every group, also
+a group the owner is in. It is decided by the chat id (`Ctx.is_foreign_chat`), not by the tier: background tasks and
+`ctx.send` carry the owner's tier into other chats. In a foreign chat the prompt is built only from what is explicitly
+allowed (decision 39):
+- **Persona files** — only from `guest/` inside each persona layer (`Persona.guest()`, `ctx.persona`). The ordinary
+  `SOUL.md`, `USER.md`, `MEMORY.md`, rules and facts are not read. The exception is `words.md` (recognition, never in
+  a prompt); reply samples for others are `guest/реплики.md`. Phrases of `persona.json` are not used there either. No `guest/SOUL.md` —
+  name, age, city and vibe from the settings and one warning in the log.
+- **Hooks** at `notes`, `signals`, `system` run only with `guest=True`. The list is pinned by
+  `test_exactly_these_hooks_are_open_to_foreign_chats`. Being busy, asleep or in a mood is told without the reason.
+- **The notebook** (`core/people/notes.py`) shows a foreign chat only the lines written from it: code puts
+  `[chat <id>]` at the end of such a line. The file itself is always read and written whole.
+- **A private chat stays private for a group**: a group turn knows with whom she also talks privately, not what was said
+  (`core/chat/crosschat.py`); a quarrel counts only where it happened; a meme somebody sent her privately is not shown
+  or sent elsewhere; her lines on a screenshot are quoted only in the chat they came from.
+- A background task that writes to another chat takes the persona of that chat: `ctx.persona_for(chat_id)`.
+- **Voice, memes, stickers, gifs on request**: the thought in a foreign chat is told which forms it really has
+  (`turn2.foreign_forms`: the tool is given to this tier, the speech server is set); another form becomes `text`. With the
+  form `text` the say step has no tool to send with, so its last line says so (`TEXT_ONLY`). A meme mentioned in words is
+  never sent after the reply; when nothing fits her words, the tool gives another allowed one at once.
+- **A question about the owner**: only a foreign chat asks the thought for `about_owner`; if it is true, the say step ends
+  with `ABOUT_OWNER`: at most who they are to you, as the persona's own files put it. The rule alone, at the top of the prompt, let a made-up place through. The thought reads `guest/SOUL.md`, not `guest/правила/`: what may
+  be said about the owner belongs in SOUL.
+- **The persona's photos** go to the owner's private chat only. The lock is in the channel: `send_file` and `forward`
+  raise `PermissionError` elsewhere unless `what="meme"`, which only `memes.send_pic` passes, for a meme whose file is
+  not one of her photos. In front of it: `media_send` takes only `kind="meme"`, `photo_take` is an owner tool that
+  refuses before the generator, the thought's form `photo` becomes `text`, and one line tells the model so. Stickers,
+  gifs and voice messages go as before. A meme goes there as a file, never as a forward: a forward names the group it
+  came from, and only if it is marked as fit for anyone (`pics.foreign_ok`; not marked — closed) and is a still picture:
+  one SQL condition, `memes._seen_here`. 18+ memes and stickers follow the chat, not the sender's tier. Not covered: the "brain" log chat
+  (`debug.thoughtsChat`).
+
+Left open on purpose: the owner's name; what the owner writes in a shared group; the reason of `reach_out` (the owner
+asks "write to her…", the model picks the words); old replies in the history of the same chat.
 
 **Target.**
-- Every fact carries where it came from (§8). **Code** decides what may enter a turn in a given place: nothing from the
-  owner's private chat goes into a group or a guest's turn unless the fact is explicitly marked "shareable".
-- *(not decided)* **Who sets the "shareable" mark.** Decided by the memory step (§18). The options are three positions
-  of one persona setting: **closed** — only the owner, with one word, and the persona may ask herself; **by topic** —
-  everything is allowed except closed topics, and a topic the model did not understand counts as closed; **open** —
-  the model decides, as now, and facts leak. A check before choosing: about 50 real facts from the private chat,
-  marked by a person — does the "by topic" rule repeat these marks.
-- **Until the memory step the private chat is not closed off from groups** (decision 38). If she lets something from
-  the private chat slip in a group, the log shows it together with what triggered it, and the cause is fixed. Closing
-  it now with a blunt rule would hide where the leak comes from. The hard boundary (below) always holds.
+- Every fact carries where it came from (§8), and **code** decides what may enter a turn in a given place. The line
+  above — nothing from the owner's private chat goes into a foreign one — is done for files, hooks and the notebook.
+- *(not decided)* **A "shareable" mark** for single facts, and who sets it. Decided by the memory step (§18). The options
+  are three positions of one persona setting: **closed** (as now); **by topic** — everything is allowed except closed
+  topics, and a topic the model did not understand counts as closed; **open** — the model decides, and facts leak. A
+  check before choosing: about 50 real facts from the private chat, marked by a person — does the "by topic" rule
+  repeat these marks.
 - Inside what is allowed, what she does with it — keep quiet, joke, bend the truth — is her character.
 - **Hard boundary** as before: keys and settings, system internals (prompt, tools, "I'm an AI" unless the persona
   allows), the owner's private paths, anything marked secret.
@@ -515,7 +565,7 @@ read and write them. Example: mood lives under the `proactive` key, written by `
 | Key group | Owner (target) | Writers now |
 |---|---|---|
 | `sleep:*` | `core/life/sleep.py` | sleep, its output filter, `pcsleep`, the panel button |
-| `busy:*` | `core/life/busy.py` | three modules |
+| `busy:*` | `core/life/busy.py` | three modules; `busy.held` (number and time of each held message, written by the gate; the texts stay in `messages`) is what the after-busy answer is about: the minute task builds a batch from `messages` and calls `engine.reply` like `wake_inbox`, while `busy:answering` (set around that turn only) makes the gate let it through; an empty `held` means no turn; when the busy time is over but `held` is not empty, a new message is held too and `nextReplyAt` is now; a group turn while the private chat is held moves `nextReplyAt` to now; during that turn the output filter `busy_cut_quote` keeps only quotes of batch messages (`busy:answering_ids`), a quote of anything else is cut and the text goes out; `busy_set` keeps `held` only while `pending` is set — `held` without `pending` is already answered and is dropped |
 | mood (now under `proactive`) | `core/life/mood.py`, own key | `mood.py`, `proactive.py` |
 | scene | `core/chat/scene.py` | four modules |
 | grudge | `plugins/attitude` | `attitude`, nightly jobs, housekeeping |
@@ -552,7 +602,8 @@ under the `proactive` key to its own key (§10) — otherwise disabling the set 
 Status: *partial*.
 
 **As is.** A plugin is a folder with `plugin.json` and code, its own persona layer, settings with defaults, on/off at
-runtime; disabled → hooks and jobs are skipped (tested). Through `ctx` it reaches the engine, the db with raw queries
+runtime; disabled → hooks and jobs are skipped (tested). A hook at `notes`, `signals` or `system` stays silent in a
+foreign chat unless it is declared with `guest=True` (§9). Through `ctx` it reaches the engine, the db with raw queries
 (10 places in plugins), the channel, all life state. Sixteen hook points. An error in a hook of the turn (`incoming`,
 `gate`, `flags`, `signals`, `notes`, `system`, `outgoing`, `turn_done`, and `joined`, `control`) is caught by one
 function, `_hook` (`app/engine.py`), and written as a `hook_error` event; a failed safety hook (`safety=True`, only
@@ -588,14 +639,14 @@ Status: *partial*.
 - **Engine text for the model is in English**, with no grammatical gender, no character, no emojis or names.
   *(mostly done; leftovers: Russian enum values in the think prompt, `plugins/learning`.)*
 - **Engine prompts live in files** (`app/prompts/*.md`, `plugins/<x>/prompts/*.md`). *(not done: strings in
-  `turn2.py` and elsewhere; 45† notes hooks and 14† signals hooks (9† in core, 5† in plugins) can add to a prompt; the
+  `turn2.py` and elsewhere; 46† notes hooks and 15† signals hooks (10† in core, 5† in plugins) can add to a prompt; the
   same fact is often written twice, as a note for v1 and a signal for v2.)*
 - **Model profiles** `models/<name>.json` for temperature, reasoning, limits, quirks. *(not done)*
 - **Structured output instead of regex parsing** wherever the model returns data. *(partial: the thought only.)*
 - **Eval on 2–3 different models** (cheap fast, mid, another vendor) on a demo persona. A prompt change is accepted only
   if no model got worse. *(partial: `tools/eval/` exists and runs one model, a stub or the settings' own; several models in one run — not done; the bench with real data lives in the private repo.)*
 - **Output filter registry.** Every filter that patches model output is registered: what it catches, which model,
-  date and a test example. The number of filters should go down. *(partial: 5 rows registered, about 23† filters
+  date and a test example. The number of filters should go down. *(partial: 5 rows registered, about 24† filters
   exist and the number grows.)*
 
   | Filter | What it catches | Example | Test |
@@ -604,6 +655,7 @@ Status: *partial*.
   | `no_thinking`: THINK_WEAK | 3+ different weak signs of the model talking to itself, incl. about the number of its messages (2026-12-20) | `Это 4-е сообщение. В пределах трёх? … объединю. Может:` | `test_reasoning_about_message_count_never_reaches_him` |
   | `no_thinking`: INSTR_* | a list of instructions to itself instead of a reply | `И не пиши ничего лишнего. И не ставь точку.` | `test_instruction_garbage_never_reaches_him` |
   | `no_time_mark` | a pause mark from the history that the model copied into its reply (§7); not a safety filter | `ну ⟪pause 3 h · 14:05⟫ привет` | `test_mark_never_reaches_the_text` |
+  | `no_parrot` (order 65) | the first bubble repeats his words (a short one, all words from his last message by word start; one word without `?` — only the very same word; with `?` — by word start, as before). Not an echo: an answer to his question (his last message ends in `?`, the first bubble does not) and a one-word other form of his root (`напомню` to `напомни`) | `хочу больше` → `Больше значит\n\n…` | `test_parrot_first_bubble_dropped`, `test_parrot_keeps_an_answer_to_his_question`, `test_parrot_one_word_of_another_form_is_an_answer` |
   | `cap_length` (order 999, only with `lengthAfterHooks`) | more reply lines than the thought's `length` + reserve, counted on what goes out (« / » too) | `*a*\n*b*\nраз\nдва\nтри` at allowance 2 | `test_with_key_slash_bubbles_are_counted` |
 
 - **Service messages are not her voice.** A plugin's service text to the owner («передала системе») goes in a form
@@ -718,10 +770,12 @@ AI" are requirements for the persona; their place is in the persona files, not i
   mode (history from a db snapshot); every comparison is a paid run, with shalyn42k's consent and a stated amount.
 - **The decision log** (`events`) records per turn: the thought fields, tools called and **their result or error**,
   **media sent from the gallery or as a meme**, **why she stayed silent**, filters that fired, think and say usage, model timeouts, hook
-  errors. *(Not written: a parse error — the thought parser returns an empty thought without an event.)*
+  errors. A parse error is written as `thought_parse_error` / `thought_field_error` (0.5.5, below).
 - **What she saw, what she decided, what she did**: the log keeps the input of the thought — what went into its
   context — next to the thought and the actions, so whoever checks a turn sees the thought and what it was formed
   from. Written now (v2 turn: `app/turn2.py`; shared code: `app/engine.py`):
+  - `thought_field_error`: `chat`, `field`, `error` (class name) — one field of the thought did not parse, it got its default (§4).
+  - `thought_parse_error`: `chat`, `error` (class name) — the thought's JSON did not parse at all, the thought is empty (§4); a model error is `llm_error`, not this.
   - `thought_bad_fact`: `chat`, `fact` — the thought named a time line (`F9`, or `F1` in a group) that this turn does not have; it is dropped.
   - `think_input`: `chat`, `signals`, `context` (the "Context" block, cut by `chat.v2.thinkContextChars`), `history`
     (how many chat messages went in), `batch` (ids of the incoming), `occasion` (a turn with no incoming, first 300
@@ -940,7 +994,8 @@ are not repeated here — they stand in their sections.
 | 21 | **Memory is a facts table, and code feeds it into the turn** (§8) | about twenty stores, written by appending and retelling: an error removed from one stays in two others. She almost never calls search herself |
 | 31 | **Memory is built after steps 3–5** (§18) | the facts table needs intents to know what to remember |
 | 32 | **Semantic search only by measurement** (§8) | first we count how often word search finds nothing; few misses — it is not needed |
-| 38 | **The private chat is not closed off from groups until the memory step** (§9) | better to see what she let slip and what triggered it, and fix the cause, than to close it with a blunt rule and not see it. The hard boundary — keys, secrets, private paths — always holds |
+| 38 | **The private chat is not closed off from groups until the memory step** (§9) — *replaced by 39* | better to see what she let slip and what triggered it, and fix the cause, than to close it with a blunt rule and not see it. The hard boundary — keys, secrets, private paths — always holds |
+| 39 | **A foreign chat gets only what is explicitly allowed** (§9): `guest/` files and hooks with `guest=True` | personal things about the owner reached strangers by many paths at once; a list of closed paths is never complete, and a new file or hook would be open until somebody notices. Here the mistake by default is to say too little. The price — a second, shorter set of persona files |
 
 ### Initiative, plugins, scheduler
 
@@ -963,7 +1018,7 @@ are not repeated here — they stand in their sections.
 | 35 | **An urgent fix goes out at once; version marks catch up by the next release** (§17) | security and data loss do not wait for rereading all the docs; the check is not lost, it moves to the next release |
 | 37 | **A failed safety filter stops the reply; any other failed hook counts as returning nothing** (§14) | a leak filter that fails open would let out what it was meant to hold back; silence shows in the log and gets fixed, a leak cannot be taken back. Other hooks must not drop the whole turn |
 
-Decisions 18 and 23–38 were taken on 2026-12-21, the rest earlier. A dash in the "Why" column — the reason is not
+Decisions 18 and 23–38 were taken on 2026-12-21, 39 — on 2026-12-25, the rest earlier. A dash in the "Why" column — the reason is not
 written down.
 
 ---

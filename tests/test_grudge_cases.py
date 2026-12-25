@@ -4,7 +4,6 @@
 (strict — упадёт, пока xfail не снят). Имена — выдуманные: обидчик Bob, владелец Owner, персона Pat.
 """
 import json
-import re
 import time
 
 from app.db import DB
@@ -294,7 +293,7 @@ async def test_grudge_group_note_survives_rethink(tmp_path, monkeypatch):
     await eng.reply([m])
     assert len(eng.llm.reqs) == 2
     for r in eng.llm.reqs:
-        assert "has not answered you in private" in str(r.messages[-1])
+        assert "has not answered you in private" not in str(r.messages[-1])    # grudge_* never reaches a foreign chat
 
 
 async def test_v2_attitude_reaches_say(tmp_path):
@@ -302,7 +301,7 @@ async def test_v2_attitude_reaches_say(tmp_path):
     (hurt 1) идёт отдельной строкой плагина — см. тест ниже."""
     eng, ch = mk(tmp_path, [thought(), ChatResult("hm, hello", [], "x:y")], extra=V2)
     at = _at(eng)
-    at.record(octx(eng), GROUP, [{"id": GUEST, "kind": "наезд", "hurt": 3, "what": "called her stupid"}])
+    at.record(octx(eng), GUEST, [{"id": GUEST, "kind": "наезд", "hurt": 3, "what": "called her stupid"}])
     await eng.reply([msg(GUEST, "hello Pat", mid=3)])
     think, say = eng.llm.reqs
     assert "towards them" in think.messages[0]["content"]                      # сигнал в «подумать» есть
@@ -327,10 +326,9 @@ async def test_v2_grudge_group_no_private_text_and_keeps_rule(tmp_path, monkeypa
     m = msg(GROUP, "lunch?", sender=OWNER, mid=60)
     eng.db.add_message(GROUP, "in", m.text, tg_id=60, sender_id=OWNER, ts=now - 60)
     await eng.reply([m])
-    assert len(eng.llm.reqs) == 2 and "has not answered you in private" in eng.llm.reqs[0].messages[0]["content"]   # эпизод дошёл
+    assert len(eng.llm.reqs) == 2 and "has not answered you in private" not in eng.llm.reqs[0].messages[0]["content"]
     blob = " ".join(str(r.system) + str(r.messages) for r in eng.llm.reqs)
     assert "PRIVATE-LINE-42" not in blob
-    assert re.search(r"private[^.]*retell|retell[^.]*private", blob)           # правило «не пересказывай личку» осталось
 
 
 async def test_owner_dm_knows_offender_history(tmp_path):
@@ -369,7 +367,7 @@ async def test_scenario_hurt_then_reply_then_reach_out(tmp_path, monkeypatch):
     monkeypatch.setattr(S, "quiet_now", lambda ctx: False)
     monkeypatch.setattr("random.random", lambda: 0.0)
     c = octx(eng)
-    at.record(c, GROUP, [{"id": GUEST, "kind": "наезд", "hurt": 3, "what": "called her stupid in front of everyone"}])
+    at.record(c, GUEST, [{"id": GUEST, "kind": "наезд", "hurt": 3, "what": "called her stupid in front of everyone"}])
     await eng.reply([msg(GUEST, "hello Pat", mid=3)])
     think = eng.llm.reqs[0]
     assert "towards them" in think.messages[0]["content"] and "called her stupid" in think.messages[0]["content"]

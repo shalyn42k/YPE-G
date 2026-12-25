@@ -179,6 +179,7 @@ TIME_FACT_HEADS = {
     "F0": ("since the last message in this chat", "no earlier messages in this chat"),
     "F1": ("today's first message",),
     "F2": ("after a pause of", "after the last pause of"),
+    "F3": ("after the night break",),
 }
 
 # Подписи чатов в журнале дня (core/life/journal.py, label): их же узнаёт срез подписи дня в app/turn2.py.
