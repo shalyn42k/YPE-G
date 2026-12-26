@@ -1,4 +1,4 @@
-openai>=1.60
+openai>=3.76.1
 anthropic>=2.22.0
 telethon>=1.36
 aiohttp>=3.9
