@@ -1,5 +1,5 @@
 openai>=1.60
-anthropic>=2.22.0
+anthropic>=2.25.0
 telethon>=1.36
 aiohttp>=3.9
 pillow>=13.0.0        # photogen: крупные части кадра для проверки брака
